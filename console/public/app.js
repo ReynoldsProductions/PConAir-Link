@@ -172,6 +172,7 @@ function cardFor(name) {
     }
   });
   $('.rec-btn', card).addEventListener('click', () => toggleRecording(card));
+  $('.listener-btn', card).addEventListener('click', () => toggleListener(card));
   $('#inputs').append(card);
   setupPreview(card, name);
   admin.bindCard(card, name);
@@ -210,6 +211,20 @@ function renderInput(input) {
   sig.className = `signal pill ${input.signal}`;
   const relay = input.relay ?? { state: 'unknown' };
   $('.relay', card).textContent = `${RELAY_LABEL[relay.state] ?? relay.state}${relay.lastError ? ` · last error: ${relay.lastError}` : ''}`;
+
+  const listenerOn = input.enabled !== false;
+  card.dataset.listenerEnabled = listenerOn ? '1' : '0';
+  const listenerPill = $('.listener', card);
+  listenerPill.textContent = listenerOn ? 'Listener on' : 'Listener off';
+  listenerPill.className = `listener pill ${listenerOn ? 'live' : 'pill-muted'}`;
+  const listenerBtn = $('.listener-btn', card);
+  listenerBtn.textContent = listenerOn ? 'Stop listener' : 'Start listener';
+  listenerBtn.classList.toggle('stop', listenerOn);
+  // Recording means a camera is live on this listener right now: stopping it would kill the
+  // recording, so the button is disabled rather than merely confirmed — the server backs this
+  // up with its own 409, but the UI shouldn't even offer the footgun.
+  listenerBtn.disabled = pending.has(`listener:${input.name}`) || Boolean(rec);
+  listenerBtn.title = rec ? 'Stop recording before stopping the listener' : '';
 
   const v = input.video;
   $('.video', card).textContent = v ? `${v.codec} ${v.width}×${v.height} @ ${v.fps}` : '—';
@@ -253,6 +268,24 @@ async function toggleRecording(card) {
     pending.delete(name);
     await refreshInputs();
     if (recording) setTimeout(refreshRecordings, 1500);
+  }
+}
+
+async function toggleListener(card) {
+  const name = card.dataset.input;
+  const enabled = card.dataset.listenerEnabled === '1';
+  if (enabled && !confirm(`Stop the listener for ${name}?\n\nThe camera will be disconnected and can't reconnect until the listener is turned back on.`)) return;
+  const key = `listener:${name}`;
+  pending.add(key);
+  $('.listener-btn', card).disabled = true;
+  try {
+    await api(`/api/inputs/${encodeURIComponent(name)}/listener`, { method: 'POST', body: { enabled: !enabled } });
+    showBanner(null);
+  } catch (err) {
+    showBanner(`${name}: ${err.message}`);
+  } finally {
+    pending.delete(key);
+    refreshInputs();
   }
 }
 
