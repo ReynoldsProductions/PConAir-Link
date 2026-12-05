@@ -4,8 +4,22 @@ import { UpdateVariableDefinitions } from './variables.js'
 import { UpdateActions, type ActionsSchema } from './actions.js'
 import { UpdateFeedbacks, type FeedbacksSchema } from './feedbacks.js'
 import { UpdatePresets } from './presets.js'
-import { C2CClient, C2CError, type AllResult, type ConsoleStatus } from './api.js'
-import { variableValues, disconnectedValues, type VariableValues } from './state.js'
+import {
+	C2CClient,
+	C2CError,
+	isNotFound,
+	isNotImplemented,
+	type AllResult,
+	type ConsoleStatus,
+	type PipelineView,
+} from './api.js'
+import {
+	variableValues,
+	disconnectedValues,
+	pipelineValuesAll,
+	pipelineDisconnectedValues,
+	type VariableValues,
+} from './state.js'
 import { UpgradeScripts } from './upgrades.js'
 
 export { UpgradeScripts }
@@ -26,6 +40,8 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 	#status: ConsoleStatus | null = null
 	#connected = false
 	#inputNames: string[] = []
+	#pipelines: PipelineView[] = []
+	#pipelineNames: string[] = []
 
 	constructor(internal: unknown) {
 		super(internal)
@@ -43,6 +59,7 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 		this.#secrets = secrets ?? { apiKey: '' }
 		this.#stopPolling()
 		this.#status = null
+		this.#pipelines = []
 		this.#connected = false
 		this.#rebuildDefinitions()
 
@@ -65,6 +82,8 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 	inputNames = (): string[] => this.#inputNames
 	status = (): ConsoleStatus | null => this.#status
 	isConnected = (): boolean => this.#connected
+	pipelineNames = (): string[] => this.#pipelineNames
+	pipeline = (name: string): PipelineView | undefined => this.#pipelines.find((p) => p.name === name)
 
 	client(): C2CClient {
 		if (!this.#client) throw new C2CError('module not configured', 0)
@@ -72,12 +91,15 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 	}
 
 	// Runs an action, logs failures, exposes them in $(label:last_error), then refreshes state.
+	// A 501 means the console doesn't implement the route yet: warn, don't fail the instance.
 	async run(what: string, fn: () => Promise<void>): Promise<void> {
 		try {
 			await fn()
 			this.setVariableValues({ last_error: '' })
 		} catch (err) {
-			const msg = `${what}: ${(err as Error).message}`
+			const msg = isNotImplemented(err)
+				? `${what}: not available on this console version yet`
+				: `${what}: ${(err as Error).message}`
 			this.log('warn', msg)
 			this.setVariableValues({ last_error: msg })
 		}
@@ -93,18 +115,30 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 		if (!this.#client || this.#polling) return
 		this.#polling = true
 		try {
-			const status = await this.#client.status()
+			// An older console without /api/pipelines (404) simply has no pipelines.
+			const [status, pipelines] = await Promise.all([
+				this.#client.status(),
+				this.#client.pipelines().catch((err: unknown) => {
+					if (isNotFound(err)) return []
+					throw err
+				}),
+			])
 			const names = status.inputs.map((i) => i.name)
+			const pipelineNames = pipelines.map((p) => p.name)
 			this.#status = status
-			if (names.join(',') !== this.#inputNames.join(',')) {
+			this.#pipelines = pipelines
+			const inputsChanged = names.join(',') !== this.#inputNames.join(',')
+			const pipelinesChanged = pipelineNames.join(',') !== this.#pipelineNames.join(',')
+			if (inputsChanged || pipelinesChanged) {
 				this.#inputNames = names
+				this.#pipelineNames = pipelineNames
 				this.#rebuildDefinitions()
 			}
 			if (!this.#connected) {
 				this.#connected = true
 				this.updateStatus(InstanceStatus.Ok)
 			}
-			this.setVariableValues(variableValues(status))
+			this.setVariableValues({ ...variableValues(status), ...pipelineValuesAll(pipelines) })
 		} catch (err) {
 			if (this.#connected || this.#status === null) {
 				const e = err as C2CError
@@ -116,7 +150,11 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 			}
 			this.#connected = false
 			this.#status = null
-			this.setVariableValues(disconnectedValues(this.#inputNames))
+			this.#pipelines = []
+			this.setVariableValues({
+				...disconnectedValues(this.#inputNames),
+				...pipelineDisconnectedValues(this.#pipelineNames),
+			})
 		} finally {
 			this.#polling = false
 			this.checkAllFeedbacks()

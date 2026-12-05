@@ -1,9 +1,21 @@
 // Pure mapping from console status -> Companion variable definitions/values. No Companion imports,
 // so it can be unit-tested directly.
 
-import type { ConsoleStatus, InputStatus } from './api.js'
+import { OUTPUT_SLOTS, type ConsoleStatus, type InputStatus, type PipelineView } from './api.js'
 
 export type VariableValues = Record<string, string | number | boolean | undefined>
+
+export const ON_AIR_ROLES: readonly string[] = ['OFF', 'PRIMARY', 'BACKUP', 'PLACEHOLDER', 'MANUAL']
+
+export const PER_PIPELINE_VARIABLES: ReadonlyArray<[suffix: string, name: string]> = [
+	['state', 'state: stopped / starting / on-air / stopping / error / unknown'],
+	['role', 'on-air role: PRIMARY / BACKUP / PLACEHOLDER / MANUAL / OFF'],
+	['onair', 'on air (true/false)'],
+	['rec', 'program recording (true/false)'],
+	['rec_take', 'program recording take (T###)'],
+	['out1_state', 'primary output state'],
+	['out2_state', 'secondary output state'],
+]
 
 export const PER_INPUT_VARIABLES: ReadonlyArray<[suffix: string, name: string]> = [
 	['label', 'label'],
@@ -94,5 +106,61 @@ export function disconnectedValues(inputNames: readonly string[]): VariableValue
 	return Object.assign(
 		{ connected: false },
 		...inputNames.map((n) => ({ [varId(n, 'signal')]: 'unknown', [varId(n, 'relay')]: 'unknown' })),
+	)
+}
+
+// ---- pipelines: pgm_<name>_<suffix> (name sanitised like input variables) ----
+
+export const pipelineVarId = (name: string, suffix: string): string => `pgm_${varId(name, suffix)}`
+
+export function pipelineVariableDefinitions(pipelineNames: readonly string[]): Record<string, { name: string }> {
+	const defs: Record<string, { name: string }> = {}
+	for (const name of pipelineNames) {
+		for (const [suffix, label] of PER_PIPELINE_VARIABLES)
+			defs[pipelineVarId(name, suffix)] = { name: `Pipeline ${name}: ${label}` }
+	}
+	return defs
+}
+
+// Role comes from the switcher when it reports one. Until then, an on-air passthrough is PRIMARY.
+export function pipelineRole(p: PipelineView): string {
+	const role = p.status.role
+	if (role && ON_AIR_ROLES.includes(role)) return role
+	return p.status.state === 'on-air' ? 'PRIMARY' : 'OFF'
+}
+
+export const pipelineSlotState = (p: PipelineView, slot: (typeof OUTPUT_SLOTS)[number]): string =>
+	p.status.slots?.[slot]?.state ?? 'off'
+
+function pipelineValues(p: PipelineView): VariableValues {
+	const rec = p.status.recording
+	return {
+		[pipelineVarId(p.name, 'state')]: p.status.state,
+		[pipelineVarId(p.name, 'role')]: pipelineRole(p),
+		[pipelineVarId(p.name, 'onair')]: p.status.state === 'on-air',
+		[pipelineVarId(p.name, 'rec')]: Boolean(rec),
+		[pipelineVarId(p.name, 'rec_take')]: rec ? formatTake(rec.take) : '',
+		[pipelineVarId(p.name, 'out1_state')]: pipelineSlotState(p, 'primary'),
+		[pipelineVarId(p.name, 'out2_state')]: pipelineSlotState(p, 'secondary'),
+	}
+}
+
+export function pipelineValuesAll(pipelines: readonly PipelineView[]): VariableValues {
+	return Object.assign({}, ...pipelines.map(pipelineValues))
+}
+
+// Values to publish when the console can't be reached.
+export function pipelineDisconnectedValues(pipelineNames: readonly string[]): VariableValues {
+	return Object.assign(
+		{},
+		...pipelineNames.map((n) => ({
+			[pipelineVarId(n, 'state')]: 'unknown',
+			[pipelineVarId(n, 'role')]: 'unknown',
+			[pipelineVarId(n, 'onair')]: false,
+			[pipelineVarId(n, 'rec')]: false,
+			[pipelineVarId(n, 'rec_take')]: '',
+			[pipelineVarId(n, 'out1_state')]: 'unknown',
+			[pipelineVarId(n, 'out2_state')]: 'unknown',
+		})),
 	)
 }

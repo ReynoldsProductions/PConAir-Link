@@ -39,6 +39,33 @@ export interface AllResult {
 	outputFilePath?: string
 }
 
+// Pipelines (GET /api/pipelines). Shapes follow docs/PIPELINES_API.md; role and recording are optional
+// until the switcher and program-recording routes report them.
+export const OUTPUT_SLOTS = ['primary', 'secondary'] as const
+export type OutputSlot = (typeof OUTPUT_SLOTS)[number]
+
+export interface OutputSlotStatus {
+	state: string
+	kbps?: number
+	retries?: number
+	lastError?: string | null
+	nextRetryAt?: string | null
+}
+
+export interface PipelineView {
+	name: string
+	label: string
+	enabled: boolean
+	outputs?: Partial<Record<OutputSlot, { enabled: boolean }>>
+	status: {
+		state: string
+		role?: string
+		slots?: Partial<Record<OutputSlot, OutputSlotStatus>>
+		recording?: { take: number | null } | null
+		error?: string
+	}
+}
+
 export class C2CError extends Error {
 	readonly status: number
 	constructor(message: string, status: number) {
@@ -46,6 +73,10 @@ export class C2CError extends Error {
 		this.status = status
 	}
 }
+
+// Routes that a console may not implement yet (program recording returns 501 until its PR lands).
+export const isNotImplemented = (err: unknown): boolean => err instanceof C2CError && err.status === 501
+export const isNotFound = (err: unknown): boolean => err instanceof C2CError && err.status === 404
 
 type FetchLike = (url: string, init: RequestInit) => Promise<Response>
 
@@ -99,4 +130,20 @@ export class C2CClient {
 		this.#call('POST', `/api/inputs/${encodeURIComponent(input)}/record/toggle`, clip ? { clip } : {})
 	startAll = async (): Promise<AllResult[]> => this.#call('POST', '/api/record/start-all', {})
 	stopAll = async (): Promise<AllResult[]> => this.#call('POST', '/api/record/stop-all', {})
+
+	pipelines = async (): Promise<PipelineView[]> =>
+		(await this.#call<{ pipelines: PipelineView[] }>('GET', '/api/pipelines')).pipelines
+	pipelineStart = async (name: string): Promise<unknown> =>
+		this.#call('POST', `/api/pipelines/${encodeURIComponent(name)}/start`, {})
+	// `force` sends {confirm:true}, which the console needs to stop a pipeline other pipelines use as a source.
+	pipelineStop = async (name: string, force: boolean): Promise<unknown> =>
+		this.#call('POST', `/api/pipelines/${encodeURIComponent(name)}/stop`, force ? { confirm: true } : {})
+	outputStart = async (name: string, slot: OutputSlot): Promise<unknown> =>
+		this.#call('POST', `/api/pipelines/${encodeURIComponent(name)}/outputs/${slot}/start`, {})
+	outputStop = async (name: string, slot: OutputSlot): Promise<unknown> =>
+		this.#call('POST', `/api/pipelines/${encodeURIComponent(name)}/outputs/${slot}/stop`, {})
+	pipelineRecordStart = async (name: string): Promise<unknown> =>
+		this.#call('POST', `/api/pipelines/${encodeURIComponent(name)}/record/start`, {})
+	pipelineRecordStop = async (name: string): Promise<unknown> =>
+		this.#call('POST', `/api/pipelines/${encodeURIComponent(name)}/record/stop`, {})
 }
