@@ -36,12 +36,12 @@ def main(argv):
     if args[:1] == ["--min"]:
         minimum = float(args[1])
         args = args[2:]
-    if len(args) != 2:
-        print("usage: md5_overlap.py [--min FRACTION] sink.md5 source.md5")
-        return 2
     load = hashes
     if args[:1] == ["--h264"]:
         load, args = slice_hashes, args[1:]
+    if len(args) != 2:
+        print("usage: md5_overlap.py [--min FRACTION] sink.md5 source.md5")
+        return 2
     sink, source = load(args[0]), set(load(args[1]))
     if not sink or not source:
         print(f"FAIL empty listing (sink {len(sink)}, source {len(source)})")
