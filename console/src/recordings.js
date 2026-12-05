@@ -3,6 +3,7 @@
 
 import { readdir, stat, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { parseEventsXml } from './sidecar.js';
 
 const TAG = (xml, tag) => {
   const m = xml.match(new RegExp(`<${tag}>(?:<!\\[CDATA\\[)?([^<\\]]*)(?:\\]\\]>)?</${tag}>`));
@@ -17,6 +18,8 @@ function parseMetadata(raw) {
       clip: typeof m.clip === 'string' ? m.clip : null,
       shoot: typeof m.shoot === 'string' ? m.shoot : null,
       input: typeof m.input === 'string' ? m.input : null,
+      pipeline: typeof m.pipeline === 'string' ? m.pipeline : null,
+      kind: m.kind === 'pgm' ? 'pgm' : 'input',
       take: Number.isInteger(m.take) ? m.take : null,
     };
   } catch {
@@ -25,7 +28,9 @@ function parseMetadata(raw) {
 }
 
 export function parseInfoXml(xml) {
+  const events = parseEventsXml(xml);
   return {
+    ...(events.length ? { events } : {}),
     ...parseMetadata(TAG(xml, 'metadata')),
     id: TAG(xml, 'id'),
     stream: TAG(xml, 'stream'),

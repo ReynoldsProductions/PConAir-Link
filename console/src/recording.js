@@ -4,7 +4,8 @@
 import { access } from 'node:fs/promises';
 import { join } from 'node:path';
 import { summarizeInput, activeRecordFor, newRecordId } from './inputs.js';
-import { sanitizeName, buildRecordingPaths, previewFileName, takeKey } from './naming.js';
+import { sanitizeName, buildRecordingPaths, previewFileName, takeKey, targetKey, RECORD_KINDS } from './naming.js';
+import { programStreamName, ContractError } from './pipelines/contract.js';
 
 export class HttpError extends Error {
   constructor(status, message) {
@@ -16,8 +17,9 @@ export class HttpError extends Error {
 const exists = (path) => access(path).then(() => true, () => false);
 
 // inputs: { list(), find(name) } — the live input registry (can change at runtime).
+// pipelines: optional { find(name) } — the pipeline registry; when given, unknown pipelines are 404.
 // relayStatus: async () => [{ name, state, since, sessions, lastError }] (optional).
-export function createRecordingService({ config, ome, state, inputs, relayStatus = async () => [], clock = () => new Date(), log = console }) {
+export function createRecordingService({ config, ome, state, inputs, pipelines = null, relayStatus = async () => [], clock = () => new Date(), log = console }) {
   const busy = new Set(); // inputs with a start/stop in flight
 
   function requireInput(name) {
@@ -26,9 +28,28 @@ export function createRecordingService({ config, ome, state, inputs, relayStatus
     return input;
   }
 
-  const clipFor = (s, name) => sanitizeName(s.clips[name]) || 'untitled';
-  const nextTakeFor = (s, name, clip = clipFor(s, name)) =>
-    (s.takes[takeKey({ shoot: s.shoot, input: name, clip })] ?? 0) + 1;
+  // A recordable stream: an input (OME stream = input name) or a pipeline program (OME stream = pgm-<name>).
+  // key: used for clip names, take counters and the busy lock (inputs: bare name; programs: "pgm:<name>").
+  function resolveTarget({ kind = 'input', name }) {
+    if (!RECORD_KINDS.includes(kind)) throw new HttpError(400, `unknown record kind: ${kind}`);
+    if (kind === 'input') {
+      requireInput(name);
+      return Object.freeze({ kind, name, stream: name, key: targetKey({ kind, name }), label: `input ${name}` });
+    }
+    let stream;
+    try {
+      stream = programStreamName(name);
+    } catch (err) {
+      if (err instanceof ContractError) throw new HttpError(400, err.message);
+      throw err;
+    }
+    if (pipelines && !pipelines.find(name)) throw new HttpError(404, `unknown pipeline: ${name}`);
+    return Object.freeze({ kind, name, stream, key: targetKey({ kind, name }), label: `pipeline ${name}` });
+  }
+
+  const clipFor = (s, key) => sanitizeName(s.clips[key]) || 'untitled';
+  const nextTakeFor = (s, key, clip = clipFor(s, key)) =>
+    (s.takes[takeKey({ shoot: s.shoot, input: key, clip })] ?? 0) + 1;
 
   function decorate(summary, s, now, input, relay) {
     const clip = clipFor(s, summary.name);
@@ -83,60 +104,91 @@ export function createRecordingService({ config, ome, state, inputs, relayStatus
     }
   }
 
-  async function setClip(name, clip) {
-    requireInput(name);
+  async function setTargetClip(target, clip) {
     const clean = sanitizeName(clip);
     if (!clean) throw new HttpError(400, 'clip name must contain letters or digits');
-    await state.update((s) => ({ clips: { ...s.clips, [name]: clean } }));
+    await state.update((s) => ({ clips: { ...s.clips, [target.key]: clean } }));
     return clean;
   }
 
-  // Sets the take number the NEXT recording of this input's current clip will use.
-  async function setNextTake(name, next) {
-    requireInput(name);
+  // Sets the take number the NEXT recording of this target's current clip will use.
+  async function setTargetNextTake(target, next) {
     if (!Number.isInteger(next) || next < 1 || next > 999) throw new HttpError(400, 'next take must be an integer 1-999');
     const s = await state.update((cur) => {
-      const key = takeKey({ shoot: cur.shoot, input: name, clip: clipFor(cur, name) });
+      const key = takeKey({ shoot: cur.shoot, input: target.key, clip: clipFor(cur, target.key) });
       return { takes: { ...cur.takes, [key]: next - 1 } };
     });
-    return nextTakeFor(s, name);
+    return nextTakeFor(s, target.key);
   }
 
-  async function start(name, { clip } = {}) {
-    requireInput(name);
-    return withLock(name, async () => {
-      if (clip !== undefined && clip !== null && String(clip).trim() !== '') await setClip(name, clip);
-      const info = await ome.getStream(name);
-      if (!info) throw new HttpError(409, `no signal on ${name} — cannot start recording`);
-      const existing = activeRecordFor(await ome.listRecords(), name);
-      if (existing) throw new HttpError(409, `${name} is already recording (${existing.id})`);
+  const result = (target, out) => (target.kind === 'pgm' ? { kind: 'pgm', pipeline: target.name, ...out } : { input: target.name, ...out });
+
+  async function startTarget(target, { clip, shoot } = {}) {
+    return withLock(target.key, async () => {
+      if (shoot !== undefined && shoot !== null && String(shoot).trim() !== '' && sanitizeName(shoot) !== state.get().shoot) await setShoot(shoot);
+      if (clip !== undefined && clip !== null && String(clip).trim() !== '') await setTargetClip(target, clip);
+      const info = await ome.getStream(target.stream);
+      if (!info) throw new HttpError(409, `no signal on ${target.stream} — cannot start recording`);
+      const existing = activeRecordFor(await ome.listRecords(), target.stream);
+      if (existing) throw new HttpError(409, `${target.name} is already recording (${existing.id})`);
 
       const s = state.get();
-      const clipName = clipFor(s, name);
-      const take = nextTakeFor(s, name, clipName);
-      const paths = buildRecordingPaths({ shoot: s.shoot, clip: clipName, input: name, take, now: clock() });
+      const clipName = clipFor(s, target.key);
+      const take = nextTakeFor(s, target.key, clipName);
+      const paths = buildRecordingPaths({ shoot: s.shoot, clip: clipName, input: target.name, take, now: clock() });
       if (await exists(join(config.recordingsDir, paths.filePath))) {
         throw new HttpError(409, `${paths.filePath} already exists — wait a second and retry`);
       }
-      const metadata = JSON.stringify({ shoot: paths.shoot, input: name, clip: paths.clip, take });
-      const rec = await ome.startRecord(name, newRecordId(name, clock()), { filePath: paths.filePath, infoPath: paths.infoPath, metadata });
+      const meta = target.kind === 'pgm'
+        ? { shoot: paths.shoot, kind: 'pgm', pipeline: target.name, clip: paths.clip, take }
+        : { shoot: paths.shoot, input: target.name, clip: paths.clip, take };
+      const rec = await ome.startRecord(target.stream, newRecordId(target.stream, clock()), { filePath: paths.filePath, infoPath: paths.infoPath, metadata: JSON.stringify(meta) });
       // Only consume the take once OME has actually started recording.
-      await state.update((cur) => ({ takes: { ...cur.takes, [takeKey({ shoot: paths.shoot, input: name, clip: paths.clip })]: take } }));
-      log.info(`[record] start ${name} id=${rec.id} file=${paths.filePath}`);
-      return { input: name, id: rec.id, state: rec.state, take, outputFilePath: rec.outputFilePath ?? paths.filePath };
+      await state.update((cur) => ({ takes: { ...cur.takes, [takeKey({ shoot: paths.shoot, input: target.key, clip: paths.clip })]: take } }));
+      log.info(`[record] start ${target.label} id=${rec.id} file=${paths.filePath}`);
+      return result(target, { id: rec.id, state: rec.state, take, outputFilePath: rec.outputFilePath ?? paths.filePath });
     });
   }
 
-  async function stop(name) {
-    requireInput(name);
-    return withLock(name, async () => {
-      const existing = activeRecordFor(await ome.listRecords(), name);
-      if (!existing) throw new HttpError(409, `${name} is not recording`);
+  async function stopTarget(target) {
+    return withLock(target.key, async () => {
+      const existing = activeRecordFor(await ome.listRecords(), target.stream);
+      if (!existing) throw new HttpError(409, `${target.name} is not recording`);
       const rec = await ome.stopRecord(existing.id);
-      log.info(`[record] stop ${name} id=${existing.id}`);
-      return { input: name, id: existing.id, state: rec?.state ?? 'stopping', outputFilePath: existing.outputFilePath };
+      log.info(`[record] stop ${target.label} id=${existing.id}`);
+      return result(target, { id: existing.id, state: rec?.state ?? 'stopping', outputFilePath: existing.outputFilePath });
     });
   }
+
+  // --- Generic API, for any recordable stream: { kind: 'input' | 'pgm', name } ---
+  const startRecording = async ({ kind, name, clip, shoot }) => startTarget(resolveTarget({ kind, name }), { clip, shoot });
+  const stopRecording = async ({ kind, name }) => stopTarget(resolveTarget({ kind, name }));
+  const setRecordingClip = async ({ kind, name }, clip) => setTargetClip(resolveTarget({ kind, name }), clip);
+  const setRecordingNextTake = async ({ kind, name }, next) => setTargetNextTake(resolveTarget({ kind, name }), next);
+
+  async function recordingStatus({ kind, name }) {
+    const target = resolveTarget({ kind, name });
+    const s = state.get();
+    const now = clock().getTime();
+    const clip = clipFor(s, target.key);
+    const nextTake = nextTakeFor(s, target.key, clip);
+    const rec = activeRecordFor(await ome.listRecords(), target.stream);
+    return {
+      kind: target.kind,
+      name,
+      stream: target.stream,
+      clip,
+      nextTake,
+      nextFile: previewFileName({ shoot: s.shoot, clip, input: name, take: nextTake }),
+      recording: rec ? { ...rec, elapsedMs: rec.startTime ? Math.max(0, now - Date.parse(rec.startTime)) : 0 } : null,
+    };
+  }
+
+  // --- Input-specific wrappers (existing API; unchanged behaviour) ---
+  const setClip = (name, clip) => setRecordingClip({ kind: 'input', name }, clip);
+  const setNextTake = (name, next) => setRecordingNextTake({ kind: 'input', name }, next);
+  const start = (name, { clip } = {}) => startRecording({ kind: 'input', name, clip });
+  const stop = (name) => stopRecording({ kind: 'input', name });
 
   async function toggle(name, opts) {
     requireInput(name);
@@ -176,7 +228,8 @@ export function createRecordingService({ config, ome, state, inputs, relayStatus
     const shoot = sanitizeName(raw);
     if (!shoot) throw new HttpError(400, 'shoot name must contain letters or digits');
     const records = await ome.listRecords();
-    if (inputs.list().some(({ name }) => activeRecordFor(records, name))) {
+    const streams = [...inputs.list().map(({ name }) => name), ...(records ?? []).map((r) => r?.stream?.name).filter((n) => typeof n === 'string' && n.startsWith('pgm-'))];
+    if (streams.some((name) => activeRecordFor(records, name))) {
       throw new HttpError(409, 'stop all recordings before changing the shoot');
     }
     if (shoot === state.get().shoot) return state.get();
@@ -186,5 +239,5 @@ export function createRecordingService({ config, ome, state, inputs, relayStatus
 
   const isRecording = async (name) => Boolean(activeRecordFor(await ome.listRecords(), name));
 
-  return Object.freeze({ statuses, start, stop, toggle, startAll, stopAll, setClip, setNextTake, setShoot, isRecording });
+  return Object.freeze({ statuses, start, stop, toggle, startAll, stopAll, setClip, setNextTake, setShoot, isRecording, startRecording, stopRecording, recordingStatus, setRecordingClip, setRecordingNextTake });
 }
