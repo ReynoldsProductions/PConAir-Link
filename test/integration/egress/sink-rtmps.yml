@@ -1,0 +1,16 @@
+# Local sink: accepts RTMP (:1935) and RTMPS (:1936, self-signed), re-served over RTSP so the rig can probe it.
+rtsp: yes
+rtmp: yes
+rtmpEncryption: optional
+rtmpsAddress: :1936
+rtmpServerKey: /certs/key.pem
+rtmpServerCert: /certs/cert.pem
+hls: no
+webrtc: no
+moq: no
+srt: no
+api: no
+metrics: no
+logLevel: info
+paths:
+  all_others:

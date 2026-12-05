@@ -80,3 +80,36 @@ services:
       - ovenmediaengine
       - c2c-console
     restart: unless-stopped
+
+  # c2c-egress: one ffmpeg stream-copy per enabled output slot, reading program streams from OME and
+  # pushing to YouTube/Facebook/etc. It is the ONLY service that needs outbound internet, so it gets its
+  # own network (egress-out) as well as the default one (to reach OME and be polled by the console).
+  # Phase 4 makes the default network internal and leaves egress-out as the single route out.
+  c2c-egress:
+    build:
+      context: ../console
+      dockerfile: Dockerfile.egress
+    image: c2c-egress:0.1.0
+    container_name: c2c-egress
+    ports:
+      # SRT listener outputs (a remote decoder pulls from us). Must match EGRESS_PORT_MIN..MAX.
+      - "${EGRESS_PORT_MIN:-9100}-${EGRESS_PORT_MAX:-9115}:${EGRESS_PORT_MIN:-9100}-${EGRESS_PORT_MAX:-9115}/udp"
+    environment:
+      - PIPELINES_FILE=/data/pipelines.json
+      - EGRESS_PORT_MIN=${EGRESS_PORT_MIN:-9100}
+      - EGRESS_PORT_MAX=${EGRESS_PORT_MAX:-9115}
+      # Where each slot's source is read. {stream} = OME stream name. Default is OME's LL-HLS output; the
+      # orchestrator switches this after spike 0.1 decides the tap point.
+      - EGRESS_SOURCE_URL_TEMPLATE=${EGRESS_SOURCE_URL_TEMPLATE:-http://ovenmediaengine:3333/app/{stream}/llhls.m3u8}
+    volumes:
+      - ${C2C_DATA_DIR:-./data}:/data:ro
+    networks:
+      - default
+      - egress-out
+    depends_on:
+      - ovenmediaengine
+    restart: unless-stopped
+
+networks:
+  egress-out:
+    driver: bridge

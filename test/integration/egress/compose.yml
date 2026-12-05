@@ -1,0 +1,123 @@
+# Egress integration rig (project wt-1b). TEST-ONLY secrets (TESTKEY-*). Run via run.sh.
+#
+#   src      : stand-in for OME's LL-HLS output (serve-hls.mjs). Egress source template is
+#              http://src:8080/{stream}/index.m3u8, so the default HTTP reconnect input options are exercised.
+#   synth    : 1080p59.94 testsrc2 + tone, H.264/AAC, written as HLS streams pgm-a and synthb (one encode).
+#   sink-rtmp / sink-rtmps : local mediamtx sinks (RTMP, and self-signed RTMPS).
+#   egress   : the image under test.  probe: ffmpeg/ffprobe toolbox on the same network.
+name: wt-1b
+
+x-ffmpeg-image: &ffmpeg linuxserver/ffmpeg@sha256:66fa8e2351fb78f9dad2c59c946be2658edcc529339320da3f2cf788312368af
+x-mediamtx-image: &mediamtx bluenviron/mediamtx:1.21.3
+
+services:
+  src:
+    image: node@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530
+    command: ["node", "/serve-hls.mjs"]
+    user: "1000:1000"
+    volumes:
+      - ./serve-hls.mjs:/serve-hls.mjs:ro
+      - ${WORK:?run via run.sh}/hls:/hls:ro
+    networks: [itest]
+
+  synth:
+    image: *ffmpeg
+    entrypoint: ["ffmpeg"]
+    user: "1000:1000"
+    command:
+      - -hide_banner
+      - -loglevel
+      - warning
+      - -re
+      - -f
+      - lavfi
+      - -i
+      - testsrc2=size=1920x1080:rate=60000/1001
+      - -f
+      - lavfi
+      - -i
+      - sine=frequency=440:sample_rate=48000
+      - -map
+      - "0:v"
+      - -map
+      - "1:a"
+      - -c:v
+      - libx264
+      - -preset
+      - ultrafast
+      - -b:v
+      - 6M
+      - -maxrate
+      - 6M
+      - -bufsize
+      - 12M
+      - -g
+      - "120"
+      - -keyint_min
+      - "120"
+      - -sc_threshold
+      - "0"
+      - -pix_fmt
+      - yuv420p
+      - -c:a
+      - aac
+      - -b:a
+      - 128k
+      - -f
+      - tee
+      - "[f=hls:hls_time=2:hls_list_size=6:hls_flags=delete_segments+omit_endlist+independent_segments]/hls/pgm-a/index.m3u8|[f=hls:hls_time=2:hls_list_size=6:hls_flags=delete_segments+omit_endlist+independent_segments]/hls/synthb/index.m3u8"
+    volumes:
+      - ${WORK:?run via run.sh}/hls:/hls
+    depends_on: [src]
+    restart: on-failure
+    networks: [itest]
+
+  sink-rtmp:
+    image: *mediamtx
+    # uid 1000: root-run containers share a host-wide inotify instance quota (128) that mediamtx's
+    # config watcher can exhaust on a busy host ("couldn't initialize inotify").
+    user: "1000:1000"
+    volumes:
+      - ./sink-rtmp.yml:/mediamtx.yml:ro
+    networks: [itest]
+
+  sink-rtmps:
+    image: *mediamtx
+    # uid 1000: root-run containers share a host-wide inotify instance quota (128) that mediamtx's
+    # config watcher can exhaust on a busy host ("couldn't initialize inotify").
+    user: "1000:1000"
+    volumes:
+      - ./sink-rtmps.yml:/mediamtx.yml:ro
+      - ${WORK:?run via run.sh}/certs:/certs:ro
+    networks: [itest]
+
+  egress:
+    build:
+      context: ../../../console
+      dockerfile: Dockerfile.egress
+    image: wt-1b-c2c-egress:itest
+    environment:
+      - PIPELINES_FILE=/data/pipelines.json
+      - EGRESS_PORT_MIN=9100
+      - EGRESS_PORT_MAX=9115
+      - EGRESS_SOURCE_URL_TEMPLATE=http://src:8080/{stream}/index.m3u8
+      # trust the rig's self-signed RTMPS certificate (CN/SAN sink-rtmps)
+      - SSL_CERT_FILE=/certs/cert.pem
+    volumes:
+      - ${WORK:?run via run.sh}/data:/data:ro
+      - ${WORK:?run via run.sh}/certs:/certs:ro
+    ports:
+      - "127.0.0.1:20701:8091"
+    depends_on: [src, sink-rtmp, sink-rtmps]
+    networks: [itest]
+
+  probe:
+    image: *ffmpeg
+    entrypoint: ["sleep", "infinity"]
+    volumes:
+      - ${WORK:?run via run.sh}/out:/out
+    networks: [itest]
+
+networks:
+  itest:
+    driver: bridge
