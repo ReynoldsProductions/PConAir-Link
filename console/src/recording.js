@@ -125,7 +125,9 @@ export function createRecordingService({ config, ome, state, inputs, pipelines =
 
   async function startTarget(target, { clip, shoot } = {}) {
     return withLock(target.key, async () => {
-      if (shoot !== undefined && shoot !== null && String(shoot).trim() !== '' && sanitizeName(shoot) !== state.get().shoot) await setShoot(shoot);
+      if (shoot !== undefined && shoot !== null && String(shoot).trim() !== '' && sanitizeName(shoot) !== state.get().shoot) {
+        throw new HttpError(409, `shoot mismatch: current shoot is ${state.get().shoot}`);
+      }
       if (clip !== undefined && clip !== null && String(clip).trim() !== '') await setTargetClip(target, clip);
       const info = await ome.getStream(target.stream);
       if (!info) throw new HttpError(409, `no signal on ${target.stream} — cannot start recording`);
@@ -135,7 +137,7 @@ export function createRecordingService({ config, ome, state, inputs, pipelines =
       const s = state.get();
       const clipName = clipFor(s, target.key);
       const take = nextTakeFor(s, target.key, clipName);
-      const paths = buildRecordingPaths({ shoot: s.shoot, clip: clipName, input: target.name, take, now: clock() });
+      const paths = buildRecordingPaths({ shoot: s.shoot, clip: clipName, input: target.stream, take, now: clock() });
       if (await exists(join(config.recordingsDir, paths.filePath))) {
         throw new HttpError(409, `${paths.filePath} already exists — wait a second and retry`);
       }
@@ -179,7 +181,7 @@ export function createRecordingService({ config, ome, state, inputs, pipelines =
       stream: target.stream,
       clip,
       nextTake,
-      nextFile: previewFileName({ shoot: s.shoot, clip, input: name, take: nextTake }),
+      nextFile: previewFileName({ shoot: s.shoot, clip, input: target.stream, take: nextTake }),
       recording: rec ? { ...rec, elapsedMs: rec.startTime ? Math.max(0, now - Date.parse(rec.startTime)) : 0 } : null,
     };
   }

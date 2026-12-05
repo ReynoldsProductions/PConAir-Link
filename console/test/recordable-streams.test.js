@@ -36,7 +36,7 @@ test('startRecording pgm: pgm-<name> stream, <shoot>/<name>/ path, own metadata'
   try {
     const r = await t.svc.startRecording({ kind: 'pgm', name: 'main', clip: 'Show A' });
     assert.equal(t.ome.starts[0].name, 'pgm-main');
-    assert.match(r.outputFilePath, /^Day1\/main\/Show-A_T001_2026-12-05_10-00-00\.ts$/);
+    assert.match(r.outputFilePath, /^Day1\/pgm-main\/Show-A_T001_2026-12-05_10-00-00\.ts$/);
     assert.equal(r.kind, 'pgm');
     assert.equal(r.pipeline, 'main');
     assert.deepEqual(JSON.parse(t.ome.starts[0].extra.metadata), { shoot: 'Day1', kind: 'pgm', pipeline: 'main', clip: 'Show-A', take: 1 });
@@ -44,7 +44,7 @@ test('startRecording pgm: pgm-<name> stream, <shoot>/<name>/ path, own metadata'
     assert.equal(st.stream, 'pgm-main');
     assert.equal(st.recording.take, 1);
     assert.equal(st.nextTake, 2);
-    assert.equal(st.nextFile, 'Day1/main/Show-A_T002_<time>.ts');
+    assert.equal(st.nextFile, 'Day1/pgm-main/Show-A_T002_<time>.ts');
     const stopped = await t.svc.stopRecording({ kind: 'pgm', name: 'main' });
     assert.equal(stopped.pipeline, 'main');
     assert.equal((await t.svc.recordingStatus({ kind: 'pgm', name: 'main' })).recording, null);
@@ -76,7 +76,7 @@ test('setRecordingClip / NextTake on programs; validation', async () => {
   try {
     assert.equal(await t.svc.setRecordingClip({ kind: 'pgm', name: 'main' }, 'Keynote 1'), 'Keynote-1');
     assert.equal(await t.svc.setRecordingNextTake({ kind: 'pgm', name: 'main' }, 7), 7);
-    assert.equal((await t.svc.recordingStatus({ kind: 'pgm', name: 'main' })).nextFile, 'Day1/main/Keynote-1_T007_<time>.ts');
+    assert.equal((await t.svc.recordingStatus({ kind: 'pgm', name: 'main' })).nextFile, 'Day1/pgm-main/Keynote-1_T007_<time>.ts');
     await assert.rejects(t.svc.setRecordingNextTake({ kind: 'pgm', name: 'main' }, 0), { status: 400 });
     await assert.rejects(t.svc.setRecordingClip({ kind: 'pgm', name: 'main' }, '!!'), { status: 400 });
   } finally {
@@ -117,15 +117,37 @@ test('without a pipeline registry, programs are validated by name only', async (
   }
 });
 
-test('shoot option switches the shoot when idle and is refused while a program records', async () => {
+test('shoot option: matching shoot is accepted, mismatch is 409 and records nothing', async () => {
   const t = await setup();
   try {
-    const r = await t.svc.startRecording({ kind: 'pgm', name: 'main', shoot: 'Day 2' });
-    assert.match(r.outputFilePath, /^Day-2\/main\//);
-    assert.equal(t.state.get().shoot, 'Day-2');
-    await assert.rejects(t.svc.setShoot('Day3'), { status: 409 });
-    await t.svc.stopRecording({ kind: 'pgm', name: 'main' });
-    await t.svc.startRecording({ kind: 'pgm', name: 'main', shoot: 'Day-2' }); // same shoot: no change needed
+    await assert.rejects(t.svc.startRecording({ kind: 'pgm', name: 'main', shoot: 'Day 2' }), { status: 409, message: 'shoot mismatch: current shoot is Day1' });
+    assert.equal(t.ome.starts.length, 0);
+    assert.equal(t.state.get().shoot, 'Day1');
+    assert.deepEqual(t.state.get().takes, {});
+    const r = await t.svc.startRecording({ kind: 'pgm', name: 'main', shoot: 'Day1' });
+    assert.match(r.outputFilePath, /^Day1\/pgm-main\//);
+    await assert.rejects(t.svc.setShoot('Day3'), { status: 409 }, 'shoot change refused while a program records');
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('input main and pipeline main get different folders, files and previews', async () => {
+  const t = await setup();
+  try {
+    t.ome.live.add('main');
+    const svc = createRecordingService({
+      config: { recordingsDir: t.dir, staleAfterMs: 5000 }, ome: fakeOme(t.ome), state: t.state,
+      inputs: { list: () => [{ name: 'main' }], find: (n) => (n === 'main' ? { name: 'main' } : null) },
+      pipelines: { find: (n) => (n === 'main' ? { name: n } : null) }, clock: () => new Date(2026, 11, 5, 10, 0, 0), log: quietLog,
+    });
+    const a = await svc.startRecording({ kind: 'input', name: 'main', clip: 'c' });
+    const b = await svc.startRecording({ kind: 'pgm', name: 'main', clip: 'c' });
+    assert.match(a.outputFilePath, /^Day1\/main\/c_T001_/);
+    assert.match(b.outputFilePath, /^Day1\/pgm-main\/c_T001_/);
+    assert.notEqual(a.outputFilePath, b.outputFilePath);
+    assert.equal((await svc.recordingStatus({ kind: 'input', name: 'main' })).nextFile, 'Day1/main/c_T002_<time>.ts');
+    assert.equal((await svc.recordingStatus({ kind: 'pgm', name: 'main' })).nextFile, 'Day1/pgm-main/c_T002_<time>.ts');
   } finally {
     await t.cleanup();
   }
