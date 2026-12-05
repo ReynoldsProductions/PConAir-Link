@@ -48,3 +48,56 @@ jobs:
       - run: yarn build
       - run: yarn lint
       - run: yarn test
+
+  images:
+    name: Docker image builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: console
+            dockerfile: console/Dockerfile
+          - name: relay
+            dockerfile: console/Dockerfile.relay
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      # Build only (no push). Layer cache lives in the GitHub Actions cache, one scope per image.
+      - uses: docker/build-push-action@v6
+        with:
+          context: console
+          file: ${{ matrix.dockerfile }}
+          push: false
+          tags: c2c-${{ matrix.name }}:ci
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+  integration:
+    name: Integration smoke (compose)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.x
+      - name: Harness unit tests
+        run: node --test test/integration/unit/*.test.mjs
+      - name: Smoke test (OME + RTMP/RTMPS/SRT/UDP/HLS sinks)
+        env:
+          INT_PROJECT: ci-int
+          HOST_PORT_BASE: "20100"
+        run: test/integration/run.sh
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-logs
+          path: test/integration/.work/ci-int/logs
+          if-no-files-found: ignore
