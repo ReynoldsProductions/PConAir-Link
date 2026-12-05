@@ -17,7 +17,6 @@ export function createPipelines({ api, showBanner, getInputs }) {
   let catalog = null; // /api/pipelines/formats response
   let timer = null;
   const pending = new Set();
-  const localRec = new Map(); // name -> recording info returned by the server's record/start
 
   // ---- tabs ----
   const tabs = [$('#tab-inputs'), $('#tab-pipelines')];
@@ -139,12 +138,7 @@ export function createPipelines({ api, showBanner, getInputs }) {
 
   async function toggleRecord(p, recording) {
     if (recording && !confirm(`Stop recording ${p.name}?`)) return;
-    await act(p.name, `rec:${p.name}`, async () => {
-      const body = recording || !p.recording?.clip ? {} : { clip: p.recording.clip };
-      const res = await api(`/api/pipelines/${enc(p.name)}/record/${recording ? 'stop' : 'start'}`, { method: 'POST', body });
-      if (recording) localRec.delete(p.name);
-      else if (res && typeof res === 'object') localRec.set(p.name, res);
-    });
+    await act(p.name, `rec:${p.name}`, () => api(`/api/pipelines/${enc(p.name)}/record/${recording ? 'stop' : 'start'}`, { method: 'POST', body: {} }));
   }
 
   function build(name) {
@@ -199,20 +193,21 @@ export function createPipelines({ api, showBanner, getInputs }) {
   }
 
   function renderRecording(card, p) {
-    const info = p.status?.recording ?? p.recording?.active ?? localRec.get(p.name);
-    const rec = info && typeof info === 'object' ? info : null;
-    card.dataset.recording = rec ? '1' : '';
-    card.classList.toggle('recording', Boolean(rec));
-    const take = rec?.take ? `T${String(rec.take).padStart(3, '0')}` : null;
-    $('.rec-clip', card).textContent = `Clip: ${p.recording?.clip ?? 'not set'}`;
-    $('.take', card).textContent = take ? `Take ${take}` : '';
-    $('.rec-text', card).textContent = rec ? `REC${take ? ` ${take}` : ''}${Number.isFinite(rec.elapsedMs) ? ` ${fmtDuration(rec.elapsedMs)}` : ''}` : 'Not recording';
-    $('.rec-detail', card).textContent = rec?.outputFilePath ?? '';
+    const r = p.recording; // { clip, nextTake, nextFile, recording: active | null } from the console
+    const active = r?.recording ?? null;
+    card.dataset.recording = active ? '1' : '';
+    card.classList.toggle('recording', Boolean(active));
+    const takeNo = active ? Math.max(1, (r.nextTake ?? 2) - 1) : r?.nextTake;
+    const take = takeNo ? `T${String(takeNo).padStart(3, '0')}` : null;
+    $('.rec-clip', card).textContent = `Clip: ${r?.clip && r.clip !== 'untitled' ? r.clip : 'not set'}`;
+    $('.take', card).textContent = take ? (active ? `Recording ${take}` : `Next: ${take}`) : '';
+    $('.rec-text', card).textContent = active ? `REC ${take ?? ''} ${fmtDuration(active.elapsedMs)}` : 'Not recording';
+    $('.rec-detail', card).textContent = active ? active.outputFilePath ?? '' : r?.nextFile ? `→ ${r.nextFile}` : '';
     const btn = $('.rec-btn', card);
-    btn.textContent = rec ? '■ Stop recording' : '● Start recording';
-    btn.classList.toggle('stop', Boolean(rec));
-    btn.disabled = pending.has(`rec:${p.name}`) || (!rec && !p.enabled);
-    btn.title = !rec && !p.enabled ? 'Start the pipeline first' : '';
+    btn.textContent = active ? '■ Stop recording' : '● Start recording';
+    btn.classList.toggle('stop', Boolean(active));
+    btn.disabled = pending.has(`rec:${p.name}`) || (!active && !p.enabled);
+    btn.title = !active && !p.enabled ? 'Start the pipeline first' : '';
   }
 
   function renderCard(p) {

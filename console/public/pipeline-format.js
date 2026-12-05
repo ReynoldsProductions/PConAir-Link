@@ -53,7 +53,7 @@ export function dependantsOf(name, pipelines, { onlyEnabled = false } = {}) {
     .map((q) => q.name);
 }
 
-export const slotState = (p, slot) => (p.outputs?.[slot]?.enabled ? p.status?.slots?.[slot]?.state ?? 'starting' : 'off');
+export const slotState = (p, slot) => (p.enabled && p.outputs?.[slot]?.enabled ? p.status?.slots?.[slot]?.state ?? 'starting' : 'off');
 
 // Slot destination without any secret: scheme, host and path only (query strings can carry tokens).
 export function safeDest(url) {

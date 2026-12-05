@@ -13,7 +13,6 @@ import { createRecordingService } from './recording.js';
 import { PRESETS } from './pipelines/presets.js';
 import { createPipelinesStore } from './pipelines-config.js';
 import { createEgressStatusClient } from './pipelines/egress-status.js';
-import { PRESETS } from './pipelines/presets.js';
 
 let config;
 try {
