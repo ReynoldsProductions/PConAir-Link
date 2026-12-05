@@ -3,7 +3,9 @@
 
 import { spawn as nodeSpawn } from 'node:child_process';
 
-export const redact = (line) => line.replace(/passphrase=[^&'"\s]*/g, 'passphrase=<redacted>');
+import { redact } from '../redact.js';
+
+export { redact };
 
 export function buildFfmpegArgs(input, { omeHost, omePort, app, passphrase }) {
   const streamId = encodeURIComponent(`srt://${omeHost}:${omePort}/${app}/${input.name}`);
