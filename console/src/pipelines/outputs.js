@@ -95,7 +95,7 @@ function validateSlot(raw, slot, ctx) {
   if (!r) fail(`outputs.${slot}: rendition "${rendition}" does not exist`);
   if (r.video && !protocolSupportsCodec(protocol, r.video.codec)) fail(`outputs.${slot}: ${protocol} cannot carry ${r.video.codec}`);
   const out = { enabled: raw.enabled === undefined ? false : Boolean(raw.enabled), protocol, url, rendition };
-  if (raw.streamKey !== undefined && raw.streamKey !== null && raw.streamKey !== '' && SLOT_KEY_PROTOCOLS.has(protocol)) {
+  if (raw.streamKey !== undefined && raw.streamKey !== null && raw.streamKey !== '' && !String(raw.streamKey).startsWith('\u2022') && SLOT_KEY_PROTOCOLS.has(protocol)) {
     if (typeof raw.streamKey !== 'string' || !KEY_RE.test(raw.streamKey)) fail(`outputs.${slot}: stream key must be 1-256 printable characters, no spaces`);
     out.streamKey = raw.streamKey;
   }
@@ -103,15 +103,16 @@ function validateSlot(raw, slot, ctx) {
     if (typeof raw.preset !== 'string' || raw.preset.length > 64) fail(`outputs.${slot}: preset must be a string of at most 64 chars`);
     out.preset = raw.preset;
   }
+  if (ctx.requireKey?.(out) && !out.streamKey) fail(`outputs.${slot}: a stream key is required for this destination`);
   return { ...out, ...protocolExtras(protocol, raw, slot) };
 }
 
-export function validateOutputs(raw, { renditions, others = [], portMin, portMax }) {
+export function validateOutputs(raw, { renditions, others = [], portMin, portMax, requireKey }) {
   if (raw === undefined) return {};
   if (!isPlainObject(raw)) fail('outputs must be an object');
   const unknown = Object.keys(raw).filter((k) => !OUTPUT_SLOTS.includes(k));
   if (unknown.length) fail(`unknown output slot(s): ${unknown.join(', ')} (allowed: ${OUTPUT_SLOTS.join(', ')})`);
   const usedPorts = new Set(others.flatMap(listenerPorts));
-  const ctx = { renditions, portMin, portMax, usedPorts };
+  const ctx = { renditions, portMin, portMax, usedPorts, requireKey };
   return Object.fromEntries(OUTPUT_SLOTS.filter((s) => raw[s] !== undefined && raw[s] !== null).map((s) => [s, validateSlot(raw[s], s, ctx)]));
 }

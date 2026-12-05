@@ -71,8 +71,8 @@ function clientIp(req, trustProxy) {
   return req.socket?.remoteAddress || 'unknown';
 }
 
-export function createApp({ config, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle(), pipelines, egressClient, presets = [], capabilities }) {
-  const pipelineRoutes = pipelines ? createPipelinesRoutes({ config, pipelines, egressClient, presets, capabilities, log }) : null;
+export function createApp({ config, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle(), pipelines, egressClient, presets, capabilities }) {
+  const pipelineRoutes = pipelines ? createPipelinesRoutes({ config, pipelines, recording, egressClient, presets, capabilities, log }) : null;
 
   async function recordings(showAll) {
     const all = await listRecordings();
@@ -106,6 +106,8 @@ export function createApp({ config, recording, inputs, state, listRecordings, pu
     if (!inputs.find(name)) throw new HttpError(404, `unknown input: ${name}`);
 
     if (m[2] === 'delete') {
+      const using = pipelines?.usingInput(name) ?? [];
+      if (using.length) throw new HttpError(409, `input ${name} is used by pipeline(s): ${using.join(', ')}`);
       await guardNotRecording(name, 'removing it');
       await inputs.remove(name);
       log.info(`[inputs] removed ${name}`);
