@@ -1,0 +1,12 @@
+# Stand-in for OME: RTSP only, any path may be published and read.
+rtsp: yes
+rtmp: no
+hls: no
+webrtc: no
+moq: no
+srt: no
+api: no
+metrics: no
+logLevel: info
+paths:
+  all_others:

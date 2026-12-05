@@ -1,0 +1,13 @@
+# Plain RTMP sink (:1935), re-served over RTSP so the rig can probe it.
+rtsp: yes
+rtmp: yes
+rtmpEncryption: "no"
+hls: no
+webrtc: no
+moq: no
+srt: no
+api: no
+metrics: no
+logLevel: info
+paths:
+  all_others:
