@@ -56,6 +56,13 @@
 				<Port>3333</Port>
 				<WorkerCount>1</WorkerCount>
 			</LLHLS>
+			<!-- SRT publisher: the tap that c2c-egress and c2c-switcher read from (docs/findings/0.1.md).
+			     Consumers connect with streamid=default/app/<stream>. Internal docker network only:
+			     never publish this port to the host. -->
+			<SRT>
+				<Port>9998</Port>
+				<WorkerCount>1</WorkerCount>
+			</SRT>
 		</Publishers>
 	</Bind>
 
@@ -112,6 +119,7 @@
 					<Publishers>
 						<AppWorkerCount>1</AppWorkerCount>
 						<StreamWorkerCount>1</StreamWorkerCount>
+						<SRT />
 						<LLHLS>
 							<ChunkDuration>0.5</ChunkDuration>
 							<SegmentDuration>4</SegmentDuration>

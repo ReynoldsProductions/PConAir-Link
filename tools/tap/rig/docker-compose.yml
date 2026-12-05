@@ -1,0 +1,20 @@
+# Tap-point spike rig (lane 0.1). Run: docker compose -p wt-01 -f tools/tap/rig/docker-compose.yml up -d
+# Test-only secrets. Host ports 20300-20399 only.
+name: wt-01
+services:
+  ome:
+    image: ovenmedialabs/ovenmediaengine:v0.21.0
+    container_name: wt-01-ome
+    environment:
+      - OME_API_TOKEN=TESTTOKEN-tap
+      - OME_SRT_PASSPHRASE=TESTPASS-backhaul-0123
+    volumes:
+      - ../../../deploy/ovenmediaengine/Server.xml:/opt/ovenmediaengine/bin/origin_conf/Server.xml:ro
+      - ../out:/out
+    ports:
+      - "20301:8081/tcp"   # API
+      - "20302:3333/tcp"   # LL-HLS
+      - "20303:9998/udp"   # SRT publisher
+networks:
+  default:
+    name: wt-01-net
