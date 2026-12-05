@@ -4,6 +4,7 @@
 // Platform values are copied from public docs where they are stable. Anything that varies per
 // account (stream keys, per-event ingest URLs, backup keys) must be copied from the platform's
 // own dashboard; the notes say so. Templates use {placeholders} and are never sent as-is.
+// maxVideoKbps is an advisory hint for the UI (warn, don't block): platform ceilings change.
 
 import { protocolSupportsCodec } from '../formats.js';
 
@@ -48,7 +49,7 @@ export const PRESETS = Object.freeze([
     url: 'https://a.upload.youtube.com/http_upload_hls?cid={key}&copy=0&file=master.m3u8',
     keyLabel: 'Stream key',
     notes: 'URL is a template: {key} is replaced with the stream key at run time. Copy the exact HTTPS ingest URL from the YouTube HLS (HTTP PUT) ingest settings; the host and path can change, so check the dashboard before going live.',
-    codecs: RTMP_CODECS,
+    codecs: ['h264', 'hevc'], // HLS is YouTube's HEVC ingest path
   }),
   preset({
     id: 'facebook-primary',
