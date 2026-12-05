@@ -82,7 +82,7 @@ test('kbps is computed from total_size growth', () => {
   assert.equal(h.sup.status().kbps, 1000); // 125000 bytes in 1 s
 });
 
-test('exit before the input opened -> source-missing, then retried with backoff', () => {
+test('exit before the input opened -> source-missing, then retried every 1 s (no backoff)', () => {
   const h = harness();
   h.sup.start();
   h.err(h.children[0], `[http @ 0x1] HTTP error 404 Not Found\n${SRC}: Server returned 404 Not Found\n`);
@@ -96,11 +96,66 @@ test('exit before the input opened -> source-missing, then retried with backoff'
   assert.equal(h.children.length, 1);
   h.advance(1);
   assert.equal(h.children.length, 2);
-  assert.equal(h.sup.status().state, 'starting');
+  assert.equal(h.sup.status().state, 'source-missing', 'keeps showing source-missing while polling (no starting flap)');
   h.children[1].emit('exit', 1, null);
   s = h.sup.status();
   assert.equal(s.retries, 2);
-  assert.equal(s.nextRetryAt, '2026-12-05T10:00:03.000Z', '2 s second time');
+  assert.equal(s.nextRetryAt, '2026-12-05T10:00:02.000Z', 'still 1 s the second time');
+  for (let i = 0; i < 6; i += 1) {
+    h.advance(1000);
+    h.children.at(-1).emit('exit', 251, null);
+  }
+  assert.equal(h.sup.status().nextRetryAt, '2026-12-05T10:00:08.000Z', 'never grows while the source is missing');
+});
+
+test('SRT tap: "Could not find stream" rejection (exit 251) is source-missing; a stall timeout after live too', () => {
+  const a = harness();
+  a.sup.start();
+  a.err(a.children[0], 'Error opening input: Input/output error\n');
+  a.children[0].emit('exit', 251, null);
+  assert.equal(a.sup.status().state, 'source-missing');
+  a.advance(1000);
+  assert.equal(a.children.length, 2);
+
+  const b = harness();
+  b.sup.start();
+  b.goLive(b.children[0]);
+  b.err(b.children[0], '[in#0/mpegts @ 0x1] Error during demuxing: Connection timed out\n');
+  b.children[0].emit('exit', 1, null);
+  const s = b.sup.status();
+  assert.equal(s.state, 'source-missing');
+  assert.match(s.lastError, /stalled/);
+  b.advance(1000);
+  assert.equal(b.children.length, 2, 'restarts per source instance after 1 s');
+});
+
+test('while polling a missing source: source-missing holds until the input opens, then starting, then live', () => {
+  const h = harness();
+  h.sup.start();
+  h.children[0].emit('exit', 251, null);
+  h.advance(1000);
+  assert.equal(h.sup.status().state, 'source-missing');
+  h.err(h.children[1], 'Input #0, mpegts, from x\n');
+  assert.equal(h.sup.status().state, 'starting');
+  h.goLive(h.children[1]);
+  assert.equal(h.sup.status().state, 'live');
+});
+
+test('destination failures keep the exponential backoff even after source-missing polling', () => {
+  const h = harness();
+  h.sup.start();
+  h.children[0].emit('exit', 251, null);
+  h.advance(1000);
+  h.err(h.children[1], 'Input #0, mpegts, from x\n');
+  h.err(h.children[1], 'Error writing: Broken pipe\n');
+  h.children[1].emit('exit', 1, null);
+  assert.equal(h.sup.status().state, 'retrying');
+  assert.equal(h.sup.status().nextRetryAt, '2026-12-05T10:00:02.000Z');
+  h.advance(1000);
+  h.err(h.children[2], 'Input #0, mpegts, from x\n');
+  h.err(h.children[2], 'Error writing: Broken pipe\n');
+  h.children[2].emit('exit', 1, null);
+  assert.equal(h.sup.status().nextRetryAt, '2026-12-05T10:00:04.000Z', '2 s: backoff grows for destination errors');
 });
 
 test('destination failure after the input opened -> retrying; secrets never reach lastError or logs', () => {
@@ -153,6 +208,7 @@ test('backoff resets only after 60 s live', () => {
 test('a short live period does not reset the backoff', () => {
   const h = harness();
   h.sup.start();
+  h.err(h.children[0], 'Input #0, hls, from x\n'); // input opened: this failure is the destination's, so it backs off
   h.children[0].emit('exit', 1, null);
   h.advance(1000);
   h.goLive(h.children[1]);
@@ -266,7 +322,7 @@ test('events from a replaced child are ignored; start is idempotent', () => {
   h.advance(1000);
   h.children[0].emit('exit', 1, null);
   h.goLive(h.children[0]);
-  assert.equal(h.sup.status().state, 'starting');
+  assert.equal(h.sup.status().state, 'source-missing', 'stale events from the replaced child do not make it live');
 });
 
 test('logs stderr lines redacted, skips blank lines', () => {

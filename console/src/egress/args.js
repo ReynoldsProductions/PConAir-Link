@@ -10,6 +10,9 @@ export class EgressArgsError extends Error {}
 const DEFAULTS = Object.freeze({ srtLatencyMs: 120, udpTtl: 16, udpPktSize: 1316, hlsSegmentSeconds: 2 });
 const HLS_LIST_SIZE = 6;
 const HTTP_RW_TIMEOUT_US = 10_000_000;
+// SRT tap (OME's SRT publisher): after a source drop OME only closes the session ~5 s after the last frame.
+// -rw_timeout makes ffmpeg give up after this much silence (measured: exits "Connection timed out", code 0).
+export const SRT_RW_TIMEOUT_US = 2_000_000;
 
 function fail(message) {
   throw new EgressArgsError(message);
@@ -29,6 +32,7 @@ function inputOptions(sourceUrl) {
     return [...common, '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_at_eof', '1', '-reconnect_delay_max', '5', '-rw_timeout', String(HTTP_RW_TIMEOUT_US)];
   }
   if (scheme === 'rtsp') return [...common, '-rtsp_transport', 'tcp'];
+  if (scheme === 'srt') return [...common, '-rw_timeout', String(SRT_RW_TIMEOUT_US)];
   return common;
 }
 
