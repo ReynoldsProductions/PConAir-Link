@@ -25,7 +25,17 @@ export function localStamp(date) {
 
 export const formatTake = (take) => `T${String(take).padStart(3, '0')}`;
 
-// Key for the per shoot/camera/clip take counter.
+export const RECORD_KINDS = Object.freeze(['input', 'pgm']);
+
+// Per-target key for clip names and take counters. Inputs keep their bare name (so existing
+// state.json files stay valid); pipeline programs are prefixed "pgm:". ':' can never appear in a
+// sanitized name, so an input and a pipeline with the same name can't share a counter.
+export function targetKey({ kind = 'input', name }) {
+  if (!RECORD_KINDS.includes(kind)) throw new TypeError(`unknown record kind: ${kind}`);
+  return kind === 'pgm' ? `pgm:${name}` : name;
+}
+
+// Key for the per shoot/target/clip take counter. `input` is the target key (see targetKey).
 export const takeKey = ({ shoot, input, clip }) =>
   `${sanitizeName(shoot) || 'unsorted'}/${input}/${sanitizeName(clip) || 'untitled'}`;
 
