@@ -9,8 +9,10 @@ import {
 } from '../pipelines/contract.js';
 import { createEgressSupervisor } from './supervisor.js';
 
-// OME's LL-HLS pattern (see preview.js). The orchestrator switches this once the tap spike (0.1) is decided.
-export const DEFAULT_SOURCE_TEMPLATE = 'http://ovenmediaengine:3333/app/{stream}/llhls.m3u8';
+// OME's SRT publisher (spike 0.1, docs/findings/0.1.md): bit-exact copy, ~0.4 s added latency. Needs the
+// <SRT> publisher bind (:9998) in Server.xml. The old LL-HLS pull (+2-4 s) stays usable by setting
+// EGRESS_SOURCE_URL_TEMPLATE=http://ovenmediaengine:3333/app/{stream}/llhls.m3u8
+export const DEFAULT_SOURCE_TEMPLATE = 'srt://ovenmediaengine:9998?streamid=default/app/{stream}';
 
 export function expandSourceTemplate(template, stream) {
   if (!template.includes('{stream}')) throw new Error('EGRESS_SOURCE_URL_TEMPLATE must contain {stream}');

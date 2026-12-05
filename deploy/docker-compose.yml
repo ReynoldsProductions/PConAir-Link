@@ -98,9 +98,9 @@ services:
       - PIPELINES_FILE=/data/pipelines.json
       - EGRESS_PORT_MIN=${EGRESS_PORT_MIN:-9100}
       - EGRESS_PORT_MAX=${EGRESS_PORT_MAX:-9115}
-      # Where each slot's source is read. {stream} = OME stream name. Default is OME's LL-HLS output; the
-      # orchestrator switches this after spike 0.1 decides the tap point.
-      - EGRESS_SOURCE_URL_TEMPLATE=${EGRESS_SOURCE_URL_TEMPLATE:-http://ovenmediaengine:3333/app/{stream}/llhls.m3u8}
+      # Where each slot's source is read. {stream} = OME stream name. Default is OME's SRT publisher (:9998,
+      # internal network only; spike 0.1). Fallback: http://ovenmediaengine:3333/app/{stream}/llhls.m3u8
+      - EGRESS_SOURCE_URL_TEMPLATE=${EGRESS_SOURCE_URL_TEMPLATE:-srt://ovenmediaengine:9998?streamid=default/app/{stream}}
     volumes:
       - ${C2C_DATA_DIR:-./data}:/data:ro
     networks:

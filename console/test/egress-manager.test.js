@@ -25,7 +25,7 @@ const file = (...pipelines) => ({ version: 1, pipelines });
 const parse = (data) => parseEgressPipelines(data, { template: TEMPLATE, ...range });
 
 test('default template matches the OME LL-HLS pattern, {stream} expanded and URL-encoded', () => {
-  assert.equal(expandSourceTemplate(DEFAULT_SOURCE_TEMPLATE, 'pgm-main'), 'http://ovenmediaengine:3333/app/pgm-main/llhls.m3u8');
+  assert.equal(expandSourceTemplate(DEFAULT_SOURCE_TEMPLATE, 'pgm-main'), 'srt://ovenmediaengine:9998?streamid=default/app/pgm-main');
   assert.equal(expandSourceTemplate('rtsp://m/{stream}', 'a b'), 'rtsp://m/a%20b');
   assert.throws(() => expandSourceTemplate('http://no-placeholder', 'x'), /\{stream\}/);
 });

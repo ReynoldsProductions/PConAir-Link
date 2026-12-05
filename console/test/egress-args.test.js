@@ -41,8 +41,10 @@ test('input options depend on the source scheme', () => {
   const rtsp = buildEgressArgs(slots.rtmp, { sourceUrl: 'rtsp://mtx:8554/pgm-main' });
   assert.equal(opt(rtsp, '-rtsp_transport'), 'tcp');
   assert.ok(!rtsp.includes('-reconnect'));
-  const srt = buildEgressArgs(slots.rtmp, { sourceUrl: 'srt://ome:9999?streamid=x' });
+  const srt = buildEgressArgs(slots.rtmp, { sourceUrl: 'srt://ome:9998?streamid=default/app/pgm-main' });
   assert.ok(!srt.includes('-reconnect') && !srt.includes('-rtsp_transport'));
+  assert.equal(opt(srt, '-rw_timeout'), '2000000', 'SRT tap: give up after 2 s of silence instead of waiting ~5 s for OME to close');
+  assert.ok(!srt.includes('-copyinkf'), 'leading non-key frames must be dropped (ffmpeg default)');
 });
 
 test('rtmp/rtmps: flv, key appended as the last path segment', () => {
