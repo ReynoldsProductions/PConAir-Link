@@ -3,6 +3,7 @@
 // visible only inside the egress container; slotSecrets() lists them for redact().
 
 import { PROTOCOLS } from '../pipelines/contract.js';
+import { secretsOf } from '../pipelines/views.js';
 
 export class EgressArgsError extends Error {}
 
@@ -102,7 +103,8 @@ export function buildEgressArgs(slot, { sourceUrl } = {}) {
 // Every secret value a slot carries, for redact({ secrets }).
 export function slotSecrets(slot) {
   if (!slot || typeof slot !== 'object') return [];
-  const secrets = [slot.streamKey, slot.srt?.passphrase, slot.srt?.streamId, ...Object.values(slot.hls?.headers ?? {})];
+  // secretsOf covers key, passphrase and header values; a streamid and URL credentials are secrets too.
+  const secrets = [...secretsOf({ outputs: { slot } }), slot.srt?.streamId];
   try {
     secrets.push(decodeURIComponent(new URL(slot.url).password));
   } catch { /* url without credentials, or unparseable: nothing to add */ }
