@@ -10,7 +10,7 @@ export const ON_AIR_ROLES: readonly string[] = ['OFF', 'PRIMARY', 'BACKUP', 'PLA
 export const PER_PIPELINE_VARIABLES: ReadonlyArray<[suffix: string, name: string]> = [
 	['state', 'state: stopped / starting / on-air / stopping / error / unknown'],
 	['role', 'on-air role: PRIMARY / BACKUP / PLACEHOLDER / MANUAL / OFF'],
-	['onair', 'on air (true/false)'],
+	['onair', 'on-air source ref (e.g. input:cam1), empty when off'],
 	['rec', 'program recording (true/false)'],
 	['rec_take', 'program recording take (T###)'],
 	['out1_state', 'primary output state'],
@@ -132,13 +132,24 @@ export function pipelineRole(p: PipelineView): string {
 export const pipelineSlotState = (p: PipelineView, slot: (typeof OUTPUT_SLOTS)[number]): string =>
 	p.status.slots?.[slot]?.state ?? 'off'
 
+// The on-air source: the switcher's report, else the primary source while the pipeline is on air.
+export function pipelineOnAirSource(p: PipelineView): string {
+	if (p.status.state !== 'on-air') return ''
+	return p.status.onAir || p.sources?.primary || ''
+}
+
+// Recording and take mirror the input variables: take comes from the OME record object.
+export function pipelineRecording(p: PipelineView | undefined): boolean {
+	return Boolean(p?.recording?.recording)
+}
+
 function pipelineValues(p: PipelineView): VariableValues {
-	const rec = p.status.recording
+	const rec = p.recording?.recording ?? null
 	return {
 		[pipelineVarId(p.name, 'state')]: p.status.state,
 		[pipelineVarId(p.name, 'role')]: pipelineRole(p),
-		[pipelineVarId(p.name, 'onair')]: p.status.state === 'on-air',
-		[pipelineVarId(p.name, 'rec')]: Boolean(rec),
+		[pipelineVarId(p.name, 'onair')]: pipelineOnAirSource(p),
+		[pipelineVarId(p.name, 'rec')]: pipelineRecording(p),
 		[pipelineVarId(p.name, 'rec_take')]: rec ? formatTake(rec.take) : '',
 		[pipelineVarId(p.name, 'out1_state')]: pipelineSlotState(p, 'primary'),
 		[pipelineVarId(p.name, 'out2_state')]: pipelineSlotState(p, 'secondary'),
@@ -156,7 +167,7 @@ export function pipelineDisconnectedValues(pipelineNames: readonly string[]): Va
 		...pipelineNames.map((n) => ({
 			[pipelineVarId(n, 'state')]: 'unknown',
 			[pipelineVarId(n, 'role')]: 'unknown',
-			[pipelineVarId(n, 'onair')]: false,
+			[pipelineVarId(n, 'onair')]: '',
 			[pipelineVarId(n, 'rec')]: false,
 			[pipelineVarId(n, 'rec_take')]: '',
 			[pipelineVarId(n, 'out1_state')]: 'unknown',

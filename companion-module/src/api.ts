@@ -52,16 +52,30 @@ export interface OutputSlotStatus {
 	nextRetryAt?: string | null
 }
 
+// Program recording status, as the console returns it on each pipeline (recordingStatus({kind:'pgm'})).
+// `recording` is the OME record object while recording, else null; null for the whole field if OME is down.
+export interface ProgramRecordingStatus {
+	kind: string
+	name: string
+	stream: string
+	clip: string
+	nextTake: number
+	nextFile: string
+	recording: RecordingInfo | null
+}
+
 export interface PipelineView {
 	name: string
 	label: string
 	enabled: boolean
+	sources?: { primary?: string; backup?: string }
 	outputs?: Partial<Record<OutputSlot, { enabled: boolean }>>
+	recording?: ProgramRecordingStatus | null
 	status: {
 		state: string
 		role?: string
+		onAir?: string
 		slots?: Partial<Record<OutputSlot, OutputSlotStatus>>
-		recording?: { take: number | null } | null
 		error?: string
 	}
 }

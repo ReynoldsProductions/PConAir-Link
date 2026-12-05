@@ -1,6 +1,7 @@
 import type { CompanionActionDefinitions, DropdownChoice } from '@companion-module/base'
 import type ModuleInstance from './main.js'
 import { C2CError, OUTPUT_SLOTS, type OutputSlot, type PipelineView } from './api.js'
+import { pipelineRecording } from './state.js'
 
 const ALL = '__all__'
 
@@ -276,7 +277,7 @@ export function pipelineActions(self: ModuleInstance): CompanionActionDefinition
 			options: [pipeField],
 			callback: async ({ options }) =>
 				self.run('toggle program recording', async () => {
-					if (knownPipeline(self, options.pipeline).status.recording) {
+					if (pipelineRecording(knownPipeline(self, options.pipeline))) {
 						await self.client().pipelineRecordStop(options.pipeline)
 					} else {
 						await self.client().pipelineRecordStart(options.pipeline)

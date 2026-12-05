@@ -1,7 +1,7 @@
 import { combineRgb, type CompanionFeedbackDefinitions } from '@companion-module/base'
 import type ModuleInstance from './main.js'
 import { inputChoices, ALL } from './actions.js'
-import { pipelineRole, pipelineSlotState } from './state.js'
+import { pipelineRecording, pipelineRole, pipelineSlotState } from './state.js'
 
 export type FeedbacksSchema = {
 	recording: { type: 'boolean'; options: { input: string } }
@@ -167,7 +167,7 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 			description: 'True while the pipeline program is being recorded.',
 			options: [pipeField],
 			defaultStyle: { bgcolor: RED, color: WHITE },
-			callback: ({ options }) => Boolean(self.pipeline(options.pipeline)?.status.recording),
+			callback: ({ options }) => pipelineRecording(self.pipeline(options.pipeline)),
 		},
 	}
 	self.setFeedbackDefinitions(feedbacks)
