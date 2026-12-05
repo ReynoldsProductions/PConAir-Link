@@ -22,7 +22,11 @@
     <span id="clock" class="clock"></span>
   </header>
   <div id="banner" class="banner" hidden></div>
-  <main>
+  <nav class="tabs" role="tablist" aria-label="Views">
+    <button type="button" role="tab" id="tab-inputs" aria-controls="view-inputs" aria-selected="true">Inputs</button>
+    <button type="button" role="tab" id="tab-pipelines" aria-controls="view-pipelines" aria-selected="false" tabindex="-1">Pipelines</button>
+  </nav>
+  <main id="view-inputs" role="tabpanel" aria-labelledby="tab-inputs">
     <section>
       <div class="section-head">
         <h2>Inputs <small id="save-root"></small></h2>
@@ -46,6 +50,57 @@
       </div>
     </section>
   </main>
+
+  <main id="view-pipelines" role="tabpanel" aria-labelledby="tab-pipelines" hidden>
+    <section>
+      <div class="section-head">
+        <h2>Pipelines</h2>
+        <button id="add-pipeline" type="button">+ New pipeline</button>
+      </div>
+      <p id="pipelines-note" class="muted small" role="status"></p>
+      <div id="pipelines" class="grid pipeline-grid"></div>
+      <p id="no-pipelines" class="muted" hidden>No pipelines yet — use “New pipeline” to send an input to YouTube, Facebook or any RTMP/SRT destination.</p>
+    </section>
+  </main>
+
+  <template id="pipeline-card">
+    <article class="card pipeline">
+      <div class="card-head">
+        <div>
+          <h3 class="name"></h3>
+          <div class="label muted small"></div>
+        </div>
+        <span class="onair pill" role="status"></span>
+      </div>
+      <div class="muted small fmt"></div>
+      <div class="pl-actions">
+        <button type="button" class="pl-toggle">Start</button>
+        <button type="button" class="pl-edit secondary">Edit</button>
+        <button type="button" class="pl-delete danger">Delete</button>
+      </div>
+      <dl class="meta sources"></dl>
+      <div class="used-by muted small" hidden></div>
+      <ul class="slots"></ul>
+      <div class="rec">
+        <div class="take-row small"><span class="rec-clip muted"></span><span class="take muted"></span></div>
+        <div class="rec-status"><span class="rec-dot"></span><span class="rec-text">Not recording</span></div>
+        <div class="rec-detail muted"></div>
+        <button class="rec-btn" type="button">● Start recording</button>
+      </div>
+      <p class="card-error" role="alert" hidden></p>
+    </article>
+  </template>
+
+  <template id="slot-row">
+    <li class="slot">
+      <span class="slot-name"></span>
+      <span class="slot-state pill"></span>
+      <span class="slot-dest muted small"></span>
+      <span class="slot-stats muted small"></span>
+      <span class="slot-error small" hidden></span>
+      <button type="button" class="slot-toggle secondary small-btn"></button>
+    </li>
+  </template>
 
   <template id="input-card">
     <article class="card">
@@ -130,6 +185,107 @@
       </div>
     </form>
   </dialog>
+
+  <dialog id="pipeline-drawer" class="drawer" aria-labelledby="pd-title">
+    <form id="pipeline-form" autocomplete="off" novalidate>
+      <div class="drawer-head">
+        <h3 id="pd-title">New pipeline</h3>
+        <button type="button" id="pd-close" class="secondary small-btn" aria-label="Close editor">✕</button>
+      </div>
+      <div class="drawer-body">
+        <fieldset>
+          <legend>General</legend>
+          <label>Name (used in stream names)
+            <input name="name" maxlength="24" pattern="[a-z0-9][a-z0-9_\-]*" placeholder="main" required>
+          </label>
+          <label>Label <input name="label" maxlength="48" placeholder="Main show"></label>
+          <label>Mode
+            <select name="mode"><option value="encode">Encode (switch, failover, re-encode)</option><option value="passthrough">Passthrough (one source, no re-encode)</option></select>
+          </label>
+          <p class="muted small mode-note" hidden>Mode and format can't change while the pipeline is on air.</p>
+        </fieldset>
+        <fieldset>
+          <legend>Sources</legend>
+          <label>Primary <select name="primary"></select></label>
+          <label class="encode-only">Backup <select name="backup"></select></label>
+          <label class="encode-only">Placeholder <select name="placeholder"></select></label>
+        </fieldset>
+        <fieldset class="encode-only">
+          <legend>Video &amp; audio</legend>
+          <div class="row2">
+            <label>Size <select name="size"></select></label>
+            <label>Frame rate <select name="fps"></select></label>
+          </div>
+          <div class="row2">
+            <label>Video kbps <input name="kbps" type="number" min="500" max="50000" step="100"></label>
+            <label>Codec <select name="codec"></select></label>
+          </div>
+          <div class="row2">
+            <label>Audio kbps <input name="audioKbps" type="number" min="96" max="320" step="16"></label>
+            <label>Encoder <select name="encoder"></select></label>
+          </div>
+        </fieldset>
+        <fieldset class="encode-only">
+          <legend>Failover</legend>
+          <div class="row2">
+            <label>Loss timeout (ms) <input name="lossTimeoutMs" type="number" min="300" max="10000" step="100"></label>
+            <label>Auto-return <select name="autoReturn"><option value="manual">Manual</option><option value="after-stable">After source is stable</option></select></label>
+          </div>
+          <label class="stable-row">Stable for (seconds) <input name="stableSeconds" type="number" min="1" max="600"></label>
+        </fieldset>
+        <div id="slot-fields"></div>
+        <fieldset>
+          <legend>Recording</legend>
+          <label>Clip name <input name="clip" maxlength="48" placeholder="main"></label>
+        </fieldset>
+      </div>
+      <div class="drawer-foot">
+        <p id="pd-error" class="form-error" role="alert" hidden></p>
+        <div class="dialog-btns">
+          <button type="button" id="pd-cancel" class="secondary">Cancel</button>
+          <button type="submit" id="pd-save">Save</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <template id="slot-fields-tpl">
+    <fieldset class="slot-fs">
+      <legend class="slot-legend"></legend>
+      <label class="check"><input type="checkbox" name="use"> Use this output</label>
+      <div class="slot-body">
+        <label>Destination preset <select name="preset"></select></label>
+        <p class="muted small preset-notes"></p>
+        <div class="row2">
+          <label>Protocol <select name="protocol"></select></label>
+        </div>
+        <label>URL <input name="url" type="text" maxlength="512" spellcheck="false" placeholder="rtmps://…"></label>
+        <label class="key-row"><span class="key-label">Stream key</span>
+          <input name="streamKey" type="password" autocomplete="new-password" spellcheck="false" maxlength="256" data-lpignore="true">
+          <span class="key-hint muted small"></span>
+        </label>
+        <label class="check clear-key" hidden><input type="checkbox" name="clearKey"> Remove the stored key</label>
+        <div class="proto srt" hidden>
+          <div class="row2">
+            <label>SRT latency (ms) <input name="srtLatency" type="number" min="20" max="8000"></label>
+            <label>Stream ID <input name="srtStreamId" type="text" maxlength="512" spellcheck="false"></label>
+          </div>
+          <label>SRT passphrase <input name="srtPass" type="password" autocomplete="new-password" maxlength="79" data-lpignore="true"><span class="pass-hint muted small"></span></label>
+        </div>
+        <div class="proto udp" hidden>
+          <div class="row2">
+            <label>TTL <input name="udpTtl" type="number" min="1" max="255"></label>
+            <label>Packet size <input name="udpPkt" type="number" min="188" max="1500"></label>
+          </div>
+        </div>
+        <div class="proto hls" hidden>
+          <label>Segment seconds <input name="hlsSeg" type="number" min="1" max="10"></label>
+        </div>
+        <p class="warn small kbps-warn" role="status" hidden></p>
+        <p class="form-error slot-error-msg" role="alert" hidden></p>
+      </div>
+    </fieldset>
+  </template>
 
   <script src="vendor/hls.min.js"></script>
   <script src="app.js" type="module"></script>

@@ -13,7 +13,7 @@ import { createPipelinesRoutes } from './routes/pipelines.js';
 export { checkBasicAuth } from './auth.js';
 
 const STATIC_TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
-const STATIC_FILES = new Set(['/index.html', '/app.js', '/preview-player.js', '/inputs-admin.js', '/style.css', '/vendor/hls.min.js']);
+const STATIC_FILES = new Set(['/index.html', '/app.js', '/preview-player.js', '/inputs-admin.js', '/pipelines.js', '/pipeline-editor.js', '/pipeline-format.js', '/pipeline-slot.js', '/style.css', '/vendor/hls.min.js']);
 const MAX_BODY_BYTES = 4096;
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
