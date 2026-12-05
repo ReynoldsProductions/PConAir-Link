@@ -1,0 +1,113 @@
+# Pipelines contract (Phase 1.0)
+
+The shared shapes that every Phase 1+ lane builds against. Code-level constants live in
+`console/src/pipelines/contract.js` and `console/src/formats.js`; import them, don't copy them.
+Change this file in its own PR before changing a shape.
+
+## `pipelines.json`
+
+Written by the console (atomic write, mode 0600), read by `c2c-egress` and `c2c-switcher`.
+
+```jsonc
+{
+  "version": 1,
+  "pipelines": [
+    {
+      "name": "main",                       // PIPELINE_NAME_RE, no "__"; immutable
+      "label": "Main show",                 // ≤ 48 chars
+      "mode": "encode",                     // MODES: encode | passthrough
+      "enabled": false,                     // desired state: on air or not (Start/Stop)
+      "format": { "size": "1080p", "fps": "60000/1001" },   // validateFormat(); ignored in passthrough
+      "encoder": "auto",                    // ENCODERS: auto | nvenc | software
+      "renditions": [                       // ≥ 1; the first one is "main" and is published as pgm-<name>
+        { "id": "main", "video": { "codec": "h264", "kbps": 9000, "gopSeconds": 2 }, "audio": { "kbps": 192 } },
+        { "id": "fb",   "video": { "codec": "h264", "kbps": 6000, "gopSeconds": 2 }, "audio": { "kbps": 128 } }
+      ],                                    // extra renditions are published as pgm-<name>__<id>
+      "sources": {
+        "primary": "input:studioa-1",       // parseSourceRef(); passthrough: the only source
+        "backup": "input:studioa-2",        // optional, encode only
+        "placeholder": "media:slate.png",   // encode only; defaults to the built-in slate
+        "extra": ["input:studiob", "media:loop.mp4", "bars"]   // encode only (Phase 3)
+      },
+      "failover": { "lossTimeoutMs": 1000, "autoReturn": "manual", "stableSeconds": 10 },
+      "outputs": {
+        "primary":   { "enabled": true, "protocol": "rtmps", "url": "rtmps://a.rtmps.youtube.com:443/live2",
+                       "streamKey": "…", "rendition": "main", "preset": "youtube-primary" },
+        "secondary": { "enabled": true, "protocol": "rtmps", "url": "rtmps://b.rtmps.youtube.com:443/live2?backup=1",
+                       "streamKey": "…", "rendition": "main", "preset": "youtube-backup" }
+      },
+      "recording": { "clip": "main" }
+    }
+  ]
+}
+```
+
+Protocol-specific output fields (only when relevant): `srt: { latencyMs, passphrase, streamId }` for
+`srt-caller`/`srt-listener` (listener `url` is `srt://0.0.0.0:<port>` with the port from
+`EGRESS_PORT_MIN..MAX`), `udp: { ttl, pktSize }` (private or multicast destinations only),
+`hls: { segmentSeconds, headers }` for `hls-push`.
+
+Validation rules (lane 1A): see RESTREAM_PLAN.md "Validation", plus: URL scheme matches protocol
+(`urlMatchesProtocol`); output codec allowed by protocol (`protocolSupportsCodec`); output `rendition`
+exists; passthrough has exactly one source, no failover, one implicit rendition; `pgm:` graph is a DAG,
+depth ≤ 3; input names may not start with `pgm-` (`isReservedInputName`).
+
+## Secrets
+
+`streamKey`, `srt.passphrase` and `hls.headers` values are secrets. They are **never** returned by any GET:
+responses carry `"streamKeySet": true, "streamKeyHint": "••••1a2b"` (last 4 chars) instead. On PUT, an
+absent or empty key keeps the stored one. `redact()` (lane 1C) must remove them from every log line and
+status field.
+
+## Console HTTP API (lane 1A)
+
+All under the existing auth; mutating routes are rate-limited and audited like the input routes. JSON
+bodies stay under the 4 KB limit.
+
+| Method | Path | Body / result |
+|---|---|---|
+| GET | `/api/pipelines` | `{ pipelines: [PipelineView] }` (config with secrets replaced + live status merged) |
+| GET | `/api/pipelines/formats` | `{ formats: formatCatalog(), protocols, presets, encoders, capabilities }` |
+| POST | `/api/pipelines` | create; 201 `PipelineView`; 400 `{ error }` |
+| PUT | `/api/pipelines/:name` | update (format/mode can't change while on air: 409) |
+| DELETE | `/api/pipelines/:name` | 409 if on air or used as `pgm:` by another pipeline (lists them) |
+| POST | `/api/pipelines/:name/start` \| `/stop` | sets `enabled`; stop with dependants needs `{ "confirm": true }` |
+| POST | `/api/pipelines/:name/outputs/:slot/start` \| `/stop` | per-slot `enabled` |
+| POST | `/api/pipelines/:name/record/start` \| `/stop` | program recording (lane 1E) |
+| POST | `/api/pipelines/:name/cut` | `{ "to": "primary"\|"backup"\|"placeholder"\|"<source ref>" }` (Phase 2+) |
+| POST | `/api/pipelines/:name/preview` \| `/take` \| `/swap` \| `/lock` | Phase 2/3 |
+
+## `c2c-egress` status (lane 1B)
+
+`GET http://c2c-egress:8091/status`:
+
+```jsonc
+{ "pipelines": { "main": { "slots": {
+  "primary":   { "state": "live", "since": "2026-12-05T10:00:00Z", "kbps": 9310, "retries": 0, "lastError": null },
+  "secondary": { "state": "retrying", "since": "…", "kbps": 0, "retries": 3, "lastError": "<redacted message>", "nextRetryAt": "…" }
+} } }, "error": null }
+```
+
+`state` ∈ `SLOT_STATES`. Backoff 1 s → 30 s, reset after 60 s live. `source-missing` = the program/input
+stream isn't present in OME.
+
+## `c2c-switcher` status (Phase 2)
+
+`GET http://c2c-switcher:8092/status` and `GET /capabilities` (see RESTREAM_ORCHESTRATION.md, design 2):
+
+```jsonc
+{ "pipelines": { "main": {
+  "state": "on-air",                 // PIPELINE_STATES
+  "role": "BACKUP",                  // ON_AIR_ROLES
+  "onAir": "input:studioa-2", "preview": "input:studiob",
+  "failoverActive": true, "locked": false,
+  "sources": { "input:studioa-1": { "healthy": false, "lastFrameAgeMs": 5320 }, "…": {} },
+  "encoder": "nvenc", "gpu": 0
+} }, "error": null }
+```
+
+## Companion variables (lanes 1H, 2G)
+
+Per pipeline `<p>`: `pgm_<p>_state`, `pgm_<p>_role`, `pgm_<p>_onair`, `pgm_<p>_rec`, `pgm_<p>_rec_take`,
+`pgm_<p>_out1_state`, `pgm_<p>_out2_state`. Feedback colours: PRIMARY green, BACKUP amber, PLACEHOLDER red
+(flashing), MANUAL blue, OFF grey.
