@@ -22,6 +22,7 @@ safest way to 1080p30 on this class of board. The script detects it automaticall
 ## Use
 
 ```bash
+docker build -t sbc-ffmpeg:local .            # once: Debian ffmpeg with working RTMPS (GnuTLS)
 ./sbc-stream.sh --probe                         # list cameras + their formats, and audio devices
 SOURCE=test DRY_RUN=1 SIZE=1920x1080 ./sbc-stream.sh   # synthetic picture, output discarded
 DRY_RUN=1 SIZE=1920x1080 ./sbc-stream.sh        # real webcam, output discarded
@@ -46,6 +47,9 @@ RTMPS), `MAX_TEMP_C` (85: the test stops if the SoC reaches this), `LOG_DIR`.
 temperature, CPU clock and CPU busy %. `events.log` records starts, restarts and stops, and
 `ffmpeg-<run>.log` holds ffmpeg's warnings. "Safe" means fps steady at the target, speed ≈ 1.0×, no
 growth in drop_frames, no restarts, and the CPU clock not throttled.
+
+**Don't use `linuxserver/ffmpeg` here:** its OpenSSL-based TLS fails every RTMPS publish (verified
+2026-12-05, x86_64 and arm64). The Dockerfile uses Debian's own ffmpeg build, which uses GnuTLS.
 
 Known limits: the stream key is in ffmpeg's argv inside the container (visible to local users via
 `ps`). A UVC H.264 webcam's keyframe interval is set by the camera; YouTube wants ≤ 4 s.
