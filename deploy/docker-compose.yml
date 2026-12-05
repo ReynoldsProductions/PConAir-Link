@@ -38,6 +38,11 @@ services:
       - INPUTS=${SEED_INPUTS:-cam1:8897}
       - INPUTS_FILE=/data/inputs.json
       - STATE_FILE=/data/state.json
+      - PIPELINES_FILE=/data/pipelines.json
+      # Restream egress: SRT-listener output ports (must not overlap RELAY_PORT_MIN..MAX) and its status endpoint.
+      - EGRESS_PORT_MIN=${EGRESS_PORT_MIN:-9100}
+      - EGRESS_PORT_MAX=${EGRESS_PORT_MAX:-9115}
+      - EGRESS_STATUS_URL=${EGRESS_STATUS_URL:-http://c2c-egress:8091}
       - RELAY_PORT_MIN=${RELAY_PORT_MIN:-8897}
       - RELAY_PORT_MAX=${RELAY_PORT_MAX:-8912}
       - RELAY_STATUS_URL=http://c2c-relay:8090

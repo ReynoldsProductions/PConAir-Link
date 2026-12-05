@@ -4,6 +4,7 @@
 import { readFile, writeFile, rename, mkdir, chmod } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { randomInt } from 'node:crypto';
+import { isReservedInputName } from './pipelines/contract.js';
 
 export const NAME_RE = /^[a-z0-9][a-z0-9_-]{0,23}$/;
 const PASS_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'; // no look-alikes (0/O, 1/l/I)
@@ -21,6 +22,9 @@ export function generatePassphrase(length = 24) {
 export function validateInput(raw, { others = [], portMin, portMax }) {
   const name = String(raw?.name ?? '').trim().toLowerCase();
   if (!NAME_RE.test(name)) throw new InputConfigError('name must be 1-24 chars: a-z, 0-9, "-" or "_", starting with a letter/digit');
+  if (isReservedInputName(name)) {
+    throw Object.assign(new InputConfigError(`input name "${name}" is reserved: names starting with "pgm-" belong to pipeline programs; use another name`), { reservedName: true });
+  }
   if (others.some((o) => o.name === name)) throw new InputConfigError(`an input named "${name}" already exists`);
 
   const port = Number(raw?.port);
@@ -71,7 +75,10 @@ export function createInputsStore(path, { portMin, portMax, seed = [], log = con
     try {
       inputs = Object.freeze(parseInputsFile(await readFile(path, 'utf8'), range));
     } catch (err) {
-      if (err.code !== 'ENOENT') throw new InputConfigError(`invalid inputs file ${path}: ${err.message}`);
+      if (err.code !== 'ENOENT') {
+        const hint = err.reservedName ? ` - rename it in ${path} (and update anything that uses it), then restart` : '';
+        throw new InputConfigError(`invalid inputs file ${path}: ${err.message}${hint}`);
+      }
       inputs = Object.freeze(seed.reduce((acc, raw) => [...acc, validateInput(raw, { others: acc, ...range })], []));
       await persist(inputs);
       log.info(`[inputs] created ${path} with ${inputs.length} seeded input(s)`);

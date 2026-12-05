@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { createApp } from '../src/app.js';
 import { createStateStore } from '../src/state.js';
 import { createInputsStore } from '../src/inputs-config.js';
+import { createPipelinesStore } from '../src/pipelines-config.js';
 import { createRecordingService } from '../src/recording.js';
 import { streamInfo, streamStats, recordingRecord } from './fixtures.js';
 
@@ -33,7 +34,7 @@ export function fakeOme(ome) {
   };
 }
 
-export async function startTestApp({ clock, listRecordings = async () => [], relayStatus, throttle, log = quietLog, configExtra = {} } = {}) {
+export async function startTestApp({ clock, listRecordings = async () => [], relayStatus, throttle, log = quietLog, configExtra = {}, egressClient = { status: async () => ({ ok: true, pipelines: {}, error: null }) }, presets } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'c2c-app-'));
   const publicDir = join(dir, 'public');
   const recDir = join(dir, 'rec');
@@ -41,7 +42,7 @@ export async function startTestApp({ clock, listRecordings = async () => [], rel
   await writeFile(join(publicDir, 'index.html'), '<!doctype html><title>t</title>');
   const config = {
     consoleUser: 'engineer', consolePassword: PASS, apiKey: API_KEY, staleAfterMs: 5000, omeApp: 'app',
-    omePreviewUrl: 'http://ome:3333', recordingsDir: recDir, publicHost: '10.0.0.5', relayPortMin: 8897, relayPortMax: 8899, ...configExtra,
+    omePreviewUrl: 'http://ome:3333', recordingsDir: recDir, egressPortMin: 9100, egressPortMax: 9102, publicHost: '10.0.0.5', relayPortMin: 8897, relayPortMax: 8899, ...configExtra,
   };
   const ome = { live: new Set(['cam1']), records: [], starts: [] };
   const state = createStateStore(join(dir, 'state.json'), { log: quietLog });
@@ -51,19 +52,25 @@ export async function startTestApp({ clock, listRecordings = async () => [], rel
   // enabled-defaults-to-false behavior itself is covered in inputs-config.test.js.
   const inputs = createInputsStore(join(dir, 'inputs.json'), { portMin: 8897, portMax: 8899, seed: [{ name: 'cam1', port: 8897, passphrase: PP, enabled: true }, { name: 'cam2', port: 8898, passphrase: PP, enabled: true }], log: quietLog });
   await inputs.load();
+  const pipelines = createPipelinesStore(join(dir, 'pipelines.json'), { portMin: 9100, portMax: 9102, getInputs: () => inputs.list(), log: quietLog });
+  await pipelines.load();
   const recording = createRecordingService({ config, ome: fakeOme(ome), state, inputs, relayStatus, clock, log: quietLog });
   const fetchImpl = async (u) => new Response(`proxied ${u}`, { status: 200, headers: { 'content-type': 'application/vnd.apple.mpegurl' } });
-  const server = createServer(createApp({ config, recording, inputs, state, publicDir, listRecordings, fetchImpl, log, ...(throttle ? { throttle } : {}) }));
+  const server = createServer(createApp({ config, recording, inputs, state, publicDir, listRecordings, fetchImpl, log, pipelines, egressClient, presets, ...(throttle ? { throttle } : {}) }));
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const get = (path, headers = { Authorization: AUTH }) => fetch(base + path, { headers });
   const post = (path, body, headers = { Authorization: AUTH, 'X-C2C-Request': '1', 'Content-Type': 'application/json' }) =>
     fetch(base + path, { method: 'POST', headers, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body) });
+  const send = (method) => (path, body, headers = { Authorization: AUTH, 'X-C2C-Request': '1', 'Content-Type': 'application/json' }) =>
+    fetch(base + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const put = send('PUT');
+  const del = send('DELETE');
   const close = async () => {
     server.close();
     await rm(dir, { recursive: true, force: true });
   };
-  return { base, get, post, close, ome, state, inputs, recDir, dir };
+  return { base, get, post, put, del, pipelines, close, ome, state, inputs, recDir, dir };
 }
 
 export const data = async (resP) => (await (await resP).json()).data;

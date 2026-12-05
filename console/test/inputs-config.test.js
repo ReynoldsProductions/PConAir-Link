@@ -76,3 +76,19 @@ test('store rejects a corrupt file instead of silently replacing it', async () =
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('input names starting with pgm- are reserved', async () => {
+  assert.throws(() => validateInput({ name: 'PGM-main', port: 8898, passphrase: PP }, { ...range }), /reserved.*pgm-/);
+  assert.doesNotThrow(() => validateInput({ name: 'pgmcam', port: 8898, passphrase: PP }, { ...range }));
+  const dir = await mkdtemp(join(tmpdir(), 'c2c-inputs-'));
+  try {
+    const path = join(dir, 'inputs.json');
+    await writeFile(path, JSON.stringify({ inputs: [{ name: 'pgm-old', port: 8897, passphrase: PP }] }));
+    await assert.rejects(createInputsStore(path, { ...range, log: quiet }).load(), /pgm-old.*reserved[\s\S]*rename it in .*inputs\.json/);
+    const s = createInputsStore(join(dir, 'ok.json'), { ...range, log: quiet });
+    await s.load();
+    await assert.rejects(s.add({ name: 'pgm-x' }), /reserved/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
