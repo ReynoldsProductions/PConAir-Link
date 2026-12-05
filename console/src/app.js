@@ -71,8 +71,8 @@ function clientIp(req, trustProxy) {
   return req.socket?.remoteAddress || 'unknown';
 }
 
-export function createApp({ config, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle(), pipelines, egressClient, presets = [], capabilities }) {
-  const pipelineRoutes = pipelines ? createPipelinesRoutes({ config, pipelines, egressClient, presets, capabilities, log }) : null;
+export function createApp({ config, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle(), pipelines, egressClient, presets, capabilities }) {
+  const pipelineRoutes = pipelines ? createPipelinesRoutes({ config, pipelines, recording, egressClient, presets, capabilities, log }) : null;
 
   async function recordings(showAll) {
     const all = await listRecordings();

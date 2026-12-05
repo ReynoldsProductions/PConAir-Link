@@ -54,7 +54,7 @@ export async function startTestApp({ clock, listRecordings = async () => [], rel
   await inputs.load();
   const pipelines = createPipelinesStore(join(dir, 'pipelines.json'), { portMin: 9100, portMax: 9102, getInputs: () => inputs.list(), log: quietLog });
   await pipelines.load();
-  const recording = createRecordingService({ config, ome: fakeOme(ome), state, inputs, relayStatus, clock, log: quietLog });
+  const recording = createRecordingService({ config, ome: fakeOme(ome), state, inputs, pipelines, relayStatus, clock, log: quietLog });
   const fetchImpl = async (u) => new Response(`proxied ${u}`, { status: 200, headers: { 'content-type': 'application/vnd.apple.mpegurl' } });
   const server = createServer(createApp({ config, recording, inputs, state, publicDir, listRecordings, fetchImpl, log, pipelines, egressClient, presets, ...(throttle ? { throttle } : {}) }));
   await new Promise((r) => server.listen(0, '127.0.0.1', r));

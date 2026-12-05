@@ -79,11 +79,11 @@ test('validation and lookup errors', async () => {
   }
 });
 
-test('Phase 2 / recording actions answer 501 for now', async () => {
+test('Phase 2 actions answer 501 for now', async () => {
   const t = await startTestApp();
   try {
     await t.post('/api/pipelines', body());
-    for (const p of ['record/start', 'record/stop', 'cut', 'preview', 'take', 'swap', 'lock']) {
+    for (const p of ['cut', 'preview', 'take', 'swap', 'lock']) {
       assert.equal((await j(t.post(`/api/pipelines/main/${p}`, {}))).status, 501, p);
     }
   } finally {
@@ -203,6 +203,42 @@ test('deleting an input used by any pipeline role is refused with the pipelines 
     assert.ok(t.inputs.find('cam2'));
     await t.del('/api/pipelines/main');
     assert.equal((await j(t.post('/api/config/inputs/cam2/delete', {}))).status, 200);
+  } finally {
+    await t.close();
+  }
+});
+
+test('program recording: start/stop via the recording service, status in the view, bearer allowed', async () => {
+  const t = await startTestApp();
+  try {
+    await t.post('/api/pipelines', body({ outputs: undefined }));
+    assert.equal((await j(t.post('/api/pipelines/main/record/start', {}))).status, 409, 'program not on air yet');
+    t.ome.live.add('pgm-main');
+    let r = await j(t.post('/api/pipelines/main/record/start', { clip: 'Opening' }));
+    assert.equal(r.status, 200);
+    assert.equal(t.ome.starts.at(-1).name, 'pgm-main');
+    let p = (await j(t.get('/api/pipelines'))).json.data.pipelines[0];
+    assert.equal(p.recording.stream, 'pgm-main');
+    assert.ok(p.recording.recording, 'active recording reported');
+    r = await j(t.post('/api/pipelines/main/record/stop', {}, bearer));
+    assert.equal(r.status, 200);
+    p = (await j(t.get('/api/pipelines'))).json.data.pipelines[0];
+    assert.equal(p.recording.recording, null);
+    assert.equal((await j(t.post('/api/pipelines/nope/record/start', {}))).status, 404);
+  } finally {
+    await t.close();
+  }
+});
+
+test('recording status failure does not break the pipeline list; formats default to the built-in presets', async () => {
+  const t = await startTestApp();
+  try {
+    await t.post('/api/pipelines', body({ outputs: undefined }));
+    t.ome.records = null; // makes listRecords() return something unusable
+    const list = await j(t.get('/api/pipelines'));
+    assert.equal(list.status, 200);
+    const d = (await j(t.get('/api/pipelines/formats'))).json.data;
+    assert.ok(d.presets.some((x) => x.id === 'youtube-primary'));
   } finally {
     await t.close();
   }

@@ -8,9 +8,10 @@ import { formatCatalog } from '../formats.js';
 import { PROTOCOLS, ENCODERS, MODES, OUTPUT_SLOTS } from '../pipelines/contract.js';
 import { PROTOCOL_CODECS } from '../formats.js';
 import { secretsOf } from '../pipelines/views.js';
+import { PRESETS } from '../pipelines/presets.js';
 
 const PREFIX = '/api/pipelines';
-const BEARER_OK = /^\/api\/pipelines\/[^/]+\/(start|stop|outputs\/[^/]+\/(start|stop))$/;
+const BEARER_OK = /^\/api\/pipelines\/[^/]+\/(start|stop|record\/(start|stop)|outputs\/[^/]+\/(start|stop))$/;
 
 const protocolList = () => Object.keys(PROTOCOLS).map((id) => ({ id, schemes: PROTOCOLS[id], codecs: PROTOCOL_CODECS[id] }));
 
@@ -19,16 +20,20 @@ function scrub(value, secrets) {
   return JSON.parse(secrets.reduce((text, s) => text.split(JSON.stringify(s).slice(1, -1)).join('[redacted]'), JSON.stringify(value)));
 }
 
-export function createPipelinesRoutes({ config, pipelines, egressClient, presets = [], capabilities = async () => null, log = console }) {
+export function createPipelinesRoutes({ config, pipelines, egressClient, recording, presets = PRESETS, capabilities = async () => null, log = console }) {
   const done = (data, status = 200) => ({ status, data });
+
+  // Program recording state for the view; an OME outage must not break the pipeline list.
+  const recordingOf = async (name) => (recording ? recording.recordingStatus({ kind: 'pgm', name }).catch(() => null) : null);
 
   async function withStatus(list) {
     const egress = await egressClient.status().catch((err) => ({ ok: false, pipelines: {}, error: err.message }));
-    return list.map((p) => {
+    const recs = await Promise.all(list.map((p) => recordingOf(p.name)));
+    return list.map((p, i) => {
       const live = egress.ok ? egress.pipelines[p.name] : null;
       const slots = scrub(live?.slots ?? {}, secretsOf(p));
       const state = !egress.ok ? 'unknown' : live?.state ?? (p.enabled ? 'starting' : 'stopped');
-      return { ...toView(p), status: { state, slots, ...(egress.ok ? {} : { error: egress.error }) } };
+      return { ...toView(p), recording: recs[i], status: { state, slots, ...(egress.ok ? {} : { error: egress.error }) } };
     });
   }
 
@@ -73,8 +78,11 @@ export function createPipelinesRoutes({ config, pipelines, egressClient, presets
       if (!OUTPUT_SLOTS.includes(slot[1])) throw new HttpError(404, `unknown output slot: ${slot[1]}`);
       return done(toView(await pipelines.setOutputEnabled(name, slot[1], slot[2] === 'start')));
     }
-    // TODO(1E): record/start | record/stop once recording.js is generalised to recordable streams.
-    if (/^(record\/(start|stop)|cut|preview|take|swap|lock)$/.test(rest ?? '')) throw new HttpError(501, `${rest} is not implemented yet`);
+    if (method === 'POST' && (rest === 'record/start' || rest === 'record/stop')) {
+      if (!recording) throw new HttpError(501, 'recording is not available');
+      return done(rest === 'record/start' ? await recording.startRecording({ kind: 'pgm', name, clip: body.clip }) : await recording.stopRecording({ kind: 'pgm', name }));
+    }
+    if (/^(cut|preview|take|swap|lock)$/.test(rest ?? '')) throw new HttpError(501, `${rest} is not implemented yet`);
     throw new HttpError(rest || method === 'GET' ? 404 : 405, rest ? 'not found' : 'method not allowed');
   }
 
