@@ -108,7 +108,7 @@ export function createPipelines({ api, showBanner, getInputs }) {
 
   function toggleSlot(p, slot) {
     const on = Boolean(p.outputs[slot].enabled);
-    if (on && !confirm(`Stop the ${slot} output of ${p.name}?`)) return;
+    if (on && p.enabled && !confirm(`Stop the ${slot} output of ${p.name}?`)) return;
     act(p.name, `${p.name}:${slot}`, () => api(`/api/pipelines/${enc(p.name)}/outputs/${slot}/${on ? 'stop' : 'start'}`, { method: 'POST', body: {} }));
   }
 
@@ -187,8 +187,11 @@ export function createPipelines({ api, showBanner, getInputs }) {
     err.textContent = st?.lastError ? `Last error: ${st.lastError}` : '';
     err.hidden = !st?.lastError;
     const btn = $('.slot-toggle', row);
-    btn.textContent = out.enabled ? 'Stop' : 'Start';
-    btn.setAttribute('aria-label', `${out.enabled ? 'Stop' : 'Start'} ${slot} output of ${p.name}`);
+    // On air the flag means start/stop; while the pipeline is stopped it only means enable/disable.
+    const verb = p.enabled ? (out.enabled ? 'Stop' : 'Start') : (out.enabled ? 'Disable' : 'Enable');
+    btn.textContent = verb;
+    btn.setAttribute('aria-label', `${verb} ${slot} output of ${p.name}`);
+    btn.title = p.enabled ? '' : out.enabled ? 'Output enabled: starts when the pipeline starts' : 'Output disabled: will not start with the pipeline';
     btn.disabled = pending.has(`${p.name}:${slot}`);
   }
 
