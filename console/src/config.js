@@ -46,6 +46,14 @@ export function loadConfig(env = process.env) {
   if (!validPort(relayPortMin) || !validPort(relayPortMax) || relayPortMin > relayPortMax) {
     throw new ConfigError('RELAY_PORT_MIN/RELAY_PORT_MAX must be ports 1-65535 with MIN <= MAX');
   }
+  const egressPortMin = Number(env.EGRESS_PORT_MIN || 9100);
+  const egressPortMax = Number(env.EGRESS_PORT_MAX || 9115);
+  if (!validPort(egressPortMin) || !validPort(egressPortMax) || egressPortMin > egressPortMax) {
+    throw new ConfigError('EGRESS_PORT_MIN/EGRESS_PORT_MAX must be ports 1-65535 with MIN <= MAX');
+  }
+  if (egressPortMin <= relayPortMax && relayPortMin <= egressPortMax) {
+    throw new ConfigError('EGRESS_PORT_MIN..MAX must not overlap RELAY_PORT_MIN..MAX');
+  }
   return Object.freeze({
     port,
     consoleUser: env.CONSOLE_USER || 'engineer',
@@ -65,6 +73,10 @@ export function loadConfig(env = process.env) {
     relayPortMin,
     relayPortMax,
     relayStatusUrl: (env.RELAY_STATUS_URL || '').replace(/\/+$/, '') || null,
+    pipelinesFile: env.PIPELINES_FILE || '/data/pipelines.json',
+    egressPortMin,
+    egressPortMax,
+    egressStatusUrl: (env.EGRESS_STATUS_URL || '').replace(/\/+$/, '') || null,
     publicHost: env.PUBLIC_HOST || '',
     recordingsShare: env.RECORDINGS_SHARE || '',
     apiKey: env.API_KEY || null,

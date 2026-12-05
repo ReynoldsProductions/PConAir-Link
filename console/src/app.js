@@ -8,6 +8,7 @@ import { HttpError } from './recording.js';
 import { InputConfigError, generatePassphrase } from './inputs-config.js';
 import { parsePreviewPath, proxyPreview } from './preview.js';
 import { createThrottle } from './throttle.js';
+import { createPipelinesRoutes } from './routes/pipelines.js';
 
 export { checkBasicAuth } from './auth.js';
 
@@ -70,7 +71,9 @@ function clientIp(req, trustProxy) {
   return req.socket?.remoteAddress || 'unknown';
 }
 
-export function createApp({ config, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle() }) {
+export function createApp({ config, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle(), pipelines, egressClient, presets = [], capabilities }) {
+  const pipelineRoutes = pipelines ? createPipelinesRoutes({ config, pipelines, egressClient, presets, capabilities, log }) : null;
+
   async function recordings(showAll) {
     const all = await listRecordings();
     const { clearedAt } = state.get();
@@ -168,6 +171,10 @@ export function createApp({ config, recording, inputs, state, listRecordings, pu
     // The API key exists for Companion (status + record control). It must not read or change the
     // input registry: that API returns every camera's SRT passphrase.
     if (authKind === 'bearer' && pathname.startsWith('/api/config/')) throw new HttpError(403, 'API key cannot access /api/config');
+    if (pipelineRoutes?.matches(pathname)) {
+      const r = await pipelineRoutes.handle({ req, pathname, authKind, ip, readJson });
+      return json(res, r.status, { success: true, data: r.data, error: null });
+    }
     if (req.method === 'GET') {
       if (pathname === '/api/inputs') return ok(res, await recording.statuses());
       if (pathname === '/api/status') return ok(res, { shoot: state.get().shoot, clearedAt: state.get().clearedAt, inputs: await recording.statuses() });

@@ -10,6 +10,8 @@ import { createApp } from './app.js';
 import { createStateStore } from './state.js';
 import { createInputsStore, generatePassphrase } from './inputs-config.js';
 import { createRecordingService } from './recording.js';
+import { createPipelinesStore } from './pipelines-config.js';
+import { createEgressStatusClient } from './pipelines/egress-status.js';
 
 let config;
 try {
@@ -32,6 +34,10 @@ const seed = config.seedInputs.map((i) => ({ ...i, passphrase: config.seedPassph
 const inputs = createInputsStore(config.inputsFile, { portMin: config.relayPortMin, portMax: config.relayPortMax, seed });
 await inputs.load();
 
+const pipelines = createPipelinesStore(config.pipelinesFile, { portMin: config.egressPortMin, portMax: config.egressPortMax, getInputs: () => inputs.list() });
+await pipelines.load();
+const egressClient = createEgressStatusClient({ url: config.egressStatusUrl });
+
 async function relayStatus() {
   if (!config.relayStatusUrl) return [];
   const res = await fetch(`${config.relayStatusUrl}/status`, { signal: AbortSignal.timeout(1500) });
@@ -40,7 +46,7 @@ async function relayStatus() {
 
 const recording = createRecordingService({ config, ome, state, inputs, relayStatus });
 const publicDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
-const handler = createApp({ config, recording, inputs, state, publicDir, listRecordings: () => listRecordings(config.recordingsDir) });
+const handler = createApp({ config, recording, inputs, state, publicDir, listRecordings: () => listRecordings(config.recordingsDir), pipelines, egressClient });
 
 createServer(handler).listen(config.port, () => {
   console.info(`[c2c-console] listening on :${config.port} — inputs: ${inputs.list().map((i) => `${i.name}:${i.port}`).join(', ') || 'none'} — shoot: ${state.get().shoot} — preview: ${config.omePreviewUrl ? 'on' : 'off'} — api key: ${config.apiKey ? 'on' : 'off'}`);

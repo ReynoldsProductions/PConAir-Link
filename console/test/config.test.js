@@ -39,3 +39,14 @@ test('loadConfig: seed passphrases, relay range, api key', () => {
   assert.equal(c.apiKey, 'k'.repeat(24));
   assert.equal(loadConfig(baseEnv).apiKey, null);
 });
+
+test('loadConfig: pipelines/egress settings, defaults and validation', () => {
+  const c = loadConfig(baseEnv);
+  assert.deepEqual([c.pipelinesFile, c.egressPortMin, c.egressPortMax, c.egressStatusUrl], ['/data/pipelines.json', 9100, 9115, null]);
+  const d = loadConfig({ ...baseEnv, PIPELINES_FILE: '/x/p.json', EGRESS_PORT_MIN: '9200', EGRESS_PORT_MAX: '9210', EGRESS_STATUS_URL: 'http://egress:8091/' });
+  assert.deepEqual([d.pipelinesFile, d.egressPortMin, d.egressPortMax, d.egressStatusUrl], ['/x/p.json', 9200, 9210, 'http://egress:8091']);
+  assert.throws(() => loadConfig({ ...baseEnv, EGRESS_PORT_MIN: '9300', EGRESS_PORT_MAX: '9200' }), ConfigError);
+  assert.throws(() => loadConfig({ ...baseEnv, EGRESS_PORT_MIN: 'x' }), ConfigError);
+  assert.throws(() => loadConfig({ ...baseEnv, EGRESS_PORT_MIN: '8900', EGRESS_PORT_MAX: '8950' }), /overlap/);
+  assert.throws(() => loadConfig({ ...baseEnv, EGRESS_PORT_MIN: '8800', EGRESS_PORT_MAX: '8897' }), /overlap/);
+});
