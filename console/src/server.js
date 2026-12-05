@@ -13,6 +13,7 @@ import { createRecordingService } from './recording.js';
 import { PRESETS } from './pipelines/presets.js';
 import { createPipelinesStore } from './pipelines-config.js';
 import { createEgressStatusClient } from './pipelines/egress-status.js';
+import { PRESETS } from './pipelines/presets.js';
 
 let config;
 try {
@@ -47,7 +48,7 @@ async function relayStatus() {
 
 const recording = createRecordingService({ config, ome, state, inputs, pipelines, relayStatus });
 const publicDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
-const handler = createApp({ config, recording, inputs, state, publicDir, listRecordings: () => listRecordings(config.recordingsDir), pipelines, egressClient });
+const handler = createApp({ config, recording, inputs, state, publicDir, listRecordings: () => listRecordings(config.recordingsDir), pipelines, egressClient, presets: PRESETS });
 
 createServer(handler).listen(config.port, () => {
   console.info(`[c2c-console] listening on :${config.port} — inputs: ${inputs.list().map((i) => `${i.name}:${i.port}`).join(', ') || 'none'} — shoot: ${state.get().shoot} — preview: ${config.omePreviewUrl ? 'on' : 'off'} — api key: ${config.apiKey ? 'on' : 'off'}`);

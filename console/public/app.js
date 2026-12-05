@@ -3,6 +3,7 @@
 
 import { createPreview } from './preview-player.js';
 import { createInputsAdmin } from './inputs-admin.js';
+import { createPipelines } from './pipelines.js';
 
 const POLL_MS = 2000;
 const RECORDINGS_POLL_MS = 10000;
@@ -42,7 +43,7 @@ async function api(path, { method = 'GET', body } = {}) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const payload = await res.json().catch(() => ({ success: false, error: `HTTP ${res.status}` }));
-  if (!payload.success) throw new Error(payload.error || `HTTP ${res.status}`);
+  if (!payload.success) throw Object.assign(new Error(payload.error || `HTTP ${res.status}`), { status: res.status });
   return payload.data;
 }
 
@@ -60,6 +61,8 @@ function setConn(ok) {
 }
 
 const admin = createInputsAdmin({ api, showBanner, onChange: () => refreshInputs() });
+
+const pipelinesView = createPipelines({ api, showBanner, getInputs: () => lastInputs });
 
 // --- shoot & all ------------------------------------------------------------
 function applyState(state) {
@@ -290,6 +293,7 @@ async function toggleListener(card) {
 }
 
 let lastInputNames = '';
+let lastInputs = [];
 async function refreshInputs() {
   try {
     const inputs = await api('/api/inputs');
@@ -299,6 +303,7 @@ async function refreshInputs() {
       lastInputNames = names;
       await admin.refresh();
     }
+    lastInputs = inputs;
     removeStaleCards(new Set(inputs.map((i) => i.name)));
     inputs.forEach(renderInput);
     $('#no-inputs').hidden = inputs.length > 0;
