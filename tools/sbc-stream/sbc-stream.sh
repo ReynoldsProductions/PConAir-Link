@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # sbc-stream.sh: webcam on an ARM SBC -> YouTube (RTMPS), for endurance testing.
 #
-# MVP test tool, not the product. It runs ffmpeg from the linuxserver/ffmpeg image (multi-arch,
-# libsrt 1.5.7), restarts it with backoff if it dies, and logs health every LOG_EVERY seconds to a
+# MVP test tool, not the product. It runs ffmpeg from a local Debian-based image (see Dockerfile;
+# build it once with `docker build -t sbc-ffmpeg:local .`), restarts it with backoff if it dies, and logs health every LOG_EVERY seconds to a
 # CSV so we can see how long a given setting runs safely (fps, speed, drops, CPU temp/clock).
 #
 # Video mode is chosen automatically:
@@ -35,7 +35,7 @@ KEY_FILE=${KEY_FILE:-$HOME/.config/sbc-stream/youtube.key}
 DRY_RUN=${DRY_RUN:-0}
 LOG_DIR=${LOG_DIR:-$HOME/sbc-stream-logs}
 LOG_EVERY=${LOG_EVERY:-30}
-IMAGE=${IMAGE:-linuxserver/ffmpeg:latest}
+IMAGE=${IMAGE:-sbc-ffmpeg:local}     # Debian ffmpeg (GnuTLS); linuxserver's OpenSSL build breaks RTMPS
 NAME=${NAME:-sbc-stream-ffmpeg}
 MAX_TEMP_C=${MAX_TEMP_C:-85}    # stop the test if the SoC gets this hot
 
