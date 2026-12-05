@@ -1,0 +1,79 @@
+# Integration harness stack. Always run with an explicit project name (`docker compose -p wt-<lane> ...`);
+# run.mjs does this for you. No container_name: so parallel projects never collide.
+# Host ports are bound to 127.0.0.1 only and come from OME_API_PORT / HTTP_SINK_PORT (set by run.mjs from
+# HOST_PORT_BASE, default 20100).
+
+x-ffmpeg-image: &ffmpeg-image linuxserver/ffmpeg@sha256:66fa8e2351fb78f9dad2c59c946be2658edcc529339320da3f2cf788312368af
+
+services:
+  ovenmediaengine:
+    image: ovenmedialabs/ovenmediaengine:v0.21.0
+    environment:
+      OME_API_TOKEN: TESTKEY-OMEAPITOKEN01
+      OME_SRT_PASSPHRASE: TESTKEY-OMEBACKHAUL01
+    volumes:
+      - ./ome/Server.xml:/opt/ovenmediaengine/bin/origin_conf/Server.xml:ro
+      - out:/recordings   # Server.xml FILE RootPath: record filePaths are relative to it
+    ports:
+      - "127.0.0.1:${OME_API_PORT:-20100}:8081"
+
+  # RTMP :1935, RTMPS :1936, SRT listener :8890 (udp). Records what it receives to /out/mtx.
+  mediamtx:
+    image: bluenviron/mediamtx@sha256:59e43552f3be43695b70c19424dc2a42fcec18075f88d91561a24ac5d70a586c # 1.21.3
+    # Non-root on purpose: mediamtx watches its config with inotify, and the root user's inotify instance
+    # quota on SkullAi is used up by other containers ("too many open files" at start-up).
+    user: "65534:65534"
+    volumes:
+      - ./mediamtx/mediamtx.yml:/mediamtx.yml:ro
+      - ${CERT_DIR:-./.work/certs}:/certs:ro
+      - out:/out
+
+  # HLS push target (HTTP PUT). Official node image, same digest as console/Dockerfile.
+  http-sink:
+    image: node@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
+    command: ["node", "/sinks/http-put-sink.mjs"]
+    environment:
+      OUT_DIR: /out/http
+      PORT: "8080"
+    volumes:
+      - ./sinks:/sinks:ro
+      - out:/out
+    ports:
+      - "127.0.0.1:${HTTP_SINK_PORT:-20101}:8080"
+
+  # --- one-shot tools, started by run.mjs with `compose run` (the profile keeps them out of `up`) ---
+
+  # Creates the capture directories in the shared volume (world-writable: mediamtx runs non-root).
+  out-init:
+    image: *ffmpeg-image
+    profiles: [tools]
+    entrypoint: ["sh", "-c", "mkdir -p /out/ome /out/udp /out/http /out/mtx && chmod 777 /out /out/*"]
+    volumes:
+      - out:/out
+
+  # Synthetic studio: ffmpeg arguments are built by lib/studio.mjs.
+  studio:
+    image: *ffmpeg-image
+    profiles: [tools]
+    entrypoint: ["ffmpeg"]
+    volumes:
+      - ${CERT_DIR:-./.work/certs}:/certs:ro
+
+  # UDP / multicast receiver writing MPEG-TS to /out/udp.
+  udp-recv:
+    image: *ffmpeg-image
+    profiles: [tools]
+    entrypoint: ["ffmpeg"]
+    volumes:
+      - out:/out
+
+  # ffprobe / ffmpeg / sh for inspecting captured files in the shared volume.
+  tools:
+    image: *ffmpeg-image
+    profiles: [tools]
+    entrypoint: ["sh"]
+    volumes:
+      - out:/out:ro
+
+volumes:
+  out: {}
