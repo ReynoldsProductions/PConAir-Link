@@ -1,16 +1,28 @@
 # Egress integration rig (project wt-1b). TEST-ONLY secrets (TESTKEY-*). Run via run.sh.
 #
-#   src      : stand-in for OME's LL-HLS output (serve-hls.mjs). Egress source template is
-#              http://src:8080/{stream}/index.m3u8, so the default HTTP reconnect input options are exercised.
-#   synth    : 1080p59.94 testsrc2 + tone, H.264/AAC, written as HLS streams pgm-a and synthb (one encode).
+#   ome      : the real OvenMediaEngine v0.21.0 with the repo's test Server.xml. Egress reads each stream from
+#              its SRT publisher, the production tap (EGRESS_SOURCE_URL_TEMPLATE below), see docs/findings/0.1.md.
+#   src      : serves a *reference* copy of the synthetic streams as HLS (serve-hls.mjs). run.sh decodes it only
+#              to compare the sinks against the source (bit-exactness); egress does not read it.
+#   synth    : 1080p59.94 testsrc2 + tone, H.264/AAC, one encode, sent over SRT to OME as pgm-a and synthb
+#              (like c2c-relay) and written as the reference HLS streams.
 #   sink-rtmp / sink-rtmps : local mediamtx sinks (RTMP, and self-signed RTMPS).
 #   egress   : the image under test.  probe: ffmpeg/ffprobe toolbox on the same network.
-name: wt-1b
+name: ${INT_PROJECT:-wt-1b}
 
 x-ffmpeg-image: &ffmpeg linuxserver/ffmpeg@sha256:66fa8e2351fb78f9dad2c59c946be2658edcc529339320da3f2cf788312368af
 x-mediamtx-image: &mediamtx bluenviron/mediamtx:1.21.3
 
 services:
+  ome:
+    image: ovenmedialabs/ovenmediaengine:v0.21.0
+    environment:
+      OME_API_TOKEN: TESTKEY-OMEAPITOKEN01
+      OME_SRT_PASSPHRASE: TESTKEY-OMEBACKHAUL01
+    volumes:
+      - ../ome/Server.xml:/opt/ovenmediaengine/bin/origin_conf/Server.xml:ro
+    networks: [itest]
+
   src:
     image: node@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530
     command: ["node", "/serve-hls.mjs"]
@@ -65,10 +77,10 @@ services:
       - 128k
       - -f
       - tee
-      - "[f=hls:hls_time=2:hls_list_size=6:hls_flags=delete_segments+omit_endlist+independent_segments]/hls/pgm-a/index.m3u8|[f=hls:hls_time=2:hls_list_size=6:hls_flags=delete_segments+omit_endlist+independent_segments]/hls/synthb/index.m3u8"
+      - "[f=hls:hls_time=2:hls_list_size=6:hls_flags=delete_segments+omit_endlist+independent_segments]/hls/pgm-a/index.m3u8|[f=hls:hls_time=2:hls_list_size=6:hls_flags=delete_segments+omit_endlist+independent_segments]/hls/synthb/index.m3u8|[f=mpegts:onfail=ignore]srt://ome:9999?streamid=default/app/pgm-a&latency=200000&passphrase=TESTKEY-OMEBACKHAUL01|[f=mpegts:onfail=ignore]srt://ome:9999?streamid=default/app/synthb&latency=200000&passphrase=TESTKEY-OMEBACKHAUL01"
     volumes:
       - ${WORK:?run via run.sh}/hls:/hls
-    depends_on: [src]
+    depends_on: [src, ome]
     restart: on-failure
     networks: [itest]
 
@@ -95,20 +107,20 @@ services:
     build:
       context: ../../../console
       dockerfile: Dockerfile.egress
-    image: wt-1b-c2c-egress:itest
+    image: ${INT_PROJECT:-wt-1b}-c2c-egress:itest
     environment:
       - PIPELINES_FILE=/data/pipelines.json
       - EGRESS_PORT_MIN=9100
       - EGRESS_PORT_MAX=9115
-      - EGRESS_SOURCE_URL_TEMPLATE=http://src:8080/{stream}/index.m3u8
+      - EGRESS_SOURCE_URL_TEMPLATE=srt://ome:9998?streamid=default/app/{stream}
       # trust the rig's self-signed RTMPS certificate (CN/SAN sink-rtmps)
       - SSL_CERT_FILE=/certs/cert.pem
     volumes:
       - ${WORK:?run via run.sh}/data:/data:ro
       - ${WORK:?run via run.sh}/certs:/certs:ro
     ports:
-      - "127.0.0.1:20701:8091"
-    depends_on: [src, sink-rtmp, sink-rtmps]
+      - "127.0.0.1:${EGRESS_STATUS_PORT:-20701}:8091"
+    depends_on: [ome, sink-rtmp, sink-rtmps]
     networks: [itest]
 
   probe:

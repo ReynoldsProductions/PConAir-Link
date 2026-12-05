@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# c2c-egress integration run (compose project wt-1b, host port 20701 only, TEST-ONLY secrets).
+# c2c-egress integration run (compose project wt-1b, host port 20701 only, TEST-ONLY secrets). Reads from a real
+# OME through its SRT publisher. Override with INT_PROJECT=wt-01 EGRESS_STATUS_PORT=20310 for another lane's block.
 #   test/integration/egress/run.sh            # full run, tears down at the end
 #   KEEP=1 test/integration/egress/run.sh     # leave the rig up (and the work dir) for inspection
 # Needs: docker compose, node, python3, openssl, curl.
@@ -7,8 +8,9 @@ set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 export WORK=${WORK:-$(mktemp -d "${TMPDIR:-/tmp}/egress-itest.XXXXXX")}
-STATUS=http://127.0.0.1:20701/status
-DC=(docker compose -p wt-1b -f "$HERE/compose.yml")
+export INT_PROJECT=${INT_PROJECT:-wt-1b} EGRESS_STATUS_PORT=${EGRESS_STATUS_PORT:-20701}
+STATUS=http://127.0.0.1:$EGRESS_STATUS_PORT/status
+DC=(docker compose -p $INT_PROJECT -f "$HERE/compose.yml")
 FAILS=0
 
 pass() { echo "PASS  $*"; }
@@ -79,8 +81,8 @@ cat > "$WORK/data/pipelines.json" <<EOF
 EOF
 chmod 644 "$WORK/data/pipelines.json"
 
-echo "== up (project wt-1b)"
-"${DC[@]}" up -d --build src synth sink-rtmp sink-rtmps egress probe >/dev/null 2>&1 || { echo "compose up failed"; "${DC[@]}" logs --tail 30; exit 2; }
+echo "== up (project $INT_PROJECT)"
+"${DC[@]}" up -d --build ome src synth sink-rtmp sink-rtmps egress probe >/dev/null 2>&1 || { echo "compose up failed"; "${DC[@]}" logs --tail 30; exit 2; }
 
 echo "== wait for sources and slots"
 wait_state a primary live 90; wait_state a secondary live 30
@@ -130,10 +132,21 @@ done
 
 echo "== isolation: stop the RTMP sink; the other three slots must stay live"
 # long-lived SRT puller so b/primary is live through the experiment
-probe "${FF[@]}" -i "$SRTURL" -t 75 -c copy -f null - >/dev/null 2>&1 &
+# A real decoder retries its connection. The listener slot's first session after a long wait for a peer
+# can die (OME drops a tap consumer that was not read for a while, docs/findings/0.1.md), so reconnect
+# until the slot has been live for 6 s in a row before the isolation experiment starts.
+probe timeout 150 sh -c "while true; do ffmpeg -hide_banner -loglevel quiet -i '$SRTURL' -c copy -f null - ; sleep 0.3; done" >/dev/null 2>&1 &
 PULLER=$!
-wait_state b primary live 20
-check "b/primary live with a long-lived SRT peer" test "$(slot_state b primary)" = live
+wait_stable() { # <pipeline> <slot> <state> <stable-s> <timeout-s>
+  local end=$((SECONDS + $5)) since=-1
+  while ((SECONDS < end)); do
+    if [[ $(slot_state "$1" "$2") == "$3" ]]; then ((since < 0)) && since=$SECONDS; ((SECONDS - since >= $4)) && return 0; else since=-1; fi
+    sleep 0.5
+  done
+  return 1
+}
+wait_stable b primary live 6 90
+check "b/primary live (6 s stable) with a reconnecting SRT peer" test "$(slot_state b primary)" = live
 "${DC[@]}" stop sink-rtmp >/dev/null 2>&1
 if wait_state a primary retrying 40; then
   pass "a/primary went retrying after the sink was killed"
@@ -151,6 +164,7 @@ check "a/secondary, b/primary, b/secondary never left live" all_live_except a/se
 echo "== source loss: stop the synthetic source; every slot reports source-missing, then recovers"
 "${DC[@]}" stop synth >/dev/null 2>&1
 wait_state a primary source-missing 60 >/dev/null
+wait_state a primary source-missing 30; wait_state a secondary source-missing 30; wait_state b secondary source-missing 30
 check "a/primary source-missing" test "$(slot_state a primary)" = source-missing
 check "a/secondary source-missing" test "$(slot_state a secondary)" = source-missing
 check "b/secondary source-missing" test "$(slot_state b secondary)" = source-missing
@@ -160,13 +174,13 @@ kill "$PULLER" 2>/dev/null; wait "$PULLER" 2>/dev/null
 
 echo "== secrets never appear in egress logs or /status"
 sleep 2
-LOGS=$("${DC[@]}" logs --no-color egress 2>&1)
-STAT=$(curl -fs "$STATUS")
-check "egress logs non-empty ($(wc -l <<<"$LOGS") lines)" test -n "$LOGS"
-check "no TESTKEY in egress logs" bash -c '! grep -q TESTKEY <<<"$1"' _ "$LOGS"
-check "no TESTKEY in /status" bash -c '! grep -q TESTKEY <<<"$1"' _ "$STAT"
+"${DC[@]}" logs --no-color egress > "$WORK/egress.log" 2>&1
+STAT=$(curl -fs "$STATUS"); printf "%s" "$STAT" > "$WORK/status.json"
+check "egress logs non-empty ($(wc -l <"$WORK/egress.log") lines)" test -s "$WORK/egress.log"
+check "no TESTKEY in egress logs" bash -c '! grep -q TESTKEY "$1"' _ "$WORK/egress.log"
+check "no TESTKEY in /status" bash -c '! grep -q TESTKEY "$1"' _ "$WORK/status.json"
 for s in "${SECRETS[@]}"; do
-  check "secret ${s:0:14}... absent from logs and status" bash -c '! grep -qF "$1" <<<"$2$3"' _ "$s" "$LOGS" "$STAT"
+  check "secret ${s:0:14}... absent from logs and status" bash -c '! grep -qF "$1" "$2" "$3"' _ "$s" "$WORK/egress.log" "$WORK/status.json"
 done
 echo "== final /status"; echo "$STAT"
 
