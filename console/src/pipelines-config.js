@@ -10,7 +10,7 @@ import { PipelineConfigError, fail, deepFreeze, intInRange, isPlainObject } from
 import { validateRenditions } from './pipelines/renditions.js';
 import { validateSources } from './pipelines/sources.js';
 import { validateOutputs, EGRESS_PORT_DEFAULTS } from './pipelines/outputs.js';
-import { validateGraph, dependantsOf } from './pipelines/graph.js';
+import { validateGraph, dependantsOf, sourceRefs } from './pipelines/graph.js';
 import { mergeSecrets } from './pipelines/views.js';
 
 export { PipelineConfigError } from './pipelines/errors.js';
@@ -60,7 +60,7 @@ function validateFormatField(raw, mode) {
 
 // Validates one pipeline against the rest of the set; returns a deeply frozen normalized copy.
 // inputs / media (lists of names or {name}) undefined => existence is not checked.
-export function validatePipeline(raw, { others = [], inputs, media, portMin = EGRESS_PORT_DEFAULTS.portMin, portMax = EGRESS_PORT_DEFAULTS.portMax } = {}) {
+export function validatePipeline(raw, { others = [], inputs, media, portMin = EGRESS_PORT_DEFAULTS.portMin, portMax = EGRESS_PORT_DEFAULTS.portMax, requireKey } = {}) {
   if (!isPlainObject(raw)) fail('pipeline must be an object');
   const name = validateName(raw.name, others);
   const label = String(raw.label ?? '').trim();
@@ -73,7 +73,7 @@ export function validatePipeline(raw, { others = [], inputs, media, portMin = EG
   const renditions = validateRenditions(raw.renditions, { mode, format });
   const sources = validateSources(raw.sources, { mode, self: name, others, inputs, media });
   const failover = validateFailover(raw.failover, mode);
-  const outputs = validateOutputs(raw.outputs, { renditions, others, portMin, portMax });
+  const outputs = validateOutputs(raw.outputs, { renditions, others, portMin, portMax, requireKey });
 
   const pipeline = {
     name, label, mode, enabled: raw.enabled === undefined ? false : Boolean(raw.enabled),
@@ -95,7 +95,7 @@ export function parsePipelinesFile(text, opts = {}) {
   return checked;
 }
 
-export function createPipelinesStore(path, { portMin = EGRESS_PORT_DEFAULTS.portMin, portMax = EGRESS_PORT_DEFAULTS.portMax, getInputs = () => undefined, getMedia = () => undefined, log = console } = {}) {
+export function createPipelinesStore(path, { portMin = EGRESS_PORT_DEFAULTS.portMin, portMax = EGRESS_PORT_DEFAULTS.portMax, getInputs = () => undefined, getMedia = () => undefined, requireKey, log = console } = {}) {
   const range = { portMin, portMax };
   let pipelines = Object.freeze([]);
   let queue = Promise.resolve();
@@ -133,7 +133,7 @@ export function createPipelinesStore(path, { portMin = EGRESS_PORT_DEFAULTS.port
   }
 
   const find = (name) => pipelines.find((p) => p.name === name) ?? null;
-  const ctx = () => ({ inputs: getInputs(), media: getMedia(), ...range });
+  const ctx = () => ({ inputs: getInputs(), media: getMedia(), requireKey, ...range });
   const need = (cur, name) => cur.find((p) => p.name === name) ?? fail(`unknown pipeline: ${name}`, { status: 404 });
   const same = (a, b) => a?.size === b?.size && a?.fps === b?.fps;
 
@@ -159,6 +159,7 @@ export function createPipelinesStore(path, { portMin = EGRESS_PORT_DEFAULTS.port
     find,
     range,
     dependants: (name) => dependantsOf(name, pipelines),
+    usingInput: (input) => pipelines.filter((p) => sourceRefs(p).includes(`input:${input}`)).map((p) => p.name),
     add: async (raw) => {
       let created;
       await mutate((cur) => {

@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { validatePipeline, createPipelinesStore, PipelineConfigError, toView, parsePipelinesFile } from '../src/pipelines-config.js';
 import { validateGraph } from '../src/pipelines/graph.js';
+import { sameDestination } from '../src/pipelines/views.js';
+import { isPrivateOrMulticastV4 } from '../src/pipelines/outputs.js';
 
 const quiet = { info() {}, error() {} };
 const inputs = ['cam1', 'cam2'];
@@ -220,14 +222,14 @@ test('store: creates file 0600, CRUD, persistence, secrets kept on update', () =
   await assert.rejects(s.add(base()), /already exists/);
 
   // absent / empty / echoed hint keep the stored key; null clears it
-  await s.update('main', { label: 'A', outputs: { primary: { protocol: 'rtmps', url: 'rtmps://b/live' } } });
+  await s.update('main', { label: 'A', outputs: { primary: { protocol: 'rtmps', url: 'rtmps://a.rtmps.youtube.com:443/other' } } });
   assert.equal(s.find('main').outputs.primary.streamKey, KEY);
-  await s.update('main', { outputs: { primary: { protocol: 'rtmps', url: 'rtmps://b/live', streamKey: '' } } });
-  await s.update('main', { outputs: { primary: { protocol: 'rtmps', url: 'rtmps://b/live', streamKey: '••••wxyz' } } });
+  await s.update('main', { outputs: { primary: { protocol: 'rtmps', url: 'rtmps://a.rtmps.youtube.com:443/other', streamKey: '' } } });
+  await s.update('main', { outputs: { primary: { protocol: 'rtmps', url: 'rtmps://a.rtmps.youtube.com:443/other', streamKey: '••••wxyz' } } });
   assert.equal(s.find('main').outputs.primary.streamKey, KEY);
-  await s.update('main', { outputs: { primary: { protocol: 'rtmps', url: 'rtmps://b/live', streamKey: 'TESTKEY-new-key-9' } } });
+  await s.update('main', { outputs: { primary: { protocol: 'rtmps', url: 'rtmps://a.rtmps.youtube.com:443/other', streamKey: 'TESTKEY-new-key-9' } } });
   assert.equal(s.find('main').outputs.primary.streamKey, 'TESTKEY-new-key-9');
-  await s.update('main', { outputs: { primary: { protocol: 'rtmps', url: 'rtmps://b/live', streamKey: null } } });
+  await s.update('main', { outputs: { primary: { protocol: 'rtmps', url: 'rtmps://a.rtmps.youtube.com:443/other', streamKey: null } } });
   assert.equal(s.find('main').outputs.primary.streamKey, undefined);
 
   await assert.rejects(s.update('main', { name: 'other' }), /name cannot/);
@@ -250,7 +252,7 @@ test('store: srt passphrase and hls header secrets survive edits', () => withSto
   } }));
   const cur = s.find('main').outputs;
   await s.update('main', { outputs: {
-    primary: { protocol: 'srt-caller', url: 'srt://h:2', srt: { latencyMs: 300 } },
+    primary: { protocol: 'srt-caller', url: 'srt://h:1', srt: { latencyMs: 300 } },
     secondary: { protocol: 'hls-push', url: 'https://x/', hls: { headers: { Authorization: '••••', X: 'changed' } } },
   } });
   assert.equal(s.find('main').outputs.primary.srt.passphrase, 'TESTKEY-pass-1234');
@@ -320,3 +322,65 @@ test('store: serialized writes do not lose updates', () => withStore(async (s) =
   await assert.rejects(Promise.all([s.add(base({ name: 'e', outputs: undefined })), s.add(base({ name: 'e', outputs: undefined }))]));
   assert.equal(s.list().length, 5);
 }));
+
+test('secrets follow their destination: retarget drops them, same origin keeps them', () => withStore(async (s) => {
+  await s.load();
+  await s.add(base({ outputs: {
+    primary: { protocol: 'rtmps', url: 'rtmps://a.rtmps.youtube.com:443/live2', streamKey: KEY },
+    secondary: { protocol: 'hls-push', url: 'https://ingest.example.com/p/1', hls: { headers: { Authorization: 'TESTKEY-hdr' } } },
+  } }));
+  const put = (primary, secondary) => s.update('main', { outputs: { primary, secondary } });
+  const sec = { protocol: 'hls-push', url: 'https://ingest.example.com/p/1', hls: { headers: { Authorization: '\u2022\u2022\u2022\u2022' } } };
+  const keyOf = () => s.find('main').outputs.primary.streamKey;
+  // different host, blank key -> not carried over
+  await put({ protocol: 'rtmp', url: 'rtmp://other-host/app', streamKey: '' }, sec);
+  assert.equal(keyOf(), undefined);
+  await put({ protocol: 'rtmps', url: 'rtmps://a.rtmps.youtube.com:443/live2', streamKey: KEY }, sec);
+  // same origin (different path), blank or echoed hint -> kept
+  await put({ protocol: 'rtmps', url: 'rtmps://a.rtmps.youtube.com:443/other' }, sec);
+  assert.equal(keyOf(), KEY);
+  await put({ protocol: 'rtmps', url: 'rtmps://a.rtmps.youtube.com:443/other', streamKey: '\u2022\u2022\u2022\u2022wxyz' }, sec);
+  assert.equal(keyOf(), KEY);
+  // changed port -> not kept; masked hint is never stored literally
+  await put({ protocol: 'rtmps', url: 'rtmps://a.rtmps.youtube.com:444/other', streamKey: '\u2022\u2022\u2022\u2022wxyz' }, sec);
+  assert.equal(keyOf(), undefined);
+  // same protocol, different scheme
+  await put({ protocol: 'rtmps', url: 'rtmps://a.rtmps.youtube.com:444/other', streamKey: KEY }, sec);
+  await put({ protocol: 'rtmp', url: 'rtmp://a.rtmps.youtube.com:444/other' }, sec);
+  assert.equal(keyOf(), undefined);
+  // HLS headers: kept for same host+path, dropped when the path changes
+  assert.equal(s.find('main').outputs.secondary.hls.headers.Authorization, 'TESTKEY-hdr');
+  await assert.rejects(put(undefined, { ...sec, url: 'https://ingest.example.com/p/2' }), /header/);
+}));
+
+test('retargeted hls headers do not keep the stored value', () => {
+  assert.equal(sameDestination({ protocol: 'hls-push', url: 'https://h/a' }, { protocol: 'hls-push', url: 'https://h/b' }, { withPath: true }), false);
+  assert.equal(sameDestination({ protocol: 'hls-push', url: 'https://h/a' }, { protocol: 'hls-push', url: 'https://h/a' }, { withPath: true }), true);
+  assert.equal(sameDestination(null, {}), false);
+  assert.equal(sameDestination({ protocol: 'rtmp', url: 'bad' }, { protocol: 'rtmp', url: 'bad' }), false);
+});
+
+test('a destination that needs a key (preset keyLabel) rejects a blank one', () => {
+  const requireKey = (o) => o.preset === 'yt';
+  const raw = (extra) => base({ outputs: { primary: { protocol: 'rtmps', url: 'rtmps://a/live', preset: 'yt', ...extra } } });
+  assert.throws(() => v(raw({}), { requireKey }), /stream key is required/);
+  assert.doesNotThrow(() => v(raw({ streamKey: KEY }), { requireKey }));
+});
+
+test('input references: usingInput lists pipelines using it in any role', () => withStore(async (s) => {
+  await s.load();
+  await s.add(base({ name: 'a', outputs: undefined, sources: { primary: 'input:cam2', extra: ['input:cam1'] } }));
+  await s.add(base({ name: 'b', outputs: undefined }));
+  assert.deepEqual(s.usingInput('cam1'), ['a', 'b']);
+  assert.deepEqual(s.usingInput('cam2'), ['a']);
+  assert.deepEqual(s.usingInput('zzz'), []);
+}));
+
+test('udp rejects DNS hostnames, even ones that look private', () => {
+  for (const host of ['localhost', 'printer.local', 'host.example.com', '10.0.0.5.example.com', '[::1]']) {
+    assert.throws(() => v(base({ outputs: { primary: { protocol: 'udp', url: `udp://${host}:5000` } } })), /private or multicast|url/, host);
+  }
+  assert.equal(isPrivateOrMulticastV4('localhost'), false);
+  assert.equal(isPrivateOrMulticastV4('10.0.0.5.example.com'), false);
+  assert.equal(isPrivateOrMulticastV4('10.0.0.5'), true);
+});
