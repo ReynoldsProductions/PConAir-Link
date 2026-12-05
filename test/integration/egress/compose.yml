@@ -1,8 +1,8 @@
 # Egress integration rig (project wt-1b). TEST-ONLY secrets (TESTKEY-*). Run via run.sh.
 #
-#   mtx-src  : stand-in for OME. Serves the synthetic program streams over RTSP (the egress source
-#              template is rtsp://mtx-src:8554/{stream}).
-#   synth    : 1080p59.94 testsrc2 + tone, H.264/AAC, published as pgm-a and synthb (stream copy of one encode).
+#   src      : stand-in for OME's LL-HLS output (serve-hls.mjs). Egress source template is
+#              http://src:8080/{stream}/index.m3u8, so the default HTTP reconnect input options are exercised.
+#   synth    : 1080p59.94 testsrc2 + tone, H.264/AAC, written as HLS streams pgm-a and synthb (one encode).
 #   sink-rtmp / sink-rtmps : local mediamtx sinks (RTMP, and self-signed RTMPS).
 #   egress   : the image under test.  probe: ffmpeg/ffprobe toolbox on the same network.
 name: wt-1b
@@ -11,18 +11,19 @@ x-ffmpeg-image: &ffmpeg linuxserver/ffmpeg@sha256:66fa8e2351fb78f9dad2c59c946be2
 x-mediamtx-image: &mediamtx bluenviron/mediamtx:1.21.3
 
 services:
-  mtx-src:
-    image: *mediamtx
-    # uid 1000: root-run containers share a host-wide inotify instance quota (128) that mediamtx's
-    # config watcher can exhaust on a busy host ("couldn't initialize inotify").
+  src:
+    image: node@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530
+    command: ["node", "/serve-hls.mjs"]
     user: "1000:1000"
     volumes:
-      - ./mtx-src.yml:/mediamtx.yml:ro
+      - ./serve-hls.mjs:/serve-hls.mjs:ro
+      - ${WORK:?run via run.sh}/hls:/hls:ro
     networks: [itest]
 
   synth:
     image: *ffmpeg
     entrypoint: ["ffmpeg"]
+    user: "1000:1000"
     command:
       - -hide_banner
       - -loglevel
@@ -43,7 +44,7 @@ services:
       - -c:v
       - libx264
       - -preset
-      - veryfast
+      - ultrafast
       - -b:v
       - 6M
       - -maxrate
@@ -64,8 +65,10 @@ services:
       - 128k
       - -f
       - tee
-      - "[f=rtsp:rtsp_transport=tcp]rtsp://mtx-src:8554/pgm-a|[f=rtsp:rtsp_transport=tcp]rtsp://mtx-src:8554/synthb"
-    depends_on: [mtx-src]
+      - "[f=hls:hls_time=2:hls_list_size=6:hls_flags=delete_segments+omit_endlist+independent_segments]/hls/pgm-a/index.m3u8|[f=hls:hls_time=2:hls_list_size=6:hls_flags=delete_segments+omit_endlist+independent_segments]/hls/synthb/index.m3u8"
+    volumes:
+      - ${WORK:?run via run.sh}/hls:/hls
+    depends_on: [src]
     restart: on-failure
     networks: [itest]
 
@@ -97,7 +100,7 @@ services:
       - PIPELINES_FILE=/data/pipelines.json
       - EGRESS_PORT_MIN=9100
       - EGRESS_PORT_MAX=9115
-      - EGRESS_SOURCE_URL_TEMPLATE=rtsp://mtx-src:8554/{stream}
+      - EGRESS_SOURCE_URL_TEMPLATE=http://src:8080/{stream}/index.m3u8
       # trust the rig's self-signed RTMPS certificate (CN/SAN sink-rtmps)
       - SSL_CERT_FILE=/certs/cert.pem
     volumes:
@@ -105,7 +108,7 @@ services:
       - ${WORK:?run via run.sh}/certs:/certs:ro
     ports:
       - "127.0.0.1:20701:8091"
-    depends_on: [mtx-src, sink-rtmp, sink-rtmps]
+    depends_on: [src, sink-rtmp, sink-rtmps]
     networks: [itest]
 
   probe:

@@ -93,7 +93,7 @@ export function createEgressSupervisor({
   function onStderr(s, line) {
     if (!line.trim()) return;
     if (/^Input #0/.test(line)) s.inputOpened = true;
-    if (FATAL_RE.test(line) && !/Error during demuxing/.test(line)) s.lastErrorLine = line;
+    if (FATAL_RE.test(line) && !/Error during demuxing|^Conversion failed/.test(line)) s.lastErrorLine = line;
     if (WRITE_FAILURE_RE.test(line)) s.writeFailed = true;
     log.info(`${tag} ${scrub(line)}`);
   }

@@ -286,3 +286,11 @@ test('partial lines are buffered across chunks', () => {
   h.out(h.children[0], 'ze=10\nout_time_us=1\nprogress=continue\n');
   assert.equal(h.sup.status().state, 'live');
 });
+
+test('lastError keeps the root cause, not the trailing "Conversion failed!"', () => {
+  const h = harness();
+  h.sup.start();
+  h.err(h.children[0], 'Input #0, hls, from x\n[tcp @ 0x1] Connection to tcp://sink:1935 failed: Connection refused\nConversion failed!\n');
+  h.children[0].emit('exit', 1, null);
+  assert.match(h.sup.status().lastError, /Connection refused/);
+});
