@@ -1,0 +1,20 @@
+{
+  "encoder": "nvenc",
+  "format": { "width": 1920, "height": 1080, "fps": "60000/1001" },
+  "video": { "kbps": 9000, "gopSeconds": 2 },
+  "audio": { "kbps": 192 },
+  "latencyMs": 150,
+  "initial": "media:slate.png",
+  "control": { "port": 8080 },
+  "sources": [
+    { "name": "input:a", "type": "srt", "uri": "srt://0.0.0.0:9001?mode=listener" },
+    { "name": "input:b", "type": "srt", "uri": "srt://studio-b:9000?mode=caller" },
+    { "name": "media:slate.png", "type": "image", "path": "/media/slate.png" },
+    { "name": "media:loop.mp4", "type": "file", "path": "/media/loop.mp4", "loop": true }
+  ],
+  "outputs": [
+    { "name": "srt", "type": "srt", "uri": "srt://mediamtx:8890?streamid=publish:pgm&mode=caller" },
+    { "name": "rtmp", "type": "rtmp", "uri": "rtmp://mediamtx:1935/live/pgm" },
+    { "name": "rec", "type": "file", "path": "/rec/pgm.ts" }
+  ]
+}

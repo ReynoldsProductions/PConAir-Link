@@ -1,0 +1,43 @@
+# Test rig for spike 0.2b:
+#   docker compose -p wt-02b -f switcher/engine/rig/compose.yml up -d
+# Host port: 127.0.0.1:20580 (engine control) only; everything else stays on the project network.
+# Studios loop pre-rendered files (STUDIO_A_SRC= / STUDIO_B_SRC= empty renders live, ~1 core each).
+# MEDIA_DIR must hold slate.png, loop.mp4, studio-a.ts, studio-b.ts (make them with rig/make-media.sh); REC_DIR receives pgm.ts.
+name: wt-02b
+services:
+  mediamtx:
+    image: bluenviron/mediamtx:1.21.3
+    # No config file: mediamtx would watch it with inotify, and this host is out of inotify instances.
+    working_dir: /srv
+    environment:
+      { MTX_MOQ: "no", MTX_WEBRTC: "no", MTX_HLS: "no", MTX_RTSP: "no", MTX_PATHS_ALL_OTHERS_SOURCE: publisher }
+  studio-a:   # 1080p59.94, SRT caller -> engine listener
+    image: linuxserver/ffmpeg:latest
+    entrypoint: ["sh", "/rig/studio.sh"]
+    environment:
+      { ID: "1", RATE: "60000/1001", PERIOD: "60", SRC_FILE: "${STUDIO_A_SRC-/media/studio-a.ts}",
+        OUT: "srt://engine:9001?mode=caller&latency=120000" }
+    volumes: ["./studio.sh:/rig/studio.sh:ro", "${MEDIA_DIR:-./media}:/media:ro"]
+    restart: unless-stopped
+  studio-b:   # 1080p50, SRT listener <- engine caller
+    image: linuxserver/ffmpeg:latest
+    entrypoint: ["sh", "/rig/studio.sh"]
+    environment:
+      { ID: "2", RATE: "50", PERIOD: "50", SRC_FILE: "${STUDIO_B_SRC-/media/studio-b.ts}",
+        OUT: "srt://0.0.0.0:9000?mode=listener&latency=120000" }
+    volumes: ["./studio.sh:/rig/studio.sh:ro", "${MEDIA_DIR:-./media}:/media:ro"]
+    restart: unless-stopped
+  engine:
+    image: wt-02b-engine:dev
+    build: { context: .. }
+    runtime: nvidia
+    command: ["--config", "/config/engine.json", "--encoder", "${ENCODER:-nvenc}"]
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,video,utility
+    volumes:
+      - ./engine.json:/config/engine.json:ro
+      - ../src:/app/src:ro   # dev: run the working copy without rebuilding
+      - ${MEDIA_DIR:-./media}:/media:ro
+      - ${REC_DIR:-./rec}:/rec
+    ports: ["127.0.0.1:20580:8080"]
