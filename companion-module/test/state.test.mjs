@@ -7,6 +7,13 @@ import {
 	formatDuration,
 	formatTake,
 	varId,
+	pipelineVarId,
+	pipelineVariableDefinitions,
+	pipelineValuesAll,
+	pipelineDisconnectedValues,
+	pipelineRole,
+	pipelineOnAirSource,
+	pipelineRecording,
 } from '../dist/state.js'
 
 const status = {
@@ -86,4 +93,115 @@ test('values map recording and idle inputs', () => {
 
 test('disconnected values flag connection and unknown signal', () => {
 	assert.deepEqual(disconnectedValues(['cam1']), { connected: false, cam1_signal: 'unknown', cam1_relay: 'unknown' })
+})
+
+// Shape of GET /api/pipelines -> pipeline.recording (console recordingStatus({kind:'pgm'})).
+const programRecording = (over = {}) => ({
+	kind: 'pgm',
+	name: 'main',
+	stream: 'pgm-main',
+	clip: 'interview',
+	nextTake: 3,
+	nextFile: 'x',
+	recording: {
+		id: 'r1',
+		state: 'recording',
+		take: 2,
+		startTime: '2026-12-05T10:00:00Z',
+		elapsedMs: 83500,
+		recordBytes: 1,
+		outputFilePath: 'show/pgm-main/interview_T002_x.ts',
+	},
+	...over,
+})
+
+const pipe = (name, status = {}, extra = {}) => ({
+	name,
+	label: name,
+	enabled: true,
+	sources: { primary: 'input:cam1' },
+	outputs: { primary: { enabled: true }, secondary: { enabled: false } },
+	recording: null,
+	status: { state: 'on-air', slots: {}, ...status },
+	...extra,
+})
+
+test('pipeline variable ids are pgm_<sanitised name>_<suffix>', () => {
+	assert.equal(pipelineVarId('main', 'state'), 'pgm_main_state')
+	assert.equal(pipelineVarId('main-2', 'out1_state'), 'pgm_main_2_out1_state')
+	const defs = pipelineVariableDefinitions(['main-2'])
+	for (const k of [
+		'pgm_main_2_state',
+		'pgm_main_2_role',
+		'pgm_main_2_onair',
+		'pgm_main_2_rec',
+		'pgm_main_2_rec_take',
+		'pgm_main_2_out1_state',
+		'pgm_main_2_out2_state',
+	])
+		assert.ok(defs[k], k)
+	assert.equal(Object.keys(defs).length, 7)
+})
+
+test('main-2 and main_2 share one variable name (documented collision)', () => {
+	assert.equal(pipelineVarId('main-2', 'state'), pipelineVarId('main_2', 'state'))
+})
+
+test('pipeline values: on air, slots and program recording from the real shape', () => {
+	const v = pipelineValuesAll([
+		pipe(
+			'main',
+			{
+				state: 'on-air',
+				role: 'BACKUP',
+				onAir: 'input:cam2',
+				slots: { primary: { state: 'live' }, secondary: { state: 'retrying' } },
+			},
+			{ recording: programRecording() },
+		),
+		pipe('fb', { state: 'stopped' }, { enabled: false, outputs: {}, sources: { primary: 'input:cam3' } }),
+	])
+	assert.equal(v.pgm_main_state, 'on-air')
+	assert.equal(v.pgm_main_role, 'BACKUP')
+	assert.equal(v.pgm_main_onair, 'input:cam2')
+	assert.equal(v.pgm_main_rec, true)
+	assert.equal(v.pgm_main_rec_take, 'T002')
+	assert.equal(v.pgm_main_out1_state, 'live')
+	assert.equal(v.pgm_main_out2_state, 'retrying')
+	assert.equal(v.pgm_fb_state, 'stopped')
+	assert.equal(v.pgm_fb_onair, '')
+	assert.equal(v.pgm_fb_rec, false)
+	assert.equal(v.pgm_fb_rec_take, '')
+	assert.equal(v.pgm_fb_out1_state, 'off')
+	assert.equal(v.pgm_fb_out2_state, 'off')
+})
+
+test('recording is false and take empty when OME is down (recording null) or idle', () => {
+	assert.equal(pipelineRecording(pipe('a', {}, { recording: null })), false)
+	assert.equal(pipelineRecording(pipe('a', {}, { recording: programRecording({ recording: null }) })), false)
+	assert.equal(pipelineRecording(undefined), false)
+	const v = pipelineValuesAll([pipe('a', {}, { recording: programRecording({ recording: null }) })])
+	assert.equal(v.pgm_a_rec, false)
+	assert.equal(v.pgm_a_rec_take, '')
+})
+
+test('on-air source: switcher report, then primary source while on air, empty when off', () => {
+	assert.equal(pipelineOnAirSource(pipe('a', { state: 'on-air', onAir: 'pgm:main' })), 'pgm:main')
+	assert.equal(pipelineOnAirSource(pipe('a', { state: 'on-air' })), 'input:cam1')
+	assert.equal(pipelineOnAirSource(pipe('a', { state: 'stopped' })), '')
+})
+
+test('role falls back to state when the switcher does not report one', () => {
+	assert.equal(pipelineRole(pipe('a', { state: 'on-air' })), 'PRIMARY')
+	assert.equal(pipelineRole(pipe('a', { state: 'stopped' })), 'OFF')
+	assert.equal(pipelineRole(pipe('a', { state: 'on-air', role: 'PLACEHOLDER' })), 'PLACEHOLDER')
+	assert.equal(pipelineRole(pipe('a', { state: 'on-air', role: 'bogus' })), 'PRIMARY')
+})
+
+test('disconnected pipeline values mark everything unknown or off', () => {
+	const v = pipelineDisconnectedValues(['main'])
+	assert.equal(v.pgm_main_state, 'unknown')
+	assert.equal(v.pgm_main_out2_state, 'unknown')
+	assert.equal(v.pgm_main_onair, '')
+	assert.equal(v.pgm_main_rec, false)
 })

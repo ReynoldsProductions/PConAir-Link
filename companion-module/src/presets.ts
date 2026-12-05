@@ -3,7 +3,7 @@ import type ModuleInstance from './main.js'
 import type { ModuleSchema } from './main.js'
 import { RED, GREEN, AMBER, WHITE, BLACK } from './feedbacks.js'
 import { ALL } from './actions.js'
-import { varId } from './state.js'
+import { varId, pipelineVarId } from './state.js'
 
 const GREY = 0x333333
 
@@ -88,6 +88,37 @@ export function UpdatePresets(self: ModuleInstance): void {
 		feedbacks: [],
 	}
 
+	const pipelines = self.pipelineNames()
+	for (const p of pipelines) {
+		const pv = (suffix: string) => v(pipelineVarId(p, suffix))
+		presets[`pipe_toggle_${p}`] = {
+			type: 'simple',
+			name: `${p}: start / stop`,
+			style: { text: `${p}\n${pv('state')}`, size: '14', color: WHITE, bgcolor: BLACK },
+			steps: [{ down: [{ actionId: 'pipeline_toggle', options: { pipeline: p, force: false } }], up: [] }],
+			feedbacks: [{ feedbackId: 'pipeline_onair', options: { pipeline: p }, style: { bgcolor: GREEN, color: WHITE } }],
+		}
+		for (const slot of ['primary', 'secondary'] as const) {
+			const n = slot === 'primary' ? 1 : 2
+			presets[`pipe_out${n}_${p}`] = {
+				type: 'simple',
+				name: `${p}: output ${n} toggle`,
+				style: { text: `${p}\nOUT ${n}\n${pv(`out${n}_state`)}`, size: '14', color: WHITE, bgcolor: BLACK },
+				steps: [{ down: [{ actionId: 'output_toggle', options: { pipeline: p, slot } }], up: [] }],
+				feedbacks: [{ feedbackId: 'pipeline_slot', options: { pipeline: p, slot } }],
+			}
+		}
+		presets[`pipe_rec_${p}`] = {
+			type: 'simple',
+			name: `${p}: program record toggle`,
+			style: { text: `${p}\nPGM REC\n${pv('rec_take')}`, size: '14', color: WHITE, bgcolor: BLACK },
+			steps: [{ down: [{ actionId: 'pipeline_record_toggle', options: { pipeline: p } }], up: [] }],
+			feedbacks: [
+				{ feedbackId: 'pipeline_recording', options: { pipeline: p }, style: { bgcolor: RED, color: WHITE } },
+			],
+		}
+	}
+
 	const structure: CompanionPresetSection<ModuleSchema>[] = [
 		{
 			id: 'recording',
@@ -101,6 +132,16 @@ export function UpdatePresets(self: ModuleInstance): void {
 					presets: [`rec_${n}`, `sig_${n}`, `take_reset_${n}`],
 				})),
 			],
+		},
+		{
+			id: 'pipelines',
+			name: 'Pipelines',
+			definitions: pipelines.map((p) => ({
+				id: `pipe_${p}`,
+				name: p,
+				type: 'simple' as const,
+				presets: [`pipe_toggle_${p}`, `pipe_out1_${p}`, `pipe_out2_${p}`, `pipe_rec_${p}`],
+			})),
 		},
 	]
 	self.setPresetDefinitions(structure, presets)

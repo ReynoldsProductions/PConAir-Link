@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { C2CClient, C2CError } from '../dist/api.js'
+import { C2CClient, C2CError, isNotImplemented, isNotFound } from '../dist/api.js'
 
 function client(handler) {
 	const calls = []
@@ -63,4 +63,47 @@ test('maps errors: 401, API error message, unreachable, non-JSON', async () => {
 		(e) => e.status === 0 && /unreachable/.test(e.message),
 	)
 	await assert.rejects(client(() => new Response('<html>', { status: 200 })).c.status(), /unexpected response/)
+})
+
+test('GET /api/pipelines unwraps the pipelines list', async () => {
+	const { c, calls } = client(() => ok({ pipelines: [{ name: 'main', status: { state: 'stopped' } }] }))
+	assert.deepEqual(await c.pipelines(), [{ name: 'main', status: { state: 'stopped' } }])
+	assert.equal(calls[0].url, 'http://10.0.0.5:3020/api/pipelines')
+	assert.equal(calls[0].init.method, 'GET')
+})
+
+test('pipeline action endpoints and bodies', async () => {
+	const { c, calls } = client(() => ok({}))
+	await c.pipelineStart('main')
+	await c.pipelineStop('main', false)
+	await c.pipelineStop('fb back', true)
+	await c.outputStart('main', 'primary')
+	await c.outputStop('main', 'secondary')
+	await c.pipelineRecordStart('main')
+	await c.pipelineRecordStop('main')
+	assert.deepEqual(
+		calls.map((x) => [x.url.replace('http://10.0.0.5:3020', ''), x.init.method, x.body]),
+		[
+			['/api/pipelines/main/start', 'POST', {}],
+			['/api/pipelines/main/stop', 'POST', {}],
+			['/api/pipelines/fb%20back/stop', 'POST', { confirm: true }],
+			['/api/pipelines/main/outputs/primary/start', 'POST', {}],
+			['/api/pipelines/main/outputs/secondary/stop', 'POST', {}],
+			['/api/pipelines/main/record/start', 'POST', {}],
+			['/api/pipelines/main/record/stop', 'POST', {}],
+		],
+	)
+})
+
+test('501 from the record routes is recognised, not a crash', async () => {
+	const { c } = client(
+		() =>
+			new Response(JSON.stringify({ success: false, data: null, error: 'record/start is not implemented yet' }), {
+				status: 501,
+			}),
+	)
+	await assert.rejects(c.pipelineRecordStart('main'), (e) => isNotImplemented(e) && e.status === 501)
+	assert.equal(isNotImplemented(new Error('x')), false)
+	assert.equal(isNotFound(new C2CError('x', 404)), true)
+	assert.equal(isNotFound(new C2CError('x', 501)), false)
 })

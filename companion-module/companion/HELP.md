@@ -32,6 +32,29 @@ Each recording is saved as `<shoot>/<input>/<clip>_T<take>_<date_time>.ts`. The 
 
 Global: `shoot`, `connected`, `inputs`, `recording_count`, `any_recording`, `last_error`.
 
+## Pipelines
+
+Pipelines are discovered from the console automatically. Each one has a dropdown entry in the actions and feedbacks below.
+
+- **Start / Stop / Toggle pipeline**: take the pipeline on or off air. Stop and Toggle have a **Force stop** checkbox (off by default). Without it, the console refuses to stop a pipeline that other on-air pipelines use as a source.
+- **Start / Stop / Toggle output slot**: the primary or secondary output of a pipeline, on its own.
+- **Start / Stop / Toggle program recording**: records the pipeline's program. A failure logs a warning and sets `last_error`.
+
+Feedbacks:
+
+- **Pipeline on air**: true while the pipeline is on air.
+- **Pipeline on-air role colour**: PRIMARY green, BACKUP amber, PLACEHOLDER red, MANUAL blue, OFF grey.
+- **Pipeline output slot state**: live green, retrying amber, error or source-missing red.
+- **Pipeline program recording**: red while recording.
+
+Variables (per pipeline, e.g. `pgm_main_…`):
+
+`pgm_<name>_state`, `pgm_<name>_role`, `pgm_<name>_onair` (the on-air source, e.g. `input:cam1`, empty when off), `pgm_<name>_rec` (true/false), `pgm_<name>_rec_take`, `pgm_<name>_out1_state`, `pgm_<name>_out2_state`.
+
+Pipeline names are sanitised like input names: every character outside `a-z 0-9 _` becomes `_`. So `main-2` and `main_2` map to the same variable name (`pgm_main_2_…`), so avoid using both.
+
+Presets: each pipeline has a bank with a start/stop toggle, output 1 and output 2 toggles, and a program record toggle.
+
 ## Example: daily auto-naming
 
 1. Button **SHOOT = TODAY**: _Set shoot_ to `$(internal:date_y)-$(internal:date_m)-$(internal:date_d)_$(internal:custom_project)`.
