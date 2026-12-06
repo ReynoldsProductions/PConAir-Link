@@ -1,0 +1,38 @@
+# Spike 0.2a rig. Project name wt-02a, host ports 20400-20499 only.
+#   docker compose -p wt-02a up -d mediamtx strom
+#   docker compose -p wt-02a --profile studios up -d studio-a studio-b
+name: wt-02a
+services:
+  strom:
+    image: sr-spike-strom:latest
+    environment:
+      STROM_PORT: "8080"
+      RUST_LOG: info
+      NVIDIA_DRIVER_CAPABILITIES: all
+    ports: ["127.0.0.1:20400:8080"]
+    volumes: ["./data:/data", "./media:/media:ro"]
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: 1, capabilities: [gpu, video, compute, utility, graphics, display]}]
+  mediamtx:
+    image: bluenviron/mediamtx:1.21.3
+    ports: ["127.0.0.1:20401:9997"]
+    environment:
+      MTX_API: "yes"
+      MTX_RTSP: "no"
+      MTX_RTMP: "no"
+      MTX_HLS: "no"
+      MTX_WEBRTC: "no"
+  studio-a:
+    image: linuxserver/ffmpeg:latest
+    profiles: [studios]
+    entrypoint: ["/bin/sh", "/studio.sh", "A", "${FPS_A:-60000/1001}", "srt://strom:20410?mode=caller&latency=200"]
+    environment: {SIZE: "${SIZE:-1920x1080}", FPS_A: "${FPS_A:-60000/1001}", FPS_B: "${FPS_B:-50}"}
+    volumes: ["./studio.sh:/studio.sh:ro"]
+  studio-b:
+    image: linuxserver/ffmpeg:latest
+    profiles: [studios]
+    entrypoint: ["/bin/sh", "/studio.sh", "B", "${FPS_B:-50}", "srt://strom:20411?mode=caller&latency=200"]
+    environment: {SIZE: "${SIZE:-1920x1080}", FPS_A: "${FPS_A:-60000/1001}", FPS_B: "${FPS_B:-50}"}
+    volumes: ["./studio.sh:/studio.sh:ro"]
