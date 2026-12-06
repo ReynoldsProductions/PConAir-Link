@@ -9,8 +9,10 @@ from fractions import Fraction
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from pipelines import (gop_frames, letterbox, output_description, parse_fps,  # noqa: E402
-                       program_description, source_description, video_encoder)
+from cutplan import FULL, HALF, CutPlan  # noqa: E402
+from pipelines import (FrameHistory, audio_chain, audio_decoder, codec_of_caps, gop_frames,  # noqa: E402
+                       is_still, letterbox, output_description, parse_fps, program_description, source_head,
+                       still_description, video_chain, video_encoder)
 from retimer import Retimer  # noqa: E402
 
 FMT = {"width": 1920, "height": 1080, "fps": "60000/1001"}
@@ -51,40 +53,78 @@ class LetterboxTest(unittest.TestCase):
 
 
 class DescriptionTest(unittest.TestCase):
-    def test_gpu_srt_source_stays_on_gpu(self):
-        d = source_description({"type": "srt", "uri": "srt://0.0.0.0:9001?mode=listener"}, True, FMT)
+    def test_gpu_video_chain_stays_on_gpu(self):
+        d = video_chain("h264", True, False)
         self.assertIn("nvh264dec", d)
         self.assertIn("memory:CUDAMemory", d)
         self.assertNotIn("videoconvert", d)
         self.assertIn("sync=false", d)
 
-    def test_cpu_srt_source(self):
-        d = source_description({"type": "srt", "uri": "srt://x:1?mode=caller"}, False, FMT)
-        self.assertIn("avdec_h264", d)
-        self.assertNotIn("CUDAMemory", d)
+    def test_decoder_chosen_from_caps(self):
+        self.assertEqual(codec_of_caps("video/x-h264"), "h264")
+        self.assertEqual(codec_of_caps("video/x-h265"), "hevc")
+        self.assertIsNone(codec_of_caps("video/mpeg"))
+        self.assertIn("h265parse ! nvh265dec", video_chain("hevc", True, False))
+        self.assertIn("avdec_h265", video_chain("hevc", False, False))
+        self.assertIn("avdec_h264", video_chain("h264", False, True))
+        self.assertIn("sync=true", video_chain("h264", False, True))
+        self.assertEqual(audio_decoder("audio/mpeg"), "aacparse ! avdec_aac")
+        self.assertIsNone(audio_decoder("audio/x-ac3"))
+        self.assertIn("appsink name=asink", audio_chain(False))
+        with self.assertRaises(ValueError):
+            video_chain("vp9", True, False)
 
-    def test_file_source_is_clock_paced(self):
-        d = source_description({"type": "file", "path": "/m/a.mp4"}, True, FMT)
-        self.assertIn("sync=true", d)
+    def test_srt_head_keeps_secrets_out_of_the_description(self):
+        d = source_head({"type": "srt", "uri": "srt://ome:9998?mode=caller", "streamid": "default/app/a"})
+        self.assertIn("srtsrc name=src", d)
+        self.assertIn("tsdemux name=d", d)
+        self.assertNotIn("default/app/a", d)
+        self.assertIn("qtdemux", source_head({"type": "file", "path": "/m/a.mp4"}))
+        self.assertIn("tsdemux", source_head({"type": "file", "path": "/m/a.ts", "container": "ts"}))
 
     def test_image_conformed_before_freeze(self):
-        d = source_description({"type": "image", "path": "/m/s.png"}, True, FMT)
+        d = still_description({"type": "image", "path": "/m/s.png"}, True, FMT)
         self.assertLess(d.index("videoscale"), d.index("imagefreeze"))
         self.assertIn("framerate=60000/1001", d)
+        self.assertIn("cudaupload", d)
+
+    def test_builtins(self):
+        self.assertIn("textoverlay", still_description({"type": "builtin", "pattern": "slate"}, True, FMT))
+        self.assertIn("pattern=smpte100", still_description({"type": "builtin", "pattern": "bars"}, False, FMT))
+        self.assertIn("pattern=black", still_description({"type": "builtin", "pattern": "black"}, False, FMT))
+        with self.assertRaises(ValueError):
+            still_description({"type": "builtin", "pattern": "zebra"}, False, FMT)
+        self.assertTrue(is_still({"type": "builtin"}))
+        self.assertFalse(is_still({"type": "srt"}))
 
     def test_cpu_image_has_no_caps_after_caps(self):
-        d = source_description({"type": "image", "path": "/m/s.png"}, False, FMT)
+        d = still_description({"type": "image", "path": "/m/s.png"}, False, FMT)
         parts = [p.strip() for p in d.split("!")]
         for a, b in zip(parts, parts[1:]):
             self.assertFalse(a.startswith("video/x-raw") and b.startswith("video/x-raw"), d)
 
     def test_uri_is_quoted(self):
-        d = source_description({"type": "srt", "uri": 'srt://h:1?a=1&b="x"'}, True, FMT)
+        d = source_head({"type": "srt", "uri": 'srt://h:1?a=1&b="x"'})
         self.assertIn('uri="srt://h:1?a=1&b=\\"x\\""', d)
+
+    def test_srt_output_sets_no_secret_in_description(self):
+        d = output_description({"type": "srt", "uri": "srt://ome:9999?mode=caller", "passphrase": "TESTKEY-x"})
+        self.assertIn("srtsink name=sink", d)
+        self.assertNotIn("TESTKEY", d)
+
+    def test_hevc_program(self):
+        d = program_description("nvenc", FMT, {"codec": "hevc"}, {}, ["s1"], 150)
+        self.assertIn("nvh265enc", d)
+        self.assertIn("h265parse", d)
+        self.assertIn("x265enc", video_encoder("software", FMT, {"codec": "hevc"}))
+        with self.assertRaises(ValueError):
+            video_encoder("nvenc", FMT, {"codec": "av1"})
 
     def test_unknown_types_raise(self):
         with self.assertRaises(ValueError):
-            source_description({"type": "ndi"}, True, FMT)
+            source_head({"type": "ndi"})
+        with self.assertRaises(ValueError):
+            still_description({"type": "srt"}, True, FMT)
         with self.assertRaises(ValueError):
             output_description({"type": "hls"})
         with self.assertRaises(ValueError):
@@ -175,6 +215,48 @@ class RetimerTest(unittest.TestCase):
     def test_output_is_strictly_monotonic_per_stream(self):
         self.r.map("v", 0, 1_000 * MS)
         self.assertGreater(self.r.map("v", 0, 1_000 * MS), 1_000 * MS)
+
+
+class CutPlanTest(unittest.TestCase):
+    def test_video_then_audio_ramp_at_the_same_running_time(self):
+        p = CutPlan("b", "a", 1_000 * MS)
+        self.assertIsNone(p.on_audio(990 * MS, 10 * MS))      # T unknown yet: audio waits
+        self.assertTrue(p.on_video(1_016 * MS))
+        self.assertFalse(p.on_video(1_033 * MS))              # applied once
+        self.assertIsNone(p.on_audio(1_000 * MS, 10 * MS))    # block ends before T
+        self.assertEqual(p.on_audio(1_010 * MS, 10 * MS), HALF)
+        self.assertEqual(p.on_audio(1_020 * MS, 10 * MS), FULL)
+        self.assertIsNone(p.on_audio(1_030 * MS, 10 * MS))
+        self.assertTrue(p.done)
+        self.assertEqual(p.audio_offset_ns(), -6 * MS)
+
+    def test_base_layer_side_switches_in_one_step(self):
+        p = CutPlan("b", None, 0)
+        p.on_video(0)
+        self.assertEqual(p.on_audio(0, 10 * MS), FULL)
+        self.assertTrue(p.done)
+
+    def test_force_and_finish(self):
+        p = CutPlan("b", "a", 0)
+        self.assertIsNone(p.audio_offset_ns())
+        self.assertEqual(p.finish(), ["video", FULL])
+        q = CutPlan("b", "a", 0)
+        self.assertTrue(q.force(5 * MS))
+        self.assertFalse(q.force(6 * MS))
+        self.assertFalse(q.on_video(-1))
+        self.assertEqual(q.cut_ns, 5 * MS)
+
+
+class FrameHistoryTest(unittest.TestCase):
+    def test_thinned_drained_and_never_repeated(self):
+        h = FrameHistory(bucket_ms=50, cap=3)
+        for t in (0, 10, 60, 120, 130):
+            h.add(t)
+        self.assertEqual(h.drain(130), [0, 60, 120, 130])
+        self.assertEqual(h.drain(130), [])           # the same last frame is not reported again
+        for t in range(200, 600, 50):
+            h.add(t)
+        self.assertEqual(h.drain(), [450, 500, 550])  # capped to the newest
 
 
 if __name__ == "__main__":

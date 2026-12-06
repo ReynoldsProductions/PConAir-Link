@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "notes": "Measured limits per GPU class (docs/findings/0-ENC.md, 0.2b.md). Costs are in 1080p59.94-equivalent frames per second. A GPU not listed gets defaultGpu and a warning. Env overrides: MAX_PIPELINES, MAX_LIVE_SOURCES, NVENC_FPS, NVDEC_FPS, CPU_THREADS.",
+  "classes": [
+    {
+      "id": "pascal-p6000",
+      "match": ["Quadro P6000"],
+      "nvencFps": 540,
+      "nvdecFps": 540,
+      "nvencBudget": 0.6,
+      "nvdecBudget": 0.7,
+      "source": "0-ENC: NVENC H.264 p4 saturates ~540 fps; NVDEC ~540 fps; safe 6 / max 8 1080p59.94 encodes"
+    }
+  ],
+  "defaultGpu": { "id": "unknown-gpu", "nvencFps": 240, "nvdecFps": 240, "nvencBudget": 0.5, "nvdecBudget": 0.5 },
+  "software": {
+    "threadsPerLiveSource": 1.5,
+    "threadsPerEncode": 1.5,
+    "cpuBudget": 0.75,
+    "source": "0.2b gap 8: ~1.5 threads per live 1080p59.94 source plus ~1.5 for the x264 veryfast encode"
+  },
+  "limits": { "maxPipelines": 4, "maxLiveSources": 16 }
+}

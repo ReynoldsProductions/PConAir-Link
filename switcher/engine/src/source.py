@@ -1,7 +1,10 @@
 """One isolated source: its own GstPipeline, supervised and restarted without touching the program.
 
-SPIKE 0.2b. Frames leave through appsink callbacks, are re-stamped by a Retimer onto the program's
-running time and pushed into that source's permanent appsrc pair in the program pipeline.
+Frames leave through appsink callbacks, are re-stamped by a Retimer onto the program's running time and
+pushed into that source's permanent appsrc pair in the program pipeline.
+
+Live sources (SRT from OME's tap) and file loops are built as a demuxer head; the decoder chain for each
+stream is chosen from the stream's caps when the demuxer exposes it (H.264 or HEVC; findings 0.2b gap 5).
 """
 import collections
 import logging
@@ -11,19 +14,20 @@ import time
 from gi.repository import GLib, Gst
 
 from gstutil import share_cuda_context
-from pipelines import source_description
+from pipelines import FrameHistory, audio_chain, audio_decoder, codec_of_caps, is_still, source_head, still_description, video_chain
 from retimer import Retimer
 
 log = logging.getLogger("source")
 
 BACKOFF_MS = (250, 500, 1000)   # cap 1 s: OME tap rejects missing streams at once (findings 0.1)
 STALL_RESTART_MS = 3000          # live source that delivered frames and then went silent
-CONNECT_RESTART_MS = 10000       # caller that never got a frame (listener waits forever)
+CONNECT_RESTART_MS = 10000       # caller that never got a frame
 COPY_FLAGS = (Gst.BufferCopyFlags.FLAGS | Gst.BufferCopyFlags.TIMESTAMPS
               | Gst.BufferCopyFlags.META | Gst.BufferCopyFlags.MEMORY)
 
 
 def mono_ms() -> float:
+    """CLOCK_MONOTONIC in ms: the same clock as Node's process.hrtime() in the controller."""
     return time.monotonic() * 1000.0
 
 
@@ -46,34 +50,48 @@ class Source:
         self.frames = 0
         self.audio_buffers = 0
         self.frame_times = collections.deque(maxlen=240)
+        self.history = FrameHistory()
         self.caps_str = None
+        self.codec = None
+        self.last_error = None
         self.lead_ms = {}   # kind -> [min, max] of (out_pts - now) in ms since last status read
+        self._linked = set()
         self._lock = threading.Lock()
         self._retry_id = None
         self.live_source = cfg.get("type") == "srt"
+        self.sync = cfg.get("type") == "file"   # files are paced by their own clock; live sources by arrival
 
     # ------------------------------------------------------------------ lifecycle (GLib main thread)
+    def _describe(self) -> str:
+        if is_still(self.cfg):
+            return still_description(self.cfg, self.gpu, self.fmt)
+        return source_head(self.cfg)
+
     def start(self) -> None:
         self.generation += 1
         gen = self.generation
-        desc = source_description(self.cfg, self.gpu, self.fmt)
         try:
-            pipeline = Gst.parse_launch(desc)
-        except GLib.Error as err:
+            pipeline = Gst.parse_launch(self._describe())
+        except (GLib.Error, ValueError, KeyError) as err:
             log.error("source %s: bad pipeline: %s", self.sid, err)
+            self.last_error = str(err)
             self._set_state("error", detail=str(err))
             return
         pipeline.set_name(f"src-{self.sid}-{gen}")
         pipeline.use_clock(Gst.SystemClock.obtain())
         share_cuda_context(pipeline)
+        src = pipeline.get_by_name("src")
+        if src is not None and self.cfg.get("streamid"):
+            src.set_property("streamid", self.cfg["streamid"])
         bus = pipeline.get_bus()
         bus.add_signal_watch()
         bus.connect("message", self._on_message, gen)
-        vsink = pipeline.get_by_name("vsink")
-        vsink.connect("new-sample", self._on_sample, "v", gen)
-        asink = pipeline.get_by_name("asink")
-        if asink is not None:
-            asink.connect("new-sample", self._on_sample, "a", gen)
+        demux = pipeline.get_by_name("d")
+        self._linked = set()
+        if demux is not None:
+            demux.connect("pad-added", self._on_pad, gen)
+        else:
+            self._connect_sinks(pipeline, gen)
         with self._lock:
             self.pipeline = pipeline
             # Fresh timeline per connection: the sub-pipeline's running time restarts at 0.
@@ -83,6 +101,58 @@ class Source:
         self._set_state("connecting")
         if pipeline.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
             self._schedule_restart("set_state PLAYING failed")
+
+    def _connect_sinks(self, container, gen) -> None:
+        vsink = container.get_by_name("vsink")
+        if vsink is not None:
+            vsink.connect("new-sample", self._on_sample, "v", gen)
+        asink = container.get_by_name("asink")
+        if asink is not None:
+            asink.connect("new-sample", self._on_sample, "a", gen)
+
+    def _on_pad(self, _demux, pad, gen) -> None:
+        """Demuxer exposed a stream (streaming thread): attach the matching decoder chain."""
+        if gen != self.generation:
+            return
+        caps = pad.get_current_caps() or pad.query_caps(None)
+        name = caps.to_string().split(",")[0].strip() if caps and caps.get_size() else ""
+        if name.startswith("video/"):
+            kind, codec = "v", codec_of_caps(name)
+            if codec is None:
+                log.warning("source %s: unsupported video %s", self.sid, name)
+                return
+            desc = video_chain(codec, self.gpu, self.sync)
+        elif name.startswith("audio/"):
+            decoder = audio_decoder(name)
+            if decoder is None:
+                log.warning("source %s: unsupported audio %s (no audio from this source)", self.sid, name)
+                return
+            kind, codec, desc = "a", None, audio_chain(self.sync, decoder)
+        else:
+            return
+        if kind in self._linked:
+            return   # first video and first audio stream only
+        self._linked.add(kind)
+        pipeline = self.pipeline
+        if pipeline is None:
+            return
+        try:
+            chain = Gst.parse_bin_from_description(desc, True)
+        except GLib.Error as err:
+            log.error("source %s: cannot build %s chain: %s", self.sid, kind, err)
+            return
+        pipeline.add(chain)
+        self._connect_sinks(chain, gen)
+        # Link before the chain leaves NULL, without a caps check: NVDEC elements only answer caps queries
+        # once they have a CUDA context; negotiation happens when data flows.
+        ret = pad.link_full(chain.get_static_pad("sink"), Gst.PadLinkCheck.NOTHING)
+        chain.sync_state_with_parent()
+        if ret != Gst.PadLinkReturn.OK:
+            log.error("source %s: cannot link %s pad (%s)", self.sid, name, ret.value_nick)
+            return
+        if codec:
+            self.codec = codec
+            log.info("source %s: video %s (%s decode)", self.sid, codec, "GPU" if self.gpu else "CPU")
 
     def stop(self) -> None:
         self.generation += 1
@@ -111,8 +181,10 @@ class Source:
         delay = 0 if immediate else BACKOFF_MS[min(self.failures, len(BACKOFF_MS) - 1)]
         self.failures += 1
         self.restarts += 1
+        self.last_error = reason
         self._set_state("retrying", detail=reason, retryInMs=delay)
-        log.warning("source %s: restart in %d ms (%s)", self.sid, delay, reason)
+        if self.failures <= 3 or self.failures % 60 == 0:
+            log.warning("source %s: restart in %d ms (%s)", self.sid, delay, reason)
         self._retry_id = GLib.timeout_add(max(delay, 1), self._retry)
 
     def _retry(self) -> bool:
@@ -130,7 +202,10 @@ class Source:
         if gen != self.generation:
             return
         if msg.type == Gst.MessageType.ERROR:
-            err, _dbg = msg.parse_error()
+            err, dbg = msg.parse_error()
+            if self.failures < 3:
+                log.warning("source %s: error from %s: %s (%s)", self.sid, msg.src.get_name(), err.message,
+                            (dbg or "").splitlines()[-1][:300] if dbg else "")
             self._schedule_restart(f"error: {err.message}")
         elif msg.type == Gst.MessageType.EOS:
             if self.cfg.get("type") == "file" and self.cfg.get("loop", True):
@@ -175,12 +250,7 @@ class Source:
         if retimer is None:
             return Gst.FlowReturn.OK
         now = self.program.now()
-        epochs = retimer.epochs
         out_pts = retimer.map(kind, rt, now)
-        if retimer.epochs != epochs and retimer.epochs > 1:
-            jkind, jns = retimer.last_reanchor
-            log.info("source %s: re-anchor #%d on %s (was %+d ms off)", self.sid, retimer.epochs, jkind,
-                     jns // 1_000_000)
         lead = (out_pts - now) // 1_000_000
         stats = self.lead_ms.setdefault(kind, [lead, lead])
         stats[0], stats[1] = min(stats[0], lead), max(stats[1], lead)
@@ -203,10 +273,10 @@ class Source:
 
     def _on_frame(self) -> None:
         now = mono_ms()
-        first = False
         with self._lock:
             self.frames += 1
             self.frame_times.append(now)
+            self.history.add(now)
             first = self.last_frame_ms is None
             self.last_frame_ms = now
         if first:
@@ -215,6 +285,7 @@ class Source:
     def _went_live(self) -> bool:
         if self.state != "live":
             self.failures = 0
+            self.last_error = None
             self._set_state("live")
         return False
 
@@ -224,6 +295,13 @@ class Source:
         if prev != state:
             self.emit({"type": "source", "source": self.sid, "state": state,
                        "connected": state == "live", **detail})
+
+    def heartbeat(self) -> dict:
+        """Per-source part of the 100 ms heartbeat (any thread)."""
+        with self._lock:
+            last = self.last_frame_ms
+            times = self.history.drain(last)
+        return {"state": self.state, "lastFrameMonoMs": None if last is None else int(last), "frameTimes": times}
 
     def fps(self) -> float:
         now = mono_ms()
@@ -238,6 +316,7 @@ class Source:
     def status(self) -> dict:
         now = mono_ms()
         age = None if self.last_frame_ms is None else int(now - self.last_frame_ms)
+        r = self.retimer
         return {
             "type": self.cfg.get("type"),
             "state": self.state,
@@ -248,11 +327,13 @@ class Source:
             "frames": self.frames,
             "audioBuffers": self.audio_buffers,
             "restarts": self.restarts,
-            "epochs": 0 if self.retimer is None else self.retimer.epochs,
-            "retimeForwardSteps": 0 if self.retimer is None else self.retimer.forward_steps,
-            "retimeForwardMs": 0 if self.retimer is None else self.retimer.forward_total_ns // 1_000_000,
-            "retimeBackSteps": 0 if self.retimer is None else self.retimer.back_steps,
-            "retimeBackMs": 0 if self.retimer is None else self.retimer.back_total_ns // 1_000_000,
+            "codec": self.codec,
+            "lastError": self.last_error,
+            "epochs": 0 if r is None else r.epochs,
+            "retimeForwardSteps": 0 if r is None else r.forward_steps,
+            "retimeForwardMs": 0 if r is None else r.forward_total_ns // 1_000_000,
+            "retimeBackSteps": 0 if r is None else r.back_steps,
+            "retimeBackMs": 0 if r is None else r.back_total_ns // 1_000_000,
             "caps": self.caps_str,
             "leadMs": self._take_lead(),
         }

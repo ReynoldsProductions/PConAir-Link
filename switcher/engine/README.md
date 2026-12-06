@@ -1,9 +1,11 @@
-# c2c-switcher media engine — SPIKE 0.2b (not production code)
+# c2c-switcher media engine
 
-> **Spike quality.** Written to answer "can a custom GStreamer engine meet the switcher pass criteria on the
-> P6000?" for the 0.2 bake-off. Findings, numbers and the recommended production design are in
-> [`docs/findings/0.2b.md`](../../docs/findings/0.2b.md). Expect rough edges: no auth on the control API,
-> H.264-in-MPEG-TS sources only, fixed source set per process, minimal input validation.
+Production engine of `c2c-switcher` (one process per encode pipeline, spawned by the Node controller in
+`../src/`). Started from spike 0.2b (`docs/findings/0.2b.md`); the production changes (heartbeat with frame
+times, frame-accurate cut with audio ramp, caps-based H.264/HEVC decode, SRT ACK output watch, Unix-socket
+control, built-in slate/bars/black) are described in [`../README.md`](../README.md#engine-enginesrc).
+The tables below describe the spike rig, which still runs against this engine (TCP control port, its own
+`outputs` list); its numbers are in the findings.
 
 The engine does media only. The Node controller (`switcher/src/failover.js` + config + admission control)
 decides *what* is on air; the engine is told to cut and reports health.

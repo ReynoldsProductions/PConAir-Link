@@ -23,5 +23,37 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24.x
-      # No npm dependencies: node built-ins only.
+      # No npm dependencies: node built-ins only. Controller unit tests with a 90% line/function floor.
       - run: npm test
+      # Pure parts of the GStreamer engine (no GStreamer needed).
+      - run: python3 -m unittest discover -s engine/tests -v
+
+  image:
+    name: Build c2c-switcher image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Context is the repo root (the controller imports console/src/pipelines/contract.js and formats.js).
+      - name: Build
+        run: docker build -f switcher/Dockerfile -t c2c-switcher:ci .
+      # No GPU on GitHub runners: the probe reports "no GPU" and the service runs on the software path.
+      - name: Container starts, probes, serves /healthz, /status and /capabilities without a pipelines file
+        run: |
+          docker run -d --name switcher-ci -p 18092:8092 c2c-switcher:ci
+          for i in $(seq 1 60); do curl -fs http://127.0.0.1:18092/healthz && break; sleep 1; done
+          curl -fs http://127.0.0.1:18092/status | tee /dev/stderr | grep -q '"pipelines"'
+          curl -fs http://127.0.0.1:18092/capabilities | tee /dev/stderr | grep -q '"software"'
+          docker exec switcher-ci gst-inspect-1.0 --exists x264enc
+          docker exec switcher-ci python3 -c "import gi; gi.require_version('Gst', '1.0'); from gi.repository import Gst"
+          docker logs switcher-ci
+          docker rm -f switcher-ci
+      - name: Compose file is valid
+        run: docker compose -f deploy/docker-compose.yml config -q
+        env:
+          OME_API_TOKEN: ci
+          OME_SRT_PASSPHRASE: ci-passphrase-1234
+          C2C_CONSOLE_PASSWORD: ci
+          RECORDINGS_DIR: /tmp

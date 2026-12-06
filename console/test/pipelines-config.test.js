@@ -26,7 +26,7 @@ test('valid encode pipeline gets defaults and is frozen', () => {
   assert.equal(p.enabled, false);
   assert.equal(p.encoder, 'auto');
   assert.deepEqual(p.renditions, [{ id: 'main', video: { codec: 'h264', kbps: 9000, gopSeconds: 2 }, audio: { kbps: 192 } }]);
-  assert.deepEqual(p.failover, { lossTimeoutMs: 1000, autoReturn: 'manual', stableSeconds: 10 });
+  assert.deepEqual(p.failover, { lossTimeoutMs: 1000, autoReturn: 'manual', stableSeconds: 10, startupGraceSeconds: 15 });
   assert.equal(p.outputs.primary.enabled, false);
   assert.equal(p.outputs.primary.rendition, 'main');
   assert.ok(Object.isFrozen(p) && Object.isFrozen(p.outputs.primary) && Object.isFrozen(p.renditions[0].video));
@@ -116,6 +116,10 @@ test('failover ranges', () => {
   bad(base({ failover: { lossTimeoutMs: 10001 } }), /lossTimeoutMs/);
   bad(base({ failover: { stableSeconds: 0 } }), /stableSeconds/);
   bad(base({ failover: { stableSeconds: 601 } }), /stableSeconds/);
+  bad(base({ failover: { startupGraceSeconds: -1 } }), /startupGraceSeconds/);
+  bad(base({ failover: { startupGraceSeconds: 121 } }), /startupGraceSeconds/);
+  assert.equal(v(base({ failover: { startupGraceSeconds: 0 } })).failover.startupGraceSeconds, 0);
+  assert.equal(v(base({ failover: { startupGraceSeconds: 120 } })).failover.startupGraceSeconds, 120);
   bad(base({ failover: { autoReturn: 'sometimes' } }), /autoReturn/);
   bad(base({ failover: { lossTimeoutMs: 'abc' } }), /lossTimeoutMs/);
   assert.equal(v(base({ failover: { lossTimeoutMs: 300, stableSeconds: 600, autoReturn: 'after-stable' } })).failover.autoReturn, 'after-stable');

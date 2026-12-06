@@ -1,0 +1,11 @@
+{
+  "probedAt": "2026-12-05T00:00:00.000Z",
+  "gpu": null,
+  "gpus": [],
+  "nvenc": { "h264": false, "hevc": false },
+  "nvdec": { "h264": false, "hevc": false },
+  "cudaCompositor": false,
+  "software": { "h264": true, "hevc": false },
+  "cpuThreads": 4,
+  "errors": ["no NVIDIA GPU visible (nvidia-smi failed)"]
+}

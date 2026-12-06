@@ -33,6 +33,9 @@ const roleOf = (config, name) => {
 
 const configSources = (c) => [c.primary, ...(c.backup ? [c.backup] : []), c.placeholder, ...c.extra];
 const freshSource = (now) => ({ status: 'up', lastFrameAt: now, healthySince: now, lostAt: null });
+// During the start-up grace period a source that has not delivered a frame yet is "connecting", not lost.
+const connectingSource = () => ({ status: 'connecting', lastFrameAt: null, healthySince: null, lostAt: null });
+const inGrace = (d, now) => d.graceUntil !== null && now < d.graceUntil;
 const isTracked = (d, name) => name !== d.config.placeholder;
 const ctx = (d) => (d.config.name ? { pipeline: d.config.name } : {});
 
@@ -71,13 +74,24 @@ function markUp(d, name, now, effects) {
     return;
   }
   d.sources[name] = { status: 'up', lastFrameAt: now, healthySince: now, lostAt: null };
+  if (prev.status === 'connecting') {
+    alert(effects, d, now, 'info', 'source-connected', `${name} connected`, { source: name, role: roleOf(d.config, name) });
+    return;
+  }
   alert(effects, d, now, 'info', 'source-recovered', `${name} recovered`, { source: name, role: roleOf(d.config, name) });
 }
 
 function expire(d, now, effects) {
   for (const name of Object.keys(d.sources)) {
     const s = d.sources[name];
-    if (!isTracked(d, name) || s.status !== 'up') continue;
+    if (!isTracked(d, name)) continue;
+    if (s.status === 'connecting') {
+      if (!inGrace(d, now)) {
+        markLost(d, name, now, d.graceUntil ?? now, effects, `no frames within the ${d.config.startupGraceMs} ms start-up grace`);
+      }
+      continue;
+    }
+    if (s.status !== 'up') continue;
     if (now - s.lastFrameAt >= d.config.lossTimeoutMs) {
       markLost(d, name, now, s.lastFrameAt + d.config.lossTimeoutMs, effects, `no frames for ${d.config.lossTimeoutMs} ms`);
     }
@@ -109,7 +123,8 @@ function operatorCut(d, to, reason, event, effects) {
     return false;
   }
   if (!isUp(d, to)) {
-    alert(effects, d, now, 'warn', 'cut-rejected', `cannot cut to ${to}: source is down`, { source: to, why: 'source-down', actor });
+    const why = d.sources[to].status === 'connecting' ? 'connecting' : 'down';
+    alert(effects, d, now, 'warn', 'cut-rejected', `cannot cut to ${to}: source is ${why}`, { source: to, why: `source-${why}`, actor });
     return false;
   }
   const role = roleOf(d.config, to);
@@ -139,7 +154,7 @@ function failoverAlert(d, to, now, effects) {
 }
 
 function evaluate(d, now, effects) {
-  if (d.locked || d.manual) return;
+  if (d.locked || d.manual || inGrace(d, now)) return;
   if (!isUp(d, d.onAir)) {
     const reason = `${roleOf(d.config, d.onAir).toLowerCase()}-lost`;
     const to = failoverTarget(d);
@@ -159,6 +174,7 @@ function evaluate(d, now, effects) {
 
 function nextCheckAt(d, now) {
   const times = [];
+  if (inGrace(d, now)) times.push(d.graceUntil);
   for (const [name, s] of Object.entries(d.sources)) {
     if (isTracked(d, name) && s.status === 'up') times.push(s.lastFrameAt + d.config.lossTimeoutMs);
   }
@@ -291,11 +307,17 @@ const HANDLERS = {
 
 // ---------------------------------------------------------------- public API
 
+function startSource(config, name, now) {
+  return config.startupGraceMs > 0 && name !== config.placeholder ? connectingSource() : freshSource(now);
+}
+
+const graceEnd = (config, now) => (config.startupGraceMs > 0 ? now + config.startupGraceMs : null);
+
 function build(config, now, onAir) {
-  const sources = Object.fromEntries(configSources(config).map((n) => [n, freshSource(now)]));
+  const sources = Object.fromEntries(configSources(config).map((n) => [n, startSource(config, n, now)]));
   return {
     version: STATE_VERSION, config, onAir, preview: null, manual: false, locked: false, holdReturn: false,
-    sources, scheduledAt: null, updatedAt: now,
+    sources, scheduledAt: null, updatedAt: now, graceUntil: graceEnd(config, now),
   };
 }
 
@@ -336,7 +358,7 @@ export function serialize(state) {
   return JSON.parse(JSON.stringify(state));
 }
 
-const SOURCE_STATUS = new Set(['up', 'lost']);
+const SOURCE_STATUS = new Set(['up', 'lost', 'connecting']);
 
 function checkSnapshot(data) {
   if (data === null || typeof data !== 'object') throw new RestoreError('snapshot must be an object');
@@ -368,12 +390,13 @@ export function restore(data, now) {
   }
   const sources = {};
   for (const [name, s] of Object.entries(data.sources)) {
-    sources[name] = s.status === 'up' ? freshSource(now) : { status: 'lost', lastFrameAt: s.lastFrameAt ?? null, healthySince: null, lostAt: s.lostAt ?? null };
+    sources[name] = s.status !== 'lost' ? startSource(config, name, now) : { status: 'lost', lastFrameAt: s.lastFrameAt ?? null, healthySince: null, lostAt: s.lostAt ?? null };
   }
-  for (const name of configSources(config)) sources[name] ??= freshSource(now);
+  for (const name of configSources(config)) sources[name] ??= startSource(config, name, now);
   const d = {
     version: STATE_VERSION, config, onAir: data.onAir, preview: sources[data.preview] ? data.preview : null,
     manual: data.manual, locked: data.locked, holdReturn: data.holdReturn, sources, scheduledAt: null, updatedAt: now,
+    graceUntil: graceEnd(config, now),
   };
   return settle(d, now, []);
 }
@@ -389,6 +412,7 @@ export function view(state) {
     preview: state.preview,
     locked: state.locked,
     autoPaused: state.manual,
+    graceUntil: state.graceUntil ?? null,
     failoverActive: !state.manual && !state.holdReturn && role !== ROLES.PRIMARY,
     primary: config.primary,
     backup: config.backup,

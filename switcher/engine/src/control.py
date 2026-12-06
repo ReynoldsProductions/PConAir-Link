@@ -1,17 +1,22 @@
-"""Tiny HTTP control API for the engine (SPIKE 0.2b).
+"""Engine control API: HTTP/1.1 + JSON on a Unix socket (production) or a TCP port (rig / debugging).
 
-GET  /health            200 {ok:true} | 503
-GET  /status            program + per-source + per-output status
-GET  /events            NDJSON stream (cut, source, frames, caps, output, fatal)
-POST /cut      {"to": "<source name>" | null}
-POST /restart  {"source": "<source name>"}
-Bind to localhost / the switcher's private network only; there is no auth in the spike.
+GET  /health                    200 {ok:true} | 503
+GET  /status                    program + per-source + output status
+GET  /events                    NDJSON stream (heartbeat, cut, source, caps, output, fatal, keepalive)
+POST /cut      {"to": "<source name>" | null, "id"?: "<idempotency key>"}
+POST /sources/<name>/restart    operator "reconnect"
+POST /restart  {"source": "<source name>"}   (spike form, kept for the rig)
+
+The socket is created mode 0600 inside the controller's private run directory; there is no other auth.
 """
 import json
 import logging
+import os
 import queue
+import socketserver
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import unquote
 
 log = logging.getLogger("control")
 MAX_BODY = 4096
@@ -21,7 +26,7 @@ def _handler(engine):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
-        def log_message(self, fmt, *args):  # keep stderr for the engine
+        def log_message(self, fmt, *args):  # keep stderr for the engine; unix sockets have no address
             pass
 
         def _send(self, code: int, body: dict) -> None:
@@ -32,7 +37,7 @@ def _handler(engine):
             self.end_headers()
             self.wfile.write(data)
 
-        def _body(self):
+        def _body(self) -> dict:
             length = int(self.headers.get("Content-Length") or 0)
             if length > MAX_BODY:
                 raise ValueError("body too large")
@@ -56,8 +61,15 @@ def _handler(engine):
         def do_POST(self):
             try:
                 body = self._body()
+                parts = self.path.strip("/").split("/")
                 if self.path == "/cut":
-                    self._send(200, engine.cut(body.get("to")))
+                    to = body.get("to")
+                    if to is not None and not isinstance(to, str):
+                        raise ValueError('"to" must be a source name or null')
+                    self._send(200, engine.cut(to, body.get("id")))
+                elif len(parts) == 3 and parts[0] == "sources" and parts[2] == "restart":
+                    engine.restart_source(unquote(parts[1]))
+                    self._send(202, {"ok": True})
                 elif self.path == "/restart":
                     engine.restart_source(body["source"])
                     self._send(202, {"ok": True})
@@ -69,7 +81,7 @@ def _handler(engine):
                 self._send(400, {"error": str(err)})
 
         def _stream_events(self):
-            q = queue.Queue(maxsize=1000)
+            q = queue.Queue(maxsize=2000)
 
             def sub(line):
                 try:
@@ -91,7 +103,7 @@ def _handler(engine):
                     data = (line + "\n").encode()
                     self.wfile.write(f"{len(data):x}\r\n".encode() + data + b"\r\n")
                     self.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError):
+            except (BrokenPipeError, ConnectionResetError, OSError):
                 pass
             finally:
                 engine.events.unsubscribe(sub)
@@ -99,9 +111,31 @@ def _handler(engine):
     return Handler
 
 
-def serve(engine, port: int, host: str = "0.0.0.0"):
-    server = ThreadingHTTPServer((host, port), _handler(engine))
-    server.daemon_threads = True
+class UnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+
+    def get_request(self):
+        request, _addr = super().get_request()
+        return request, ("unix", 0)   # BaseHTTPRequestHandler expects a (host, port) tuple
+
+
+def serve(engine, control: dict):
+    """Start the control server on a thread. control: {"socket": path} or {"port": n}."""
+    path = control.get("socket")
+    if path:
+        if os.path.exists(path):
+            os.unlink(path)
+        old = os.umask(0o177)
+        try:
+            server = UnixHTTPServer(path, _handler(engine))
+        finally:
+            os.umask(old)
+        where = path
+    else:
+        port = int(control.get("port", 8080))
+        server = ThreadingHTTPServer((control.get("host", "0.0.0.0"), port), _handler(engine))
+        server.daemon_threads = True
+        where = f"port {port}"
     threading.Thread(target=server.serve_forever, daemon=True, name="control").start()
-    log.info("control API on %s:%d", host, port)
+    log.info("control API on %s", where)
     return server

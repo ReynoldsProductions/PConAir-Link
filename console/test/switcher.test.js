@@ -166,12 +166,14 @@ test('GET /api/pipelines merges switcher status; formats carries capabilities', 
   const s = await setup();
   try {
     await s.t.post('/api/pipelines', { name: 'pt', mode: 'passthrough', sources: { primary: 'input:cam1' }, outputs: {} });
-    s.fake.status = { pipelines: { main: { state: 'on-air', role: 'BACKUP', onAir: 'input:cam2', preview: 'bars', failoverActive: true, locked: true, sources: { 'input:cam1': { healthy: false, lastFrameAgeMs: 5000 } }, encoder: 'software', gpu: null } }, error: null };
+    s.fake.status = { pipelines: { main: { state: 'on-air', role: 'BACKUP', onAir: 'input:cam2', preview: 'bars', failoverActive: true, locked: true, sources: { 'input:cam1': { healthy: false, lastFrameAgeMs: 5000 } }, encoder: 'software', gpu: null, graceUntil: '2026-12-05T10:00:15.000Z', graceRemainingMs: 4000 } }, error: null };
     let list = (await (await s.t.get('/api/pipelines')).json()).data.pipelines;
     const main = list.find((p) => p.name === 'main');
     assert.equal(main.switcher.role, 'BACKUP');
     assert.equal(main.switcher.failoverActive, true);
     assert.equal(main.switcher.locked, true);
+    assert.equal(main.switcher.graceUntil, '2026-12-05T10:00:15.000Z');
+    assert.equal(main.switcher.graceRemainingMs, 4000);
     assert.equal(main.switcher.sources['input:cam1'].healthy, false);
     assert.equal(list.find((p) => p.name === 'pt').switcher, null);
     assert.ok(main.status.slots, 'egress status still present');

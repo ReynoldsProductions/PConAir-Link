@@ -193,6 +193,7 @@ export function createPipelineEditor({ api, getInputs, getPipelines, getCatalog,
     f.lossTimeoutMs.value = p.failover?.lossTimeoutMs ?? 1000;
     f.autoReturn.value = p.failover?.autoReturn ?? 'manual';
     f.stableSeconds.value = p.failover?.stableSeconds ?? 10;
+    f.startupGraceSeconds.value = p.failover?.startupGraceSeconds ?? 15;
     f.clip.value = p.recording?.clip ?? '';
 
     f.codec.value = r.video?.codec ?? 'h264';
@@ -226,7 +227,7 @@ export function createPipelineEditor({ api, getInputs, getPipelines, getCatalog,
       encoder: f.encoder.value,
       format: pt ? null : { size: f.size.value, fps: f.fps.value },
       renditions: pt ? [{ id: 'main' }] : [main, ...(editing?.renditions ?? []).slice(1)],
-      failover: pt ? {} : { lossTimeoutMs: num(f.lossTimeoutMs.value), autoReturn: f.autoReturn.value, stableSeconds: num(f.stableSeconds.value) },
+      failover: pt ? {} : { lossTimeoutMs: num(f.lossTimeoutMs.value), autoReturn: f.autoReturn.value, stableSeconds: num(f.stableSeconds.value), startupGraceSeconds: num(f.startupGraceSeconds.value) },
     };
     return editing ? body : { ...body, name: f.name.value.trim().toLowerCase(), enabled: false };
   }

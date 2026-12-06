@@ -254,6 +254,7 @@
             <label>Auto-return <select name="autoReturn"><option value="manual">Manual</option><option value="after-stable">After source is stable</option></select></label>
           </div>
           <label class="stable-row">Stable for (seconds) <input name="stableSeconds" type="number" min="1" max="600"></label>
+          <label title="After the pipeline starts (or its switcher engine restarts), no automatic failover for this long while sources connect. Operator cuts still work.">Start-up grace (seconds) <input name="startupGraceSeconds" type="number" min="0" max="120"></label>
         </fieldset>
         <div id="slot-fields"></div>
         <fieldset>

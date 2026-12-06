@@ -1,0 +1,9 @@
+# Build context is the repo root; send only what switcher/Dockerfile copies.
+*
+!console/src/pipelines/contract.js
+!console/src/formats.js
+!switcher/package.json
+!switcher/capacity.json
+!switcher/src/**
+!switcher/engine/src/**
+**/__pycache__

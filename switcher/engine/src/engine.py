@@ -1,9 +1,12 @@
-"""c2c-switcher media engine (SPIKE 0.2b, not production code).
+"""c2c-switcher media engine: one process per encode pipeline.
 
-    python3 engine.py --config /config/engine.json [--encoder nvenc|software]
+    python3 engine.py --config /run/c2c-switcher/<pipeline>.json [--encoder nvenc|software]
 
-Media only. The Node controller owns config, the failover state machine and admission control; it talks
-to this process over a small HTTP API (see control.py and switcher/engine/README.md).
+Media only. The Node controller (switcher/src/) owns pipelines.json, the failover state machine, admission
+control and persistence; it spawns this process, talks to it over a Unix socket (control.py) and judges source
+health from the 100 ms `heartbeat` events, which carry each source's frame times on the engine's monotonic
+clock (findings 0.2b gap 1). Crash-only: a program-pipeline error exits non-zero and the controller restarts
+the engine on the same on-air source.
 """
 import argparse
 import json
@@ -13,6 +16,7 @@ import signal
 import sys
 import threading
 import time
+from collections import OrderedDict
 
 import gi
 
@@ -27,14 +31,13 @@ from source import Source, mono_ms  # noqa: E402
 
 log = logging.getLogger("engine")
 HEARTBEAT_MS = 100
+CUT_ID_CACHE = 64
 
 
 class EventBus:
-    """NDJSON events to every /events subscriber and (minus the 'frames' heartbeat) to stdout.
+    """NDJSON events to every /events subscriber and (minus the heartbeat) to stdout.
 
-    stdout goes through a bounded queue and its own thread: in the soak a stalled docker log driver
-    blocked print() in the main loop for > 1 s, the heartbeat stopped, and the controller declared
-    both studios lost. Event delivery must never wait on logging.
+    stdout goes through a bounded queue and its own thread: a stalled log driver must never delay events.
     """
 
     def __init__(self) -> None:
@@ -55,7 +58,7 @@ class EventBus:
             subs = list(self._subs)
         for sub in subs:
             sub(line)
-        if event.get("type") != "frames":
+        if event.get("type") != "heartbeat":
             try:
                 self._stdout.put_nowait(line)
             except queue.Full:
@@ -80,15 +83,20 @@ class Engine:
             raise ValueError("source names must be unique")
         self.ids = {name: f"s{i}" for i, name in enumerate(names, start=1)}
         self.names = {sid: name for name, sid in self.ids.items()}
-        self.outputs = [Output(o["name"], o, self.events.emit) for o in cfg.get("outputs", [])]
+        out_cfgs = ([cfg["output"]] if cfg.get("output") else []) + list(cfg.get("outputs", []))
+        self.outputs = [Output(o.get("name", "program"), o, self.events.emit) for o in out_cfgs]
         self.program = Program(cfg, list(self.ids.values()), self._emit_program, self._fan_out)
         gpu = cfg["encoder"] == "nvenc"
         self.sources = {
             name: Source(self.ids[name], s, self.program, gpu, cfg["format"], self._emit_source)
             for name, s in ((s["name"], s) for s in cfg["sources"])
         }
-        self._frames_seen = {name: 0 for name in self.sources}
+        self._cut_ids = OrderedDict()
+        self._cut_lock = threading.Lock()
+        self._stop = threading.Event()
+        self.heartbeats = 0
         self.loop = GLib.MainLoop()
+        self.exit_code = 0
 
     # ids inside GStreamer are s1..sN; everything outside speaks source names
     def _emit_source(self, event: dict) -> None:
@@ -105,8 +113,8 @@ class Engine:
 
     def _fatal(self, detail) -> bool:
         log.error("fatal program error, exiting for the supervisor: %s", detail)
-        self.loop.quit()
         self.exit_code = 2
+        self.loop.quit()
         return False
 
     def _fan_out(self, buf) -> None:
@@ -114,22 +122,22 @@ class Engine:
             out.push(buf)
 
     def run(self) -> int:
-        self.exit_code = 0
         self.program.start()
         initial = self.cfg.get("initial")
-        if initial:
-            self.cut(initial)
+        if initial in self.ids:
+            threading.Thread(target=self.cut, args=(initial, None), daemon=True, name="initial-cut").start()
         for out in self.outputs:
             out.start()
         for src in self.sources.values():
             src.start()
         GLib.timeout_add(250, self._watchdog)
-        GLib.timeout_add(HEARTBEAT_MS, self._heartbeat)
+        threading.Thread(target=self._heartbeat_loop, daemon=True, name="heartbeat").start()
         for sig in (signal.SIGINT, signal.SIGTERM):
             GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, self._on_signal)
-        serve(self, int(self.cfg.get("control", {}).get("port", 8080)))
-        self.events.emit({"type": "ready"})
+        serve(self, self.cfg.get("control", {}))
+        self.events.emit({"type": "ready", "pipeline": self.cfg.get("pipeline")})
         self.loop.run()
+        self._stop.set()
         self.shutdown()
         return self.exit_code
 
@@ -140,30 +148,58 @@ class Engine:
     def shutdown(self) -> None:
         for src in self.sources.values():
             src.stop()
-        self.program.stop()
         for out in self.outputs:
             out.stop()
+        self.program.stop()
 
     def _watchdog(self) -> bool:
         for src in self.sources.values():
             src.watchdog()
+        for out in self.outputs:
+            out.watchdog()
+        self.program.audio_check()
         return True
 
-    def _heartbeat(self) -> bool:
-        """Coalesced frame events: one per source per 100 ms while frames arrive (-> failover 'frame')."""
-        for name, src in self.sources.items():
-            if src.frames != self._frames_seen[name]:
-                self.events.emit({"type": "frames", "source": name, "count": src.frames - self._frames_seen[name],
-                                  "lastFrameMonoMs": int(src.last_frame_ms or 0)})
-                self._frames_seen[name] = src.frames
-        return True
+    def _heartbeat_loop(self) -> None:
+        """Own thread, not the GLib loop: a busy main loop must not delay the controller's health input."""
+        while not self._stop.wait(HEARTBEAT_MS / 1000):
+            try:
+                self.events.emit(self.heartbeat())
+            except Exception:  # noqa: BLE001 - never let the heartbeat thread die
+                log.exception("heartbeat failed")
+
+    def heartbeat(self) -> dict:
+        self.heartbeats += 1
+        prog = self.program.status()
+        return {
+            "type": "heartbeat",
+            "seq": self.heartbeats,
+            "nowMonoMs": int(mono_ms()),
+            "program": {"state": prog["state"], "frames": prog["frames"], "lastFrameAgeMs": prog["lastFrameAgeMs"],
+                        "ptsGaps": prog["ptsGaps"], "fps": prog["fps"],
+                        "onAir": self.names.get(prog["onAir"])},
+            "outputs": {o.oid: o.state for o in self.outputs},
+            "sources": {name: src.heartbeat() for name, src in self.sources.items()},
+        }
 
     # ------------------------------------------------------------------ control API (any thread)
-    def cut(self, name) -> dict:
+    def cut(self, name, cut_id=None) -> dict:
         if name is not None and name not in self.ids:
             raise KeyError(name)
-        event = self.program.cut(None if name is None else self.ids[name])
-        return {**event, "from": self.names.get(event["from"]), "to": self.names.get(event["to"])}
+        with self._cut_lock:
+            if cut_id is not None and cut_id in self._cut_ids:
+                return self._cut_ids[cut_id]
+            event = self.program.cut(None if name is None else self.ids[name])
+            result = {
+                "id": cut_id, "from": self.names.get(event["from"]), "to": self.names.get(event["to"]),
+                "runningTimeNs": event.get("runningTimeNs"), "wallMs": int(time.time() * 1000),
+                "monoMs": int(mono_ms()), "forced": event.get("forced", False), "noop": event.get("noop", False),
+            }
+            if cut_id is not None:
+                self._cut_ids[cut_id] = result
+                while len(self._cut_ids) > CUT_ID_CACHE:
+                    self._cut_ids.popitem(last=False)
+            return result
 
     def restart_source(self, name: str) -> None:
         src = self.sources[name]
@@ -171,22 +207,26 @@ class Engine:
 
     def status(self) -> dict:
         prog = self.program.status()
-        if prog["onAir"] in self.names:
-            prog = {**prog, "onAir": self.names[prog["onAir"]]}
+        prog = {**prog, "onAir": self.names.get(prog["onAir"])}
+        last_cut = self.program.last_cut
+        if last_cut:
+            last_cut = {**last_cut, "from": self.names.get(last_cut["from"]), "to": self.names.get(last_cut["to"])}
         return {
+            "pipeline": self.cfg.get("pipeline"),
             "uptimeS": round(time.monotonic() - self.started, 1),
             "nowMonoMs": int(mono_ms()),
             "encoder": self.cfg["encoder"],
             "format": self.cfg["format"],
-            "program": prog,
+            "holdLastFrame": self.program.hold_last_frame,
+            "program": {**prog, "lastCut": last_cut},
             "sources": {name: src.status() for name, src in self.sources.items()},
             "outputs": {out.oid: out.status() for out in self.outputs},
         }
 
     def health(self) -> dict:
-        prog = self.status()["program"]
-        ok = prog["state"] == "playing" and prog["lastFrameAgeMs"] is not None and prog["lastFrameAgeMs"] < 500
-        return {"ok": ok, "program": prog}
+        prog = self.program.status()
+        ok = prog["state"] == "playing" and prog["lastFrameAgeMs"] is not None and prog["lastFrameAgeMs"] < 1000
+        return {"ok": ok, "program": {**prog, "onAir": self.names.get(prog["onAir"])}}
 
 
 def load_config(path: str, encoder_override) -> dict:
@@ -196,6 +236,8 @@ def load_config(path: str, encoder_override) -> dict:
         cfg = {**cfg, "encoder": encoder_override}
     if cfg.get("encoder") not in ("nvenc", "software"):
         raise ValueError("encoder must be nvenc or software")
+    if not isinstance(cfg.get("sources"), list) or not cfg["sources"]:
+        raise ValueError("config needs a non-empty sources list")
     return cfg
 
 
@@ -207,8 +249,13 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, stream=sys.stderr,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     Gst.init(None)
-    cfg = load_config(args.config, args.encoder)
-    return Engine(cfg).run()
+    try:
+        cfg = load_config(args.config, args.encoder)
+        engine = Engine(cfg)
+    except (OSError, ValueError, KeyError, GLib.Error) as err:
+        log.error("cannot start engine: %s", err)
+        return 3
+    return engine.run()
 
 
 if __name__ == "__main__":
