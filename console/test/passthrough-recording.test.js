@@ -15,7 +15,8 @@ async function setupPassthrough(source = 'input:cam1') {
   const ome = { live: new Set(['cam1']), records: [], starts: [] };
   const inputs = { list: () => [{ name: 'cam1' }], find: (n) => (n === 'cam1' ? { name: n } : null) };
   const pipelines = { find: (n) => (n === 'pt' ? { name: 'pt', mode: 'passthrough', sources: { primary: source } } : null) };
-  const svc = createRecordingService({ config: { recordingsDir: dir, staleAfterMs: 5000 }, ome: fakeOme(ome), state, inputs, pipelines, clock: () => new Date(2026, 11, 5, 10, 0, 0), log: quietLog });
+  let tick = 0;
+  const svc = createRecordingService({ config: { recordingsDir: dir, staleAfterMs: 5000 }, ome: fakeOme(ome), state, inputs, pipelines, clock: () => new Date(2026, 11, 5, 10, 0, tick++), log: quietLog });
   return { ome, svc, cleanup: () => rm(dir, { recursive: true, force: true }) };
 }
 
