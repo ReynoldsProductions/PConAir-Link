@@ -10,8 +10,8 @@ from fractions import Fraction
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from cutplan import FULL, HALF, CutPlan  # noqa: E402
-from pipelines import (FrameHistory, audio_chain, audio_decoder, codec_of_caps, gop_frames,  # noqa: E402
-                       is_still, letterbox, output_description, parse_fps, program_description, source_head,
+from pipelines import (FrameHistory, FrameRate, audio_chain, audio_decoder, caps_fps, codec_of_caps, connect_verdict,  # noqa: E402
+                       gop_frames, is_still, letterbox, output_description, parse_fps, program_description, source_head,
                        still_description, video_chain, video_encoder)
 from retimer import Retimer  # noqa: E402
 
@@ -257,6 +257,64 @@ class FrameHistoryTest(unittest.TestCase):
         for t in range(200, 600, 50):
             h.add(t)
         self.assertEqual(h.drain(), [450, 500, 550])  # capped to the newest
+
+
+class SourceWatchdogTest(unittest.TestCase):
+    def test_source_appsinks_never_preroll(self):
+        # bug 3: async appsinks deadlock a source pipeline that joins the tap mid-GOP
+        for desc in (video_chain("h264", True, False), video_chain("hevc", False, True), audio_chain(False),
+                     still_description({"type": "builtin", "pattern": "bars"}, True, FMT)):
+            self.assertIn("async=false", desc)
+            self.assertIn("emit-signals=true", desc)
+
+    def test_connect_verdict(self):
+        self.assertIsNone(connect_verdict(2999, 0, None))
+        self.assertEqual(connect_verdict(3000, 0, None), "connect timeout: no data")
+        self.assertIsNone(connect_verdict(5000, 0, 2500))              # data keeps arriving: wait for the IDR
+        self.assertEqual(connect_verdict(5500, 0, 2500), "connect timeout: no data")
+        self.assertIsNone(connect_verdict(9999, 0, 9900))
+        self.assertEqual(connect_verdict(10000, 0, 9990), "connect timeout: no decoded frame")
+        self.assertIsNone(connect_verdict(2000, 1000, 0))               # input time before this start is ignored
+
+
+class FrameRateTest(unittest.TestCase):
+    CAPS = "video/x-raw(memory:CUDAMemory), format=(string)NV12, width=(int)1920, framerate=(fraction)60000/1001"
+
+    def test_caps_fps(self):
+        self.assertEqual(caps_fps(self.CAPS), Fraction(60000, 1001))
+        self.assertEqual(caps_fps("video/x-raw, framerate=(fraction)25/1, width=(int)720"), Fraction(25))
+        for none in (None, "", "video/x-raw, width=(int)1", "video/x-raw, framerate=(fraction)0/1",
+                     "video/x-raw, framerate=(fraction)x/1", "video/x-raw, framerate=(fraction)1/0"):
+            self.assertIsNone(caps_fps(none), none)
+
+    def test_no_measurement_until_a_full_window_of_frames(self):
+        r = FrameRate()
+        r.set_nominal(Fraction(60000, 1001))
+        self.assertEqual(r.measure(0), (None, 59.94))
+        r.add(100.0)
+        self.assertEqual(r.measure(1099), (None, 59.94))
+        self.assertEqual(r.measure(1100), (1.0, 59.94))
+
+    def test_counts_frames_of_the_last_second(self):
+        r = FrameRate()
+        r.set_nominal(Fraction(60))
+        for i in range(120):        # 60 fps for 2 s
+            r.add(i * 1000 / 60)
+        self.assertEqual(r.measure(2000)[0], 60.0)
+        for i in range(10):         # then 10 fps for 1 s
+            r.add(2000 + i * 100)
+        self.assertEqual(r.measure(3000)[0], 10.0)
+        self.assertEqual(r.measure(5000)[0], 0.0)   # silence: the window empties
+
+    def test_reset_and_unknown_nominal(self):
+        r = FrameRate()
+        r.set_nominal(Fraction(30))
+        r.add(0)
+        r.reset()
+        self.assertEqual(r.measure(5000), (None, None))
+        r.set_nominal(None)
+        r.add(0)
+        self.assertEqual(r.measure(1000), (1.0, None))
 
 
 if __name__ == "__main__":
