@@ -14,6 +14,7 @@ import { PRESETS } from './pipelines/presets.js';
 import { createPipelinesStore } from './pipelines-config.js';
 import { createMediaStore } from './media.js';
 import { createEgressStatusClient } from './pipelines/egress-status.js';
+import { createSwitcherClient } from './pipelines/switcher-client.js';
 
 let config;
 try {
@@ -46,6 +47,7 @@ try {
 const pipelines = createPipelinesStore(config.pipelinesFile, { getMedia: () => media.names(), portMin: config.egressPortMin, portMax: config.egressPortMax, getInputs: () => inputs.list(), requireKey: (o) => Boolean(PRESETS.find((p) => p.id === o.preset)?.keyLabel) });
 await pipelines.load();
 const egressClient = createEgressStatusClient({ url: config.egressStatusUrl });
+const switcher = createSwitcherClient({ url: config.switcherStatusUrl });
 
 async function relayStatus() {
   if (!config.relayStatusUrl) return [];
@@ -55,7 +57,7 @@ async function relayStatus() {
 
 const recording = createRecordingService({ config, ome, state, inputs, pipelines, relayStatus });
 const publicDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
-const handler = createApp({ config, recording, inputs, state, publicDir, listRecordings: () => listRecordings(config.recordingsDir), pipelines, egressClient, presets: PRESETS, media });
+const handler = createApp({ config, recording, inputs, state, publicDir, listRecordings: () => listRecordings(config.recordingsDir), pipelines, egressClient, switcher, presets: PRESETS, capabilities: () => switcher.capabilities(), media });
 
 createServer(handler).listen(config.port, () => {
   console.info(`[c2c-console] listening on :${config.port} — inputs: ${inputs.list().map((i) => `${i.name}:${i.port}`).join(', ') || 'none'} — shoot: ${state.get().shoot} — preview: ${config.omePreviewUrl ? 'on' : 'off'} — api key: ${config.apiKey ? 'on' : 'off'}`);

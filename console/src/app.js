@@ -72,9 +72,9 @@ function clientIp(req, trustProxy) {
   return req.socket?.remoteAddress || 'unknown';
 }
 
-export function createApp({ config, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle(), pipelines, egressClient, presets, capabilities, media, uploadLimiter }) {
+export function createApp({ config, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle(), pipelines, egressClient, switcher, presets, capabilities, media, uploadLimiter }) {
   const mediaRoutes = media ? createMediaRoutes({ media, pipelines, limiter: uploadLimiter, log }) : null;
-  const pipelineRoutes = pipelines ? createPipelinesRoutes({ config, pipelines, recording, egressClient, presets, capabilities, log }) : null;
+  const pipelineRoutes = pipelines ? createPipelinesRoutes({ config, pipelines, recording, egressClient, switcher, presets, capabilities, log }) : null;
 
   async function recordings(showAll) {
     const all = await listRecordings();

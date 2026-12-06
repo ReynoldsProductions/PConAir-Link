@@ -80,6 +80,7 @@ export function loadConfig(env = process.env) {
     egressPortMin,
     egressPortMax,
     egressStatusUrl: (env.EGRESS_STATUS_URL || '').replace(/\/+$/, '') || null,
+    switcherStatusUrl: (env.SWITCHER_STATUS_URL || 'http://c2c-switcher:8092').replace(/\/+$/, ''),
     publicHost: env.PUBLIC_HOST || '',
     recordingsShare: env.RECORDINGS_SHARE || '',
     apiKey: env.API_KEY || null,

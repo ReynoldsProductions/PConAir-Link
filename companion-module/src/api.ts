@@ -64,6 +64,20 @@ export interface ProgramRecordingStatus {
 	recording: RecordingInfo | null
 }
 
+// Switcher status the console merges into each encode pipeline (null for passthrough).
+export interface SwitcherStatus {
+	reachable: boolean
+	role?: string
+	onAir?: string | null
+	preview?: string | null
+	failoverActive?: boolean
+	locked?: boolean
+	sources?: Record<string, { healthy: boolean; lastFrameAgeMs?: number }>
+}
+
+export const CUT_TARGETS = ['primary', 'backup', 'placeholder'] as const
+export type CutTarget = (typeof CUT_TARGETS)[number]
+
 export interface PipelineView {
 	name: string
 	label: string
@@ -71,6 +85,7 @@ export interface PipelineView {
 	sources?: { primary?: string; backup?: string }
 	outputs?: Partial<Record<OutputSlot, { enabled: boolean }>>
 	recording?: ProgramRecordingStatus | null
+	switcher?: SwitcherStatus | null
 	status: {
 		state: string
 		role?: string
@@ -160,4 +175,14 @@ export class C2CClient {
 		this.#call('POST', `/api/pipelines/${encodeURIComponent(name)}/record/start`, {})
 	pipelineRecordStop = async (name: string): Promise<unknown> =>
 		this.#call('POST', `/api/pipelines/${encodeURIComponent(name)}/record/stop`, {})
+
+	// Operator actions on the switcher (encode pipelines on air).
+	pipelineCut = async (name: string, to: string): Promise<unknown> =>
+		this.#call('POST', `/api/pipelines/${encodeURIComponent(name)}/cut`, { to })
+	pipelineSwap = async (name: string): Promise<unknown> =>
+		this.#call('POST', `/api/pipelines/${encodeURIComponent(name)}/swap`, {})
+	pipelineLock = async (name: string, locked: boolean): Promise<unknown> =>
+		this.#call('POST', `/api/pipelines/${encodeURIComponent(name)}/lock`, { locked })
+	pipelineEmergency = async (name: string): Promise<unknown> =>
+		this.#call('POST', `/api/pipelines/${encodeURIComponent(name)}/emergency`, {})
 }

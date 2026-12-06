@@ -79,18 +79,6 @@ test('validation and lookup errors', async () => {
   }
 });
 
-test('Phase 2 actions answer 501 for now', async () => {
-  const t = await startTestApp();
-  try {
-    await t.post('/api/pipelines', body());
-    for (const p of ['cut', 'preview', 'take', 'swap', 'lock']) {
-      assert.equal((await j(t.post(`/api/pipelines/main/${p}`, {}))).status, 501, p);
-    }
-  } finally {
-    await t.close();
-  }
-});
-
 test('CSRF header required for Basic mutations; PATCH refused', async () => {
   const t = await startTestApp();
   try {

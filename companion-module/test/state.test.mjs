@@ -14,6 +14,8 @@ import {
 	pipelineRole,
 	pipelineOnAirSource,
 	pipelineRecording,
+	pipelineFailoverActive,
+	pipelineLocked,
 } from '../dist/state.js'
 
 const status = {
@@ -204,4 +206,28 @@ test('disconnected pipeline values mark everything unknown or off', () => {
 	assert.equal(v.pgm_main_out2_state, 'unknown')
 	assert.equal(v.pgm_main_onair, '')
 	assert.equal(v.pgm_main_rec, false)
+})
+
+test('role, on-air source, failover and lock come from the console-merged switcher status', () => {
+	const sw = (over = {}) => ({
+		reachable: true,
+		role: 'BACKUP',
+		onAir: 'input:cam2',
+		failoverActive: true,
+		locked: true,
+		...over,
+	})
+	const p = pipe('main', { role: 'PRIMARY' }, { switcher: sw() })
+	assert.equal(pipelineRole(p), 'BACKUP')
+	assert.equal(pipelineOnAirSource(p), 'input:cam2')
+	assert.equal(pipelineFailoverActive(p), true)
+	assert.equal(pipelineLocked(p), true)
+	assert.equal(pipelineValuesAll([p]).pgm_main_role, 'BACKUP')
+	const down = pipe('main', { role: 'PRIMARY' }, { switcher: { reachable: false } })
+	assert.equal(pipelineRole(down), 'OFF')
+	assert.equal(pipelineFailoverActive(down), false)
+	assert.equal(pipelineLocked(down), false)
+	assert.equal(pipelineFailoverActive(undefined), false)
+	assert.equal(pipelineRole(pipe('main', {}, { switcher: sw({ role: 'bogus' }) })), 'PRIMARY')
+	assert.equal(pipelineOnAirSource(pipe('main', {}, { switcher: sw({ onAir: null }) })), 'input:cam1')
 })

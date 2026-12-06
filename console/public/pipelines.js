@@ -4,7 +4,7 @@
 
 import { createPipelineEditor } from './pipeline-editor.js';
 import {
-  SLOTS, ROLE_CLASS, SLOT_CLASS, formatSummary, sourceRows, onAirRole, dependantsOf, slotState, safeDest, uptime, fmtDuration,
+  SLOTS, ROLE_CLASS, SLOT_CLASS, formatSummary, sourceRows, onAirRole, controlsBlocked, sourceHealth, dependantsOf, slotState, safeDest, uptime, fmtDuration,
 } from './pipeline-format.js';
 
 const POLL_MS = 2000;
@@ -141,6 +141,8 @@ export function createPipelines({ api, showBanner, getInputs }) {
     await act(p.name, `rec:${p.name}`, () => api(`/api/pipelines/${enc(p.name)}/record/${recording ? 'stop' : 'start'}`, { method: 'POST', body: {} }));
   }
 
+  const control = (p, action, body = {}) => act(p.name, `sw:${p.name}`, () => api(`/api/pipelines/${enc(p.name)}/${action}`, { method: 'POST', body }));
+
   function build(name) {
     const card = $('#pipeline-card').content.firstElementChild.cloneNode(true);
     card.dataset.pipeline = name;
@@ -148,6 +150,10 @@ export function createPipelines({ api, showBanner, getInputs }) {
     $('.pl-toggle', card).addEventListener('click', () => togglePipeline(p()));
     $('.pl-edit', card).addEventListener('click', () => editor.open(p()));
     $('.pl-delete', card).addEventListener('click', () => remove(p()));
+    card.querySelectorAll('.sw-cut').forEach((b) => b.addEventListener('click', () => control(p(), 'cut', { to: b.dataset.to })));
+    $('.sw-swap', card).addEventListener('click', () => control(p(), 'swap'));
+    $('.sw-lock', card).addEventListener('click', () => control(p(), 'lock', { locked: !p().switcher?.locked }));
+    $('.sw-emergency', card).addEventListener('click', () => control(p(), 'emergency')); // no confirm: it must be instant
     $('.rec-btn', card).addEventListener('click', () => toggleRecord(p(), card.dataset.recording === '1'));
     SLOTS.forEach((slot) => {
       const row = $('#slot-row').content.firstElementChild.cloneNode(true);
@@ -195,6 +201,42 @@ export function createPipelines({ api, showBanner, getInputs }) {
     btn.disabled = pending.has(`${p.name}:${slot}`);
   }
 
+  function renderSwitcher(card, p) {
+    const box = $('.sw', card);
+    box.hidden = p.mode !== 'encode';
+    if (box.hidden) return;
+    const sw = p.switcher;
+    const dots = sourceHealth(p).map((h) => {
+      const li = document.createElement('li');
+      const dot = document.createElement('span');
+      dot.className = `dot dot-${h.state}`;
+      const text = document.createElement('span');
+      text.textContent = h.ref;
+      li.title = h.title;
+      li.dataset.source = h.ref;
+      li.dataset.health = h.state;
+      li.append(dot, text);
+      return li;
+    });
+    $('.src-health', card).replaceChildren(...dots);
+    const blocked = controlsBlocked(p);
+    const busy = pending.has(`sw:${p.name}`);
+    box.querySelectorAll('.sw-actions button').forEach((b) => {
+      b.disabled = Boolean(blocked) || busy;
+      b.title = blocked;
+    });
+    const lock = $('.sw-lock', card);
+    lock.textContent = sw?.locked ? 'Unlock' : 'Lock';
+    lock.setAttribute('aria-pressed', String(Boolean(sw?.locked)));
+    const notes = [];
+    if (sw?.reachable && sw.failoverActive) notes.push('FAILOVER ACTIVE');
+    if (sw?.reachable && sw.role === 'MANUAL') notes.push('MANUAL - auto-failover paused');
+    if (sw?.locked) notes.push('LOCKED - no automatic cuts');
+    if (sw && !sw.reachable) notes.push('Switcher unreachable');
+    $('.sw-note', card).textContent = notes.join(' · ');
+    card.dataset.failover = sw?.failoverActive ? '1' : '';
+  }
+
   function renderRecording(card, p) {
     const r = p.recording; // { clip, nextTake, nextFile, recording: active | null } from the console
     const active = r?.recording ?? null;
@@ -236,6 +278,7 @@ export function createPipelines({ api, showBanner, getInputs }) {
     used.textContent = users.length ? `Used by: ${users.join(', ')}` : '';
     used.hidden = !users.length;
     SLOTS.forEach((slot) => renderSlot($(`[data-slot="${slot}"]`, card), p, slot));
+    renderSwitcher(card, p);
     renderRecording(card, p);
     if (p.status?.state === 'unknown' && p.status.error) $('.fmt', card).textContent += ` · egress status unavailable`;
   }

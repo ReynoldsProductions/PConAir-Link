@@ -79,6 +79,18 @@
         <button type="button" class="pl-delete danger">Delete</button>
       </div>
       <dl class="meta sources"></dl>
+      <div class="sw" hidden>
+        <ul class="src-health" aria-label="Source health"></ul>
+        <div class="sw-note small muted"></div>
+        <div class="sw-actions">
+          <button type="button" class="sw-cut secondary" data-to="primary">Cut to primary</button>
+          <button type="button" class="sw-cut secondary" data-to="backup">Cut to backup</button>
+          <button type="button" class="sw-cut secondary" data-to="placeholder">Cut to placeholder</button>
+          <button type="button" class="sw-swap secondary">Swap</button>
+          <button type="button" class="sw-lock secondary" aria-pressed="false">Lock</button>
+          <button type="button" class="sw-emergency danger">EMERGENCY</button>
+        </div>
+      </div>
       <div class="used-by muted small" hidden></div>
       <ul class="slots"></ul>
       <div class="rec">

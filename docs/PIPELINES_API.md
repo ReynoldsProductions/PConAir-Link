@@ -74,8 +74,21 @@ bodies stay under the 4 KB limit.
 | POST | `/api/pipelines/:name/start` \| `/stop` | sets `enabled`; stop with dependants needs `{ "confirm": true }` |
 | POST | `/api/pipelines/:name/outputs/:slot/start` \| `/stop` | per-slot `enabled` |
 | POST | `/api/pipelines/:name/record/start` \| `/stop` | program recording (lane 1E) |
-| POST | `/api/pipelines/:name/cut` | `{ "to": "primary"\|"backup"\|"placeholder"\|"<source ref>" }` (Phase 2+) |
-| POST | `/api/pipelines/:name/preview` \| `/take` \| `/swap` \| `/lock` | Phase 2/3 |
+| POST | `/api/pipelines/:name/cut` | `{ "to": "primary"\|"backup"\|"placeholder"\|"<source ref of this pipeline>" }` |
+| POST | `/api/pipelines/:name/preview` | `{ "source": "<role or source ref>" }` |
+| POST | `/api/pipelines/:name/take` \| `/swap` \| `/emergency` | no body; emergency cuts to the placeholder |
+| POST | `/api/pipelines/:name/lock` | `{ "locked": true\|false }` |
+
+The control routes (lane 2G) are for encode pipelines that are on air (409 otherwise), forward to
+`c2c-switcher` with `actor` = the console user or `api-key`, are audit-logged, and are allowed for the
+Bearer API key. A switcher that can't be reached answers 503; its own 400/404/409 are passed through.
+`GET /api/pipelines` adds `switcher: { reachable, state, role, onAir, preview, failoverActive, locked,
+sources }` to each encode pipeline (`null` for passthrough; `{ reachable: false }` when the switcher is down).
+`capabilities` in `/api/pipelines/formats` is the switcher's `/capabilities` (null when unreachable).
+The console reads the switcher at `SWITCHER_STATUS_URL` (default `http://c2c-switcher:8092`).
+
+Program recording of a **passthrough** pipeline records its source input's OME stream (there is no
+`pgm-<name>` stream) and files it under `<shoot>/pgm-<name>/`; the record metadata carries `kind: "pgm"`.
 
 ## `c2c-egress` status (lane 1B)
 
