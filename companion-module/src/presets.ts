@@ -1,7 +1,7 @@
 import type { CompanionPresetDefinitions, CompanionPresetSection } from '@companion-module/base'
 import type ModuleInstance from './main.js'
 import type { ModuleSchema } from './main.js'
-import { RED, GREEN, AMBER, WHITE, BLACK } from './feedbacks.js'
+import { RED, GREEN, AMBER, BLUE, WHITE, BLACK } from './feedbacks.js'
 import { ALL } from './actions.js'
 import { varId, pipelineVarId } from './state.js'
 
@@ -117,6 +117,46 @@ export function UpdatePresets(self: ModuleInstance): void {
 				{ feedbackId: 'pipeline_recording', options: { pipeline: p }, style: { bgcolor: RED, color: WHITE } },
 			],
 		}
+		const cut = (label: string, to: string) => {
+			presets[`pipe_cut_${to}_${p}`] = {
+				type: 'simple',
+				name: `${p}: cut to ${to}`,
+				style: { text: `${p}\n${label}`, size: '14', color: WHITE, bgcolor: BLACK },
+				steps: [{ down: [{ actionId: 'pipeline_cut', options: { pipeline: p, to } }], up: [] }],
+				feedbacks: [],
+			}
+		}
+		cut('CUT\nPRIMARY', 'primary')
+		cut('CUT\nBACKUP', 'backup')
+		cut('CUT\nSLATE', 'placeholder')
+		presets[`pipe_swap_${p}`] = {
+			type: 'simple',
+			name: `${p}: swap primary / backup`,
+			style: { text: `${p}\nSWAP`, size: '14', color: WHITE, bgcolor: BLACK },
+			steps: [{ down: [{ actionId: 'pipeline_swap', options: { pipeline: p } }], up: [] }],
+			feedbacks: [],
+		}
+		presets[`pipe_lock_${p}`] = {
+			type: 'simple',
+			name: `${p}: failover lock toggle`,
+			style: { text: `${p}\nLOCK`, size: '14', color: WHITE, bgcolor: BLACK },
+			steps: [{ down: [{ actionId: 'pipeline_lock', options: { pipeline: p, mode: 'toggle' } }], up: [] }],
+			feedbacks: [{ feedbackId: 'pipeline_locked', options: { pipeline: p }, style: { bgcolor: BLUE, color: WHITE } }],
+		}
+		presets[`pipe_emergency_${p}`] = {
+			type: 'simple',
+			name: `${p}: EMERGENCY cut to placeholder`,
+			style: { text: `${p}\nEMERGENCY`, size: '14', color: WHITE, bgcolor: RED },
+			steps: [{ down: [{ actionId: 'pipeline_emergency', options: { pipeline: p } }], up: [] }],
+			feedbacks: [],
+		}
+		presets[`pipe_role_${p}`] = {
+			type: 'simple',
+			name: `${p}: on-air role + failover`,
+			style: { text: `${p}\n${pv('role')}`, size: '14', color: WHITE, bgcolor: BLACK },
+			steps: [],
+			feedbacks: [{ feedbackId: 'pipeline_role', options: { pipeline: p } }],
+		}
 	}
 
 	const structure: CompanionPresetSection<ModuleSchema>[] = [
@@ -140,7 +180,19 @@ export function UpdatePresets(self: ModuleInstance): void {
 				id: `pipe_${p}`,
 				name: p,
 				type: 'simple' as const,
-				presets: [`pipe_toggle_${p}`, `pipe_out1_${p}`, `pipe_out2_${p}`, `pipe_rec_${p}`],
+				presets: [
+					`pipe_toggle_${p}`,
+					`pipe_out1_${p}`,
+					`pipe_out2_${p}`,
+					`pipe_rec_${p}`,
+					`pipe_role_${p}`,
+					`pipe_cut_primary_${p}`,
+					`pipe_cut_backup_${p}`,
+					`pipe_cut_placeholder_${p}`,
+					`pipe_swap_${p}`,
+					`pipe_lock_${p}`,
+					`pipe_emergency_${p}`,
+				],
 			})),
 		},
 	]

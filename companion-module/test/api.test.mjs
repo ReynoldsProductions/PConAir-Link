@@ -107,3 +107,20 @@ test('501 from the record routes is recognised, not a crash', async () => {
 	assert.equal(isNotFound(new C2CError('x', 404)), true)
 	assert.equal(isNotFound(new C2CError('x', 501)), false)
 })
+
+test('switcher action endpoints and bodies', async () => {
+	const { c, calls } = client(() => ok({}))
+	await c.pipelineCut('main', 'backup')
+	await c.pipelineSwap('main')
+	await c.pipelineLock('main', true)
+	await c.pipelineEmergency('fb back')
+	assert.deepEqual(
+		calls.map((x) => [x.url.replace('http://10.0.0.5:3020', ''), x.init.method, x.body]),
+		[
+			['/api/pipelines/main/cut', 'POST', { to: 'backup' }],
+			['/api/pipelines/main/swap', 'POST', {}],
+			['/api/pipelines/main/lock', 'POST', { locked: true }],
+			['/api/pipelines/fb%20back/emergency', 'POST', {}],
+		],
+	)
+})

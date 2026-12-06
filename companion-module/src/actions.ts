@@ -1,7 +1,7 @@
 import type { CompanionActionDefinitions, DropdownChoice } from '@companion-module/base'
 import type ModuleInstance from './main.js'
-import { C2CError, OUTPUT_SLOTS, type OutputSlot, type PipelineView } from './api.js'
-import { pipelineRecording } from './state.js'
+import { C2CError, CUT_TARGETS, OUTPUT_SLOTS, type OutputSlot, type PipelineView } from './api.js'
+import { pipelineLocked, pipelineRecording } from './state.js'
 
 const ALL = '__all__'
 
@@ -22,6 +22,10 @@ export type ActionsSchema = {
 	pipeline_record_start: { options: { pipeline: string } }
 	pipeline_record_stop: { options: { pipeline: string } }
 	pipeline_record_toggle: { options: { pipeline: string } }
+	pipeline_cut: { options: { pipeline: string; to: string } }
+	pipeline_swap: { options: { pipeline: string } }
+	pipeline_lock: { options: { pipeline: string; mode: string } }
+	pipeline_emergency: { options: { pipeline: string } }
 	refresh: { options: Record<string, never> }
 }
 
@@ -143,6 +147,7 @@ export function UpdateActions(self: ModuleInstance): void {
 				}),
 		},
 		...pipelineActions(self),
+		...switcherActions(self),
 		refresh: {
 			name: 'Refresh status now',
 			options: [],
@@ -282,6 +287,82 @@ export function pipelineActions(self: ModuleInstance): CompanionActionDefinition
 					} else {
 						await self.client().pipelineRecordStart(options.pipeline)
 					}
+				}),
+		},
+	}
+}
+
+export type SwitcherActionsSchema = Pick<
+	ActionsSchema,
+	'pipeline_cut' | 'pipeline_swap' | 'pipeline_lock' | 'pipeline_emergency'
+>
+
+export function lockTarget(mode: string, currentlyLocked: boolean): boolean {
+	if (mode === 'on') return true
+	if (mode === 'off') return false
+	if (mode === 'toggle') return !currentlyLocked
+	throw new C2CError(`unknown lock mode: ${mode}`, 400)
+}
+
+// Switcher controls for encode pipelines. New ids only; the console checks the pipeline is on air.
+export function switcherActions(self: ModuleInstance): CompanionActionDefinitions<SwitcherActionsSchema> {
+	const pipeField = pipelineField(self.pipelineNames())
+	return {
+		pipeline_cut: {
+			name: 'Cut pipeline to primary / backup / placeholder',
+			options: [
+				pipeField,
+				{
+					id: 'to',
+					type: 'dropdown',
+					label: 'Cut to',
+					choices: CUT_TARGETS.map((t) => ({ id: t, label: t[0].toUpperCase() + t.slice(1) })),
+					default: 'primary',
+				},
+			],
+			callback: async ({ options }) =>
+				self.run('cut pipeline', async () => {
+					if (!(CUT_TARGETS as readonly string[]).includes(options.to))
+						throw new C2CError(`unknown cut target: ${options.to}`, 400)
+					await self.client().pipelineCut(options.pipeline, options.to)
+				}),
+		},
+		pipeline_swap: {
+			name: 'Swap pipeline primary and backup roles (no cut)',
+			options: [pipeField],
+			callback: async ({ options }) =>
+				self.run('swap pipeline', async () => {
+					await self.client().pipelineSwap(options.pipeline)
+				}),
+		},
+		pipeline_lock: {
+			name: 'Lock / unlock automatic failover',
+			options: [
+				pipeField,
+				{
+					id: 'mode',
+					type: 'dropdown',
+					label: 'Failover lock',
+					choices: [
+						{ id: 'on', label: 'Lock (no automatic cuts)' },
+						{ id: 'off', label: 'Unlock' },
+						{ id: 'toggle', label: 'Toggle' },
+					],
+					default: 'toggle',
+				},
+			],
+			callback: async ({ options }) =>
+				self.run('lock pipeline', async () => {
+					const locked = lockTarget(options.mode, pipelineLocked(self.pipeline(options.pipeline)))
+					await self.client().pipelineLock(options.pipeline, locked)
+				}),
+		},
+		pipeline_emergency: {
+			name: 'EMERGENCY: cut pipeline to placeholder',
+			options: [pipeField],
+			callback: async ({ options }) =>
+				self.run('emergency cut', async () => {
+					await self.client().pipelineEmergency(options.pipeline)
 				}),
 		},
 	}

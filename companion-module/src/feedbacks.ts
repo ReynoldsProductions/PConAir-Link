@@ -1,7 +1,7 @@
 import { combineRgb, type CompanionFeedbackDefinitions } from '@companion-module/base'
 import type ModuleInstance from './main.js'
 import { inputChoices, ALL } from './actions.js'
-import { pipelineRecording, pipelineRole, pipelineSlotState } from './state.js'
+import { pipelineFailoverActive, pipelineLocked, pipelineRecording, pipelineRole, pipelineSlotState } from './state.js'
 
 export type FeedbacksSchema = {
 	recording: { type: 'boolean'; options: { input: string } }
@@ -11,6 +11,8 @@ export type FeedbacksSchema = {
 	pipeline_role: { type: 'advanced'; options: { pipeline: string } }
 	pipeline_slot: { type: 'advanced'; options: { pipeline: string; slot: string } }
 	pipeline_recording: { type: 'boolean'; options: { pipeline: string } }
+	pipeline_failover: { type: 'boolean'; options: { pipeline: string } }
+	pipeline_locked: { type: 'boolean'; options: { pipeline: string } }
 }
 
 export const RED = combineRgb(204, 0, 0)
@@ -168,6 +170,22 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 			options: [pipeField],
 			defaultStyle: { bgcolor: RED, color: WHITE },
 			callback: ({ options }) => pipelineRecording(self.pipeline(options.pipeline)),
+		},
+		pipeline_failover: {
+			type: 'boolean',
+			name: 'Pipeline failover active',
+			description: 'True while the switcher has taken the pipeline off primary because a source failed.',
+			options: [pipeField],
+			defaultStyle: { bgcolor: AMBER, color: WHITE },
+			callback: ({ options }) => pipelineFailoverActive(self.pipeline(options.pipeline)),
+		},
+		pipeline_locked: {
+			type: 'boolean',
+			name: 'Pipeline failover locked',
+			description: 'True while automatic cuts are locked off for the pipeline.',
+			options: [pipeField],
+			defaultStyle: { bgcolor: BLUE, color: WHITE },
+			callback: ({ options }) => pipelineLocked(self.pipeline(options.pipeline)),
 		},
 	}
 	self.setFeedbackDefinitions(feedbacks)

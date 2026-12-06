@@ -122,12 +122,21 @@ export function pipelineVariableDefinitions(pipelineNames: readonly string[]): R
 	return defs
 }
 
-// Role comes from the switcher when it reports one. Until then, an on-air passthrough is PRIMARY.
+// Role comes from the switcher status the console merges into the pipeline (encode pipelines); older
+// consoles put it in status.role. Without either, an on-air passthrough is PRIMARY.
 export function pipelineRole(p: PipelineView): string {
-	const role = p.status.role
+	if (p.switcher && !p.switcher.reachable) return 'OFF'
+	const role = p.switcher ? p.switcher.role : p.status.role
 	if (role && ON_AIR_ROLES.includes(role)) return role
 	return p.status.state === 'on-air' ? 'PRIMARY' : 'OFF'
 }
+
+// True while the switcher reports that the pipeline is off primary because of a failure.
+export const pipelineFailoverActive = (p: PipelineView | undefined): boolean =>
+	Boolean(p?.switcher?.reachable && p.switcher.failoverActive)
+
+export const pipelineLocked = (p: PipelineView | undefined): boolean =>
+	Boolean(p?.switcher?.reachable && p.switcher.locked)
 
 export const pipelineSlotState = (p: PipelineView, slot: (typeof OUTPUT_SLOTS)[number]): string =>
 	p.status.slots?.[slot]?.state ?? 'off'
@@ -135,7 +144,7 @@ export const pipelineSlotState = (p: PipelineView, slot: (typeof OUTPUT_SLOTS)[n
 // The on-air source: the switcher's report, else the primary source while the pipeline is on air.
 export function pipelineOnAirSource(p: PipelineView): string {
 	if (p.status.state !== 'on-air') return ''
-	return p.status.onAir || p.sources?.primary || ''
+	return (p.switcher?.reachable ? p.switcher.onAir : null) || p.status.onAir || p.sources?.primary || ''
 }
 
 // Recording and take mirror the input variables: take comes from the OME record object.
