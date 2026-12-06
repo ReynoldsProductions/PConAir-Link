@@ -102,3 +102,119 @@ Every non-GET API call counts against a per-caller limit (120 per minute per use
 implemented with `throttle.js`. Failed logins are limited per client address as before (8 failures in 10 minutes locks that address for 5).
 Failed logins are also limited **per account name** (20 failures in 10 minutes locks that account for 5 minutes, even for the right password), so a guess spread over many addresses against one account is slowed; the cost is that someone can lock a known account out for 5 minutes, which is audited as `login.lockout`.
 Uploads keep their own limiter (10 per minute, 2 at once) and are admin-only; the size limit is enforced while streaming.
+
+## HTTPS
+
+`deploy/docker-compose.yml` has a `c2c-proxy` service (the official `nginx` image plus `openssl`, pinned in `deploy/proxy/Dockerfile`).
+It terminates TLS 1.2/1.3 on `PROXY_HTTPS_PORT` (default 8443) and forwards to the console over the internal network; port 8080 only
+redirects to HTTPS (credentials are never accepted there). Set `C2C_TRUST_PROXY=1` so the console reads the client address and
+`X-Forwarded-Proto` from the proxy. The compose file sets `C2C_TRUSTED_PROXIES=c2c-proxy`, so only that container is believed (see "Client address and proxies"); the proxy overwrites both headers.
+
+- **Self-signed by default.** On first start `15-selfsigned.sh` writes `tls.crt`/`tls.key` (RSA 3072, 825 days) into `C2C_CERT_DIR`
+  (`./data/certs`). Name it with `PROXY_CERT_CN` and `PROXY_CERT_SAN` (e.g. `DNS:console.example.lan,IP:192.168.1.10`). Browsers warn once;
+  Companion's HTTP client will refuse a self-signed certificate, so give Companion a real one or keep it on plain HTTP (below).
+- **Real certificate.** Put the full chain in `${C2C_CERT_DIR}/tls.crt` and the key in `tls.key` (both present = nothing is generated), then
+  `docker compose restart c2c-proxy`. Renewal is the same: replace the files and restart.
+- **Headers** (all responses): `Content-Security-Policy` (self only, no inline script/style, `frame-ancestors 'none'`, `object-src 'none'`, `base-uri 'none'`,
+  `form-action 'self'`), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`.
+  For requests that arrived over HTTPS the console adds `Strict-Transport-Security: max-age=31536000; includeSubDomains` and
+  `upgrade-insecure-requests` (no mixed content). On plain HTTP neither is sent, so a LAN console without the proxy keeps working.
+- **Cookies.** The console has none (HTTP Basic), so there is nothing to mark `Secure`; credentials only ever cross the wire inside TLS when
+  the proxy is used.
+- The plain-HTTP console port stays published for Companion and old bookmarks (`CONSOLE_BIND=0.0.0.0`). Once everything uses HTTPS, set
+  `CONSOLE_BIND=127.0.0.1` so Basic credentials can no longer be sent in clear over the LAN.
+
+## Secrets at rest
+
+- `pipelines.json`, `users.json` and the audit files are written with mode 0600 (a looser pre-existing `pipelines.json`/`users.json` is tightened on start).
+  They live on the data volume that only the console (rw), egress and switcher (read-only) mount.
+- **Optional encryption:** set `C2C_SECRETS_KEY` (`openssl rand -base64 32`; 64 hex characters also work) on **both the console and c2c-egress**
+  (the compose file passes it to both). Stream keys, SRT passphrases and HLS header values are then stored as `enc:v1:<base64(iv|tag|ciphertext)>`
+  using AES-256-GCM with a fresh random IV per value; names, URLs and everything else stay readable. The switcher never reads output secrets.
+- **Migration is transparent:** with the key set, the next start rewrites a plaintext file encrypted (log line `encrypted stored secrets`). Plain files are always
+  readable. To go back, unset the key only after decrypting (there is no automatic downgrade: a keyless console refuses an encrypted file instead of
+  losing keys). A wrong key or a modified value fails the load with `wrong C2C_SECRETS_KEY or the file was modified`; nothing secret is printed.
+- Keep the key somewhere other than the backup of `data/` (for example the `.env` on the host, not copied with the data volume). Losing it loses the stored keys, not the pipelines.
+- `inputs.json` (camera passphrases) is still plaintext mode 0600; the relay reads it. Extending the box to it is straightforward but the relay is a separate image (open question).
+
+## Network
+
+In `deploy/docker-compose.yml`:
+
+| Network | Internet | Who |
+|---|---|---|
+| `default` (`internal: true`) | none | every service (service-to-service traffic) |
+| `edge` (NAT disabled) | none | `c2c-console`, `c2c-proxy`, `c2c-relay` (and OME with the backhaul override): anything that publishes a host port |
+| `egress-out` | yes | `c2c-egress` only |
+
+Docker cannot publish ports from an `internal` network, so services with published ports also join `edge`, a normal bridge with
+`com.docker.network.bridge.enable_ip_masquerade: "false"`. Inbound traffic to published ports works, but a container cannot open outbound
+connections through it (no NAT). Verified on the build host: from `edge` containers `fetch('https://1.1.1.1')` and `wget` time out, from `c2c-egress` it succeeds.
+`c2c-switcher` and OME are only on `default`.
+
+### Proposed change for the live `~/stack/docker-compose.yml` (not applied; review first)
+
+The live stack puts everything on the shared external `ai-network` (with Tailscale sidecars and other unrelated services), so the console, OME and relay can all reach the internet today.
+Create three new networks and move only the C2C services:
+
+```diff
+ networks:
+   ai-network:
+     external: true
++  c2c-internal:           # service-to-service only, no route out
++    internal: true
++  c2c-edge:               # published ports, NAT off => no route out
++    driver_opts:
++      com.docker.network.bridge.enable_ip_masquerade: "false"
++  c2c-egress-out:         # the single route to the internet
++    driver: bridge
+@@ ovenmediaengine:
+-    networks:
+-      - ai-network
++    networks:
++      - c2c-internal
++      - c2c-edge            # only because 192.168.1.60:9999/udp is published for the DMZ relay
+@@ c2c-console:
+-    networks:
+-      - ai-network
++    networks:
++      - c2c-internal
++      - c2c-edge            # 3020 stays published for Companion until it speaks HTTPS
+@@ c2c-relay:
+-    networks:
+-      - ai-network
++    networks:
++      - c2c-internal
++      - c2c-edge
+@@ c2c-egress:
+-    networks:
+-      - ai-network
++    networks:
++      - c2c-internal
++      - c2c-egress-out
++  c2c-proxy:                # new, see deploy/proxy (or reuse your existing reverse proxy)
++    build: /home/tom/dev/SRT_Recorder/deploy/proxy
++    networks: [c2c-internal, c2c-edge]
++    ports: ["8443:8443"]
++    environment: [PROXY_PUBLIC_HTTPS_PORT=8443, "PROXY_CERT_SAN=DNS:srt.pconair.com,IP:192.168.1.60"]
++    volumes: [/home/tom/stack/c2c-console/certs:/certs]
+```
+
+Things that need a decision before applying (found while reading the live file):
+
+1. The live console polls the DMZ relay's status at `RELAY_STATUS_URL=http://100.126.8.2:8090` (tailnet address). From `c2c-internal`/`c2c-edge` that route no longer exists. Either give the
+   console a fourth, firewalled network (`DOCKER-USER` rule allowing only `100.126.8.2:8090`), or run a tiny TCP forwarder on `c2c-egress-out` for that one address, or drop relay status for the remote relay.
+2. Any Tailscale sidecar that fronts the console or OME (`ts-ovenmediaengine`, the Office/console serve) must also join `c2c-internal`; the sidecar keeps its own internet access through `ai-network`.
+3. `c2c-switcher` (when deployed live) joins `c2c-internal` only.
+4. Recreating containers on new networks restarts the console, relay and egress; do it between shows. Cameras reconnect on their own; pipelines marked enabled restart.
+
+## Upgrading the live deployment
+
+1. Merge, then `cd ~/dev/SRT_Recorder && git pull`. Rebuild: `cd ~/stack && docker compose build c2c-console c2c-egress && docker compose up -d c2c-console c2c-egress` (between shows).
+2. First start creates `c2c-console/data/users.json` (admin `engineer`, the current `C2C_CONSOLE_PASSWORD`) and `audit/audit.jsonl`. Nothing else is required: the same login works.
+   Companion keeps its API key and every route it uses. Check: `docker logs c2c-console | grep users`.
+3. Sign in, create personal accounts (`POST /api/users`), give crew `operator`, then stop sharing the `engineer` password.
+4. HTTPS: add the proxy (diff above), open `https://<host>:8443`, set `C2C_TRUST_PROXY=1` on `c2c-console`, install a real certificate when you have one.
+5. Optional: generate `C2C_SECRETS_KEY`, add it to the console **and** egress environments, restart both; confirm `grep -c enc:v1 data/pipelines.json` > 0.
+6. Network lockdown last, after the items above work, using the diff above and the decisions listed.
+7. Rollback: the previous images still read `pipelines.json` as long as `C2C_SECRETS_KEY` was never set (an encrypted file is not readable by older versions: decrypt first by running the new console with the key and a one-off script, or restore the file from backup).

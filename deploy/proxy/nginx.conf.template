@@ -1,0 +1,42 @@
+# Rendered by the nginx image's envsubst step (only ${...} variables that are set in the environment).
+# TLS terminates here; the console speaks plain HTTP on the internal network and trusts X-Forwarded-*
+# (C2C_TRUST_PROXY=1) from this proxy only.
+
+server {
+    listen 8080;
+    # Plain HTTP only redirects; credentials are never accepted over it.
+    return 308 https://$host:${PROXY_PUBLIC_HTTPS_PORT}$request_uri;
+}
+
+server {
+    listen 8443 ssl;
+    http2 on;
+    server_tokens off;
+
+    ssl_certificate     /certs/tls.crt;
+    ssl_certificate_key /certs/tls.key;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+    ssl_session_cache   shared:TLS:2m;
+    ssl_session_tickets off;
+
+    # Uploads are capped by the console (10 MiB) while streaming; this is the outer limit.
+    client_max_body_size 11m;
+    proxy_read_timeout 60s;
+
+    # Docker's resolver + a variable: nginx starts even while the console is down and follows its restarts.
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    set $console http://c2c-console:3020;
+
+    location / {
+        proxy_pass $console;
+        proxy_http_version 1.1;
+        # The console appends nothing itself: it reads the rightmost X-Forwarded-For, which is ours.
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_buffering off;
+        proxy_request_buffering off;
+    }
+}

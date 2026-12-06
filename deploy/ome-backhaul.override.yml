@@ -10,5 +10,9 @@
 
 services:
   ovenmediaengine:
+    # Publishing a port needs a non-internal network; `edge` has no outbound route (see docker-compose.yml).
+    networks:
+      - default
+      - edge
     ports:
       - "${OME_BACKHAUL_BIND:?set OME_BACKHAUL_BIND in .env}:9999:9999/udp"
