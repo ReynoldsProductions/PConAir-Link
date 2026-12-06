@@ -41,6 +41,15 @@ Settings (environment): `SIZE` (default 1280x720), `FPS` (30), `KBPS` (6000 at 1
 such as `hw:2,0`; default is a silent track, since YouTube requires audio), `URL` (YouTube primary
 RTMPS), `MAX_TEMP_C` (85: the test stops if the SoC reaches this), `LOG_DIR`.
 
+## Measured with a Logitech C920 PRO (MJPEG only, no UVC H.264) on the Orange Pi Zero 3
+
+- 1080p30: 16.9 fps at 0.97× with ~88% CPU (MJPEG decode + x264): not viable on this board.
+- **720p30, 4 Mbps, live to YouTube over RTMPS: 21 min, 29.3–30.2 fps, 1.0×, 0 drops, 0 restarts,
+  SoC 50→60 °C, CPU 81–89%.**
+- The camera drops to ~15 fps in low light unless `exposure_dynamic_framerate=0` (now set by default via
+  `CAMERA_CTRLS`).
+- For 1080p30: a Raspberry Pi 4 (hardware H.264 encoder) or a webcam with on-board H.264.
+
 ## Logs
 
 `$LOG_DIR/health-<run>.csv`: time, uptime, restarts, fps, speed, dropped/duplicated frames, SoC
