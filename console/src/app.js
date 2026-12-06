@@ -98,7 +98,7 @@ function clientIp(req, fromTrustedProxy) {
     const last = String(req.headers['x-forwarded-for'] ?? '').split(',').pop().trim();
     if (last) return last;
   }
-  return req.socket?.remoteAddress || 'unknown';
+  return (req.socket?.remoteAddress || 'unknown').replace(/^::ffff:/i, '');
 }
 
 // True for a TLS socket, or (only behind our own proxy, TRUST_PROXY) when the proxy says the client used HTTPS.
