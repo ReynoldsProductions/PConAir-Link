@@ -45,7 +45,7 @@ check "encoder aac present"      listed -encoders '^ A.* aac '
 check "muxers mpegts/flv/hls"    bash -c "${FFMPEG:-ffmpeg} -hide_banner -muxers 2>/dev/null | grep -Eq ' mpegts ' && ${FFMPEG:-ffmpeg} -hide_banner -muxers 2>/dev/null | grep -Eq ' flv ' && ${FFMPEG:-ffmpeg} -hide_banner -muxers 2>/dev/null | grep -Eq ' hls '"
 check "protocol srt available"   bash -c "${FFMPEG:-ffmpeg} -hide_banner -protocols 2>/dev/null | grep -qx '  srt'"
 check "protocol rtmps available" bash -c "${FFMPEG:-ffmpeg} -hide_banner -protocols 2>/dev/null | grep -qx '  rtmps'"
-check "protocol tls (openssl)"   bash -c "${FFMPEG:-ffmpeg} -hide_banner -protocols 2>/dev/null | grep -qx '  tls'"
+check "protocol tls (gnutls)"   bash -c "${FFMPEG:-ffmpeg} -hide_banner -protocols 2>/dev/null | grep -qx '  tls'"
 check "libsrt >= 1.5.7 linked" bash -c "
   lib=\$(ldd \"\$(command -v ${FFMPEG:-ffmpeg})\" | awk '/libsrt/{print \$3}')
   [ -n \"\$lib\" ] || exit 1
@@ -62,11 +62,27 @@ check "SRT loopback (listener/caller)" bash -c "
   $FF -re -f lavfi -i testsrc2=size=640x360:rate=30 -t 3 -c:v libx264 -preset ultrafast -f mpegts 'srt://127.0.0.1:27001?mode=caller'
   wait \$rx
   [ -s $WORK/srt-rx.ts ]"
-check "RTMPS handshake attempt reaches TLS layer" bash -c "
-  # No server needed: connect to a closed local port; the rtmps protocol must be recognised
-  # (error is 'Connection refused', not 'Protocol not found').
-  out=\$(${FFMPEG:-ffmpeg} -hide_banner -nostdin -loglevel error -f lavfi -i testsrc2 -t 1 -f flv rtmps://127.0.0.1:1/live/TESTKEY-smoke 2>&1)
-  ! printf '%s' \"\$out\" | grep -qi 'protocol not found'"
+# RTMPS publish x5 against a local mediamtx with a self-signed cert (started by run-smoke.sh, which sets
+# RTMPS_SINK=host:port). All 5 must succeed: OpenSSL builds failed 10/10 here with "bad record MAC".
+# mediamtx sometimes drops the connection right after the final deleteStream, so ffmpeg's goodbye write
+# fails with "Broken pipe" at close (~1 in 4 runs, after all media was sent). That teardown race is tolerated;
+# any other error (handshake, bad record MAC, mid-stream IO) fails the run.
+rtmps_publish_5() {
+  local i out rc
+  for i in 1 2 3 4 5; do
+    out="$(${FFMPEG:-ffmpeg} -hide_banner -nostdin -loglevel error -y -re -f lavfi -i testsrc2=size=1280x720:rate=30 -t 3 \
+      -c:v libx264 -preset ultrafast -g 60 -f flv "rtmps://$RTMPS_SINK/live/TESTKEY-smoke$i" 2>&1)"; rc=$?
+    if [ $rc -ne 0 ] && printf '%s\n' "$out" | grep -Ev 'Error in the push function|IO error: Broken pipe|Error closing file: Broken pipe' | grep -q .; then
+      echo "publish $i failed: $out"; return 1
+    fi
+  done
+}
+if [ -n "${RTMPS_SINK:-}" ]; then
+  check "RTMPS publish 5/5 ($RTMPS_SINK)" rtmps_publish_5
+else
+  FAILED=$((FAILED + 1))
+  RESULTS+=("FAIL  RTMPS publish 5/5 :: RTMPS_SINK not set; run encoder/run-smoke.sh (starts the local sink)")
+fi
 
 # ---------- GPU checks ----------
 if [ "$SOFTWARE_ONLY" -eq 0 ]; then

@@ -1,4 +1,7 @@
-# c2c-encoder: ffmpeg built from official source with NVENC/NVDEC/CUDA filters, libx264, libsrt and OpenSSL.
+# c2c-encoder: ffmpeg built from official source with NVENC/NVDEC/CUDA filters, libx264, libsrt and GnuTLS.
+#
+# TLS is GnuTLS on purpose: ffmpeg + OpenSSL fails every RTMPS publish ("tls: bad record MAC" at the server,
+# 0/10 on ffmpeg 7.1.1, 8.0.1, 9.0.2); ffmpeg + GnuTLS succeeds. libsrt is built against GnuTLS too.
 #
 # Why we build it: current prebuilt ffmpeg needs NVENC API 13.1 (driver >= 610). Pascal (Quadro P6000)
 # tops out at driver branch R580, so the host driver (550.163) can't run those builds. nv-codec-headers
@@ -20,7 +23,7 @@ ARG JOBS=6
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential ca-certificates git pkg-config nasm cmake make curl xz-utils \
-      clang lld libssl-dev libx264-dev \
+      clang lld libgnutls28-dev libx264-dev \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 RUN git clone --depth 1 --branch "${NVCODEC_HEADERS}" https://git.videolan.org/git/ffmpeg/nv-codec-headers.git \
@@ -29,13 +32,13 @@ RUN git clone --depth 1 --branch "${NVCODEC_HEADERS}" https://git.videolan.org/g
 RUN git clone --depth 1 --branch "${SRT_VERSION}" https://github.com/Haivision/srt.git \
     && cmake -S srt -B srt/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/ff \
          -DCMAKE_INSTALL_LIBDIR=lib -DENABLE_APPS=OFF -DENABLE_SHARED=ON -DENABLE_STATIC=OFF \
-         -DENABLE_ENCRYPTION=ON \
+         -DENABLE_ENCRYPTION=ON -DUSE_ENCLIB=gnutls \
     && cmake --build srt/build -j"${JOBS}" && cmake --install srt/build
 RUN curl -fsSL "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" | tar -xJ \
     && cd "ffmpeg-${FFMPEG_VERSION}" \
     && PKG_CONFIG_PATH=/opt/ff/lib/pkgconfig ./configure \
          --prefix=/opt/ff --disable-debug --disable-doc --disable-ffplay \
-         --enable-gpl --enable-version3 --enable-openssl --enable-libx264 --enable-libsrt \
+         --enable-gpl --enable-version3 --enable-gnutls --enable-libx264 --enable-libsrt \
          --enable-ffnvcodec --enable-nvenc --enable-nvdec --enable-cuvid \
          --enable-cuda --enable-cuda-llvm \
          --extra-ldflags="-Wl,-rpath,/opt/ff/lib" \
@@ -45,7 +48,7 @@ RUN { echo "ffmpeg=${FFMPEG_VERSION}"; echo "nv-codec-headers=${NVCODEC_HEADERS}
 
 FROM ${BASE} AS runtime
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libx264-164 libssl3t64 binutils \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libx264-164 libgnutls30t64 binutils \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --uid 1000 --create-home --shell /usr/sbin/nologin enc
 COPY --from=build /opt/ff/bin /opt/ff/bin
