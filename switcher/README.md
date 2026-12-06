@@ -64,6 +64,13 @@ Encoder choice (`encoder` in pipelines.json): `auto` = NVENC when the probe's NV
 tests passed, else software (logged as the emergency path); `nvenc` = refused without a working NVENC;
 `software` = x264/x265.
 
+### Start-up grace
+
+`failover.startupGraceSeconds` (0–120, default 15): no automatic failover for that long after the engine
+connects (pipeline start, engine-settings change, engine crash/restart, container restart with restored
+state); sources without frames are `connecting`, not lost. A primary that never connects fails over at the
+end of the grace, not at `lossTimeoutMs`. `/status` shows `graceUntil` / `graceRemainingMs`.
+
 ### Persistence
 
 The failover state (on-air source, preview, lock, manual/auto, roles after a swap) is written to
@@ -169,6 +176,7 @@ problem). `configFromPipeline(pipelineJsonEntry)` maps a `pipelines.json` entry 
 | `lossTimeoutMs` | 1000 | integer 300..10000 |
 | `autoReturn` | `manual` | `manual` or `after-stable` |
 | `stableSeconds` | 10 | integer 1..3600 |
+| `startupGraceMs` | 0 | integer 0..120000. `configFromPipeline` / the controller map `failover.startupGraceSeconds` (default **15 s**) |
 
 `known` (optional iterable) makes every referenced source have to be in it.
 
@@ -213,6 +221,12 @@ Malformed events throw `TypeError`. `actor` defaults to `'operator'`; automatic 
 
 ### Behaviour notes
 
+- Start-up grace (`startupGraceMs` > 0): `init` and `restore` start every tracked source as `connecting` and set
+  `graceUntil = now + startupGraceMs`. Until then no automatic cut (failover or auto-return) happens; a
+  connecting source becomes `up` on its first frame (`source-connected` alert); `sourceDown` is ignored while
+  connecting; operator cuts work (a connecting source is rejected with `why: source-connecting`). At
+  `graceUntil` (a `schedule` effect) sources still connecting are lost and normal rules apply. `view()`
+  includes `graceUntil`.
 - Lost = no frame for `lossTimeoutMs` (checked on every event, so a late frame after a long gap still counts
   as a loss first). The placeholder is always available.
 - On-air source lost, unlocked, not manual: cut to the first healthy of primary/backup, else the placeholder.

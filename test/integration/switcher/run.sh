@@ -103,11 +103,21 @@ EOF
 chmod 644 "$WORK/data/pipelines.json"
 
 echo "== up (project $INT_PROJECT, encoder $ENCODER, $SIZE)"
-"${DC[@]}" up -d --build ome studio-a studio-b switcher egress sink-rtmp probe >"$WORK/up.log" 2>&1 || { echo "compose up failed"; tail -30 "$WORK/up.log"; exit 2; }
+"${DC[@]}" up -d --build ome studio-b switcher egress sink-rtmp probe >"$WORK/up.log" 2>&1 || { echo "compose up failed"; tail -30 "$WORK/up.log"; exit 2; }
+
+echo "== start-up grace: studio A (primary) starts 8 s after the pipeline's engine"
+engine_up() { [[ $(field "$SW/status" 'j.pipelines.main.program.frames > 0') == true ]]; }
+wait_for 90 engine_up
+check "engine running, start-up grace armed ($(field "$SW/status" 'j.pipelines.main.graceRemainingMs') ms left)" \
+  bash -c '[[ -n $1 ]]' _ "$(field "$SW/status" 'j.pipelines.main.graceUntil')"
+sleep 8
+"${DC[@]}" up -d --no-deps studio-a >>"$WORK/up.log" 2>&1
 both_healthy() { is_healthy studioa && is_healthy studiob; }
 stable_both() { local i; for i in 1 2 3 4 5 6 7 8 9 10; do both_healthy || return 1; sleep 0.5; done; }
 wait_for 120 stable_both
 check "both studios healthy in the switcher" bash -c '[[ $1 == true && $2 == true ]]' _ "$(healthy studioa)" "$(healthy studiob)"
+check "late primary did NOT cause a failover cut (role $(role), lastCut '$(field "$SW/status" 'j.pipelines.main.lastCut?.to')')" \
+  bash -c '[[ $1 == PRIMARY && -z $2 ]]' _ "$(role)" "$(field "$SW/status" 'j.pipelines.main.lastCut')"
 check "encoder is $( [[ $ENCODER == auto ]] && echo nvenc || echo "$ENCODER")" test "$(field "$SW/status" 'j.pipelines.main.encoder')" = "$( [[ $ENCODER == auto ]] && echo nvenc || echo "$ENCODER")"
 echo "      capabilities: $(field "$SW/capabilities" '({gpu: j.gpu?.name, driver: j.gpu?.driver, nvenc: j.nvenc, nvdec: j.nvdec, choice: j.pipelines.main})')"
 

@@ -29,7 +29,8 @@ Written by the console (atomic write, mode 0600), read by `c2c-egress` and `c2c-
         "placeholder": "media:slate.png",   // encode only; defaults to the built-in slate
         "extra": ["input:studiob", "media:loop.mp4", "bars"]   // encode only (Phase 3)
       },
-      "failover": { "lossTimeoutMs": 1000, "autoReturn": "manual", "stableSeconds": 10 },
+      "failover": { "lossTimeoutMs": 1000, "autoReturn": "manual", "stableSeconds": 10,
+                    "startupGraceSeconds": 15 },  // 0..120: no automatic failover while sources connect
       "outputs": {
         "primary":   { "enabled": true, "protocol": "rtmps", "url": "rtmps://a.rtmps.youtube.com:443/live2",
                        "streamKey": "…", "rendition": "main", "preset": "youtube-primary" },
@@ -119,13 +120,20 @@ stream isn't present in OME.
 } }, "error": null }
 ```
 
-Additive fields (lane 2A; consumers may ignore them): per pipeline `error` (string or null: why it is
+**Start-up grace** (`failover.startupGraceSeconds`, 0–120, default 15): for that long after a pipeline's engine
+starts (pipeline start, engine-settings change, engine or container restart) no automatic failover happens;
+sources that have not delivered a frame are `status: "connecting"` (not lost). When it ends, sources that
+still have no frames are lost and normal failover applies. Operator cuts work during grace (to sources that
+are up). `/status` carries `graceUntil` (ISO time when failover is armed, `null` once armed) and
+`graceRemainingMs`; the console shows "Starting: failover armed in N s".
+
+Additive fields (lane 2A; consumers may ignore them): per pipeline `graceUntil`, `graceRemainingMs`, `error` (string or null: why it is
 `error`/refused, or a program-publish problem), `autoPaused`, `warnings` (e.g. missing media, extra renditions
 not yet encoded), `roles: { primary, backup, placeholder, extra }` (current, after any swap), `program:
 { stream, fps, frames, ptsGaps, lastFrameAgeMs, output }`, `engine: { state, pid, restarts, lastExit,
 lastError }`, `lastCut: { from, to, fromRole, toRole, reason, actor, time, engine: { runningTimeNs } }`,
 `alerts` (last 20 failover/engine alerts), `cost` (admission: `liveSources`, `nvencFps`, `nvdecFps`,
-`cpuThreads`); per source `role`, `state` (engine: `connecting` | `live` | `retrying` | `error`) and
+`cpuThreads`); per source `status` (failover: `connecting` | `up` | `lost`), `role`, `state` (engine: `connecting` | `live` | `retrying` | `error`) and
 `fastPath`. Disabled encode pipelines report `{ state: "stopped", role: "OFF" }`; refused ones
 `{ state: "error", role: "OFF", error }`; passthrough ones `{ mode: "passthrough", state: "on-air" | "stopped",
 role: "PRIMARY" | "OFF" }`. An omitted `sources.placeholder` is the built-in `slate`.

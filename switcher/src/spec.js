@@ -12,6 +12,8 @@ import {
 import { AUDIO, GOP_SECONDS, SIZES, defaultVideoKbps, validateFormat } from '../../console/src/formats.js';
 
 export const DEFAULT_PLACEHOLDER = 'slate';
+// No automatic failover for this long after an engine (re)start: sources are "connecting", not lost.
+export const DEFAULT_STARTUP_GRACE_SECONDS = 15;
 export const TAP_TEMPLATE = 'srt://ovenmediaengine:9998?streamid=default/app/{stream}';
 export const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'bmp', 'gif', 'webp']);
 export const LOOP_EXT = Object.freeze({ mp4: 'mp4', mov: 'mp4', m4v: 'mp4', ts: 'ts', mts: 'ts' });
@@ -121,6 +123,7 @@ export function buildSpec(pipeline, opts = {}) {
       lossTimeoutMs: f.lossTimeoutMs,
       autoReturn: f.autoReturn,
       stableSeconds: f.stableSeconds,
+      startupGraceMs: Number.isFinite(f.startupGraceSeconds) ? f.startupGraceSeconds * 1000 : DEFAULT_STARTUP_GRACE_SECONDS * 1000,
     },
     engine: {
       pipeline: name,

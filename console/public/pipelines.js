@@ -229,6 +229,10 @@ export function createPipelines({ api, showBanner, getInputs }) {
     lock.textContent = sw?.locked ? 'Unlock' : 'Lock';
     lock.setAttribute('aria-pressed', String(Boolean(sw?.locked)));
     const notes = [];
+    if (sw?.reachable && sw.graceUntil) {
+      const left = Math.max(0, Math.ceil((Date.parse(sw.graceUntil) - Date.now()) / 1000));
+      if (left > 0) notes.push(`Starting: failover armed in ${left} s`);
+    }
     if (sw?.reachable && sw.failoverActive) notes.push('FAILOVER ACTIVE');
     if (sw?.reachable && sw.role === 'MANUAL') notes.push('MANUAL - auto-failover paused');
     if (sw?.locked) notes.push('LOCKED - no automatic cuts');

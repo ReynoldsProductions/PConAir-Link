@@ -45,6 +45,8 @@ function validateFailover(raw, mode) {
     lossTimeoutMs: intInRange(f.lossTimeoutMs ?? 1000, 300, 10000, 'failover.lossTimeoutMs'),
     autoReturn,
     stableSeconds: intInRange(f.stableSeconds ?? 10, 1, 600, 'failover.stableSeconds'),
+    // c2c-switcher: no automatic failover for this long after the engine (re)starts (sources are "connecting")
+    startupGraceSeconds: intInRange(f.startupGraceSeconds ?? 15, 0, 120, 'failover.startupGraceSeconds'),
   };
 }
 

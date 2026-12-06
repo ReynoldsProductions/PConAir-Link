@@ -304,3 +304,49 @@ test('alerts are capped', () => {
   for (let i = 0; i < 40; i += 1) ctx.sup.event({ type: 'fatal', detail: `x${i}` });
   assert.equal(ctx.runner.status().alerts.length, 20);
 });
+
+// ---------------------------------------------------------------- start-up grace (default 15 s)
+
+const GRACE_PIPELINE = { ...PIPELINE, failover: { lossTimeoutMs: 1000, autoReturn: 'manual', stableSeconds: 10 } };
+
+test('start-up grace: a studio that connects 10 s after the engine causes no failover', () => {
+  const ctx = setup({ pipeline: GRACE_PIPELINE });
+  ctx.sup.connect();
+  let s = ctx.runner.status();
+  assert.equal(s.graceRemainingMs, 15_000);
+  assert.equal(s.graceUntil, new Date(15_000).toISOString());
+  assert.equal(s.sources[A].status, 'connecting');
+  run(ctx, 10_000, []);
+  run(ctx, 10_000, [A, B]);
+  s = ctx.runner.status();
+  assert.equal(s.role, 'PRIMARY');
+  assert.equal(s.lastCut, null);
+  assert.equal(s.graceUntil, null);
+  assert.equal(s.graceRemainingMs, 0);
+});
+
+test('start-up grace: a primary that never connects fails over at 15 s, not at lossTimeout', () => {
+  const ctx = setup({ pipeline: GRACE_PIPELINE });
+  ctx.sup.connect();
+  run(ctx, 14_800, [B]);
+  assert.equal(ctx.runner.status().role, 'PRIMARY');
+  run(ctx, 400, [B]);
+  assert.equal(ctx.runner.status().role, 'BACKUP');
+  assert.equal(ctx.runner.status().lastCut.reason, 'primary-lost');
+});
+
+test('start-up grace: operator cut works during grace; an engine restart re-arms the grace', () => {
+  const ctx = setup({ pipeline: GRACE_PIPELINE });
+  ctx.sup.connect();
+  run(ctx, 2000, [B]);
+  ctx.runner.command('cut', { to: 'backup', actor: 'tom' });
+  assert.equal(ctx.runner.status().onAir, B);
+  assert.throws(() => ctx.runner.command('cut', { to: 'primary' }), (e) => e.status === 409 && /connecting/.test(e.message));
+  run(ctx, 20_000, [A, B]);
+  ctx.sup.exit(2);
+  ctx.t.advance(2000);
+  ctx.sup.connect();
+  assert.equal(ctx.runner.status().graceRemainingMs, 15_000);
+  run(ctx, 8000, []);
+  assert.equal(ctx.runner.status().onAir, B);
+});

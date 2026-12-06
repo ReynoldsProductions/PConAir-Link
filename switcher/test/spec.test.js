@@ -38,6 +38,8 @@ test('source references -> engine sources (table)', () => {
 test('buildSpec: defaults, roles, engine config, program stream', () => {
   const s = buildSpec({ ...PIPELINE, sources: { primary: 'input:a', backup: 'input:b', extra: ['bars', 'input:a'] }, failover: undefined, renditions: undefined });
   assert.equal(s.failover.placeholder, 'slate');
+  assert.equal(s.failover.startupGraceMs, 15_000);
+  assert.equal(buildSpec({ ...PIPELINE, failover: { startupGraceSeconds: 40 } }).failover.startupGraceMs, 40_000);
   assert.deepEqual(s.failover.extra, ['bars']);
   assert.equal(s.engine.video.kbps, 9000);
   assert.equal(s.engine.audio.kbps, 192);

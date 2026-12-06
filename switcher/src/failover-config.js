@@ -5,8 +5,12 @@ export const LOSS_TIMEOUT_MIN_MS = 300;
 export const LOSS_TIMEOUT_MAX_MS = 10_000;
 export const STABLE_SECONDS_MIN = 1;
 export const STABLE_SECONDS_MAX = 3600;
+export const STARTUP_GRACE_MIN_MS = 0;
+export const STARTUP_GRACE_MAX_MS = 120_000;
+// Pipelines default to 15 s (configFromPipeline); the bare state machine defaults to 0 (no start-up grace).
+export const PIPELINE_STARTUP_GRACE_SECONDS = 15;
 export const AUTO_RETURN_MODES = Object.freeze(['manual', 'after-stable']);
-export const DEFAULTS = Object.freeze({ lossTimeoutMs: 1000, autoReturn: 'manual', stableSeconds: 10 });
+export const DEFAULTS = Object.freeze({ lossTimeoutMs: 1000, autoReturn: 'manual', stableSeconds: 10, startupGraceMs: 0 });
 
 const MAX_SOURCE_NAME = 200;
 
@@ -73,6 +77,7 @@ export function validateConfig(input, opts = {}) {
   checkInt(errors, 'lossTimeoutMs', c.lossTimeoutMs, LOSS_TIMEOUT_MIN_MS, LOSS_TIMEOUT_MAX_MS);
   if (!AUTO_RETURN_MODES.includes(c.autoReturn)) errors.push(`autoReturn must be one of ${AUTO_RETURN_MODES.join(', ')}`);
   checkInt(errors, 'stableSeconds', c.stableSeconds, STABLE_SECONDS_MIN, STABLE_SECONDS_MAX);
+  checkInt(errors, 'startupGraceMs', c.startupGraceMs, STARTUP_GRACE_MIN_MS, STARTUP_GRACE_MAX_MS);
   if (opts.known !== undefined) {
     const known = new Set(opts.known);
     const refs = [['primary', primary], ['backup', rawBackup], ['placeholder', placeholder],
@@ -91,6 +96,7 @@ export function validateConfig(input, opts = {}) {
     lossTimeoutMs: c.lossTimeoutMs,
     autoReturn: c.autoReturn,
     stableSeconds: c.stableSeconds,
+    startupGraceMs: c.startupGraceMs,
   });
 }
 
@@ -108,5 +114,6 @@ export function configFromPipeline(pipeline) {
     lossTimeoutMs: f.lossTimeoutMs,
     autoReturn: f.autoReturn,
     stableSeconds: f.stableSeconds,
+    startupGraceMs: Number.isFinite(f.startupGraceSeconds) ? f.startupGraceSeconds * 1000 : PIPELINE_STARTUP_GRACE_SECONDS * 1000,
   };
 }

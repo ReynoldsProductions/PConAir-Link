@@ -105,6 +105,6 @@ export const PIPELINE = Object.freeze({
   encoder: 'auto',
   renditions: [{ id: 'main', video: { codec: 'h264', kbps: 9000, gopSeconds: 2 }, audio: { kbps: 192 } }],
   sources: { primary: 'input:studioa', backup: 'input:studiob', placeholder: 'slate' },
-  failover: { lossTimeoutMs: 1000, autoReturn: 'manual', stableSeconds: 10 },
+  failover: { lossTimeoutMs: 1000, autoReturn: 'manual', stableSeconds: 10, startupGraceSeconds: 0 },
   outputs: {},
 });

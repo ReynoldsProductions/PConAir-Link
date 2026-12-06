@@ -309,6 +309,7 @@ export function createRunner({
       const last = h?.lastFrameMonoMs;
       sources[ref] = {
         healthy: s.healthy,
+        status: s.status,
         lastFrameAgeMs: Number.isFinite(last) && offset !== null ? Math.max(0, Math.round(now - (last + offset))) : null,
         role: s.role,
         state: h?.state ?? engineSources[ref]?.state ?? 'unknown',
@@ -321,6 +322,7 @@ export function createRunner({
     let err = error;
     if (!err && state === 'error') err = s.lastError ?? `engine ${s.state}`;
     if (!err && outState && outState !== 'live' && s.connected) err = `program publish to OME is ${outState}`;
+    const graceLeft = v.graceUntil === null ? 0 : Math.max(0, Math.round(v.graceUntil - failoverNow()));
     return {
       state,
       role: v.role,
@@ -329,6 +331,9 @@ export function createRunner({
       failoverActive: v.failoverActive,
       locked: v.locked,
       autoPaused: v.autoPaused,
+      // start-up grace: automatic failover armed at graceUntil (wall clock); null once armed
+      graceUntil: graceLeft > 0 ? new Date(wallClock().getTime() + graceLeft).toISOString() : null,
+      graceRemainingMs: graceLeft,
       sources,
       encoder,
       gpu: encoder === 'nvenc' ? gpu : null,

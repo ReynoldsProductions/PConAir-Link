@@ -36,8 +36,8 @@ export function createPipelinesRoutes({ config, pipelines, egressClient, switche
     if (!sw.ok) return { reachable: false, error: sw.error };
     const live = sw.pipelines[p.name];
     if (!live) return { reachable: true, state: p.enabled ? 'starting' : 'stopped', role: 'OFF', onAir: null, preview: null, failoverActive: false, locked: false, sources: {} };
-    const { state = 'unknown', role = 'OFF', onAir = null, preview = null, failoverActive = false, locked = false, sources = {}, encoder = null, gpu = null } = live;
-    return { reachable: true, state, role, onAir, preview, failoverActive: Boolean(failoverActive), locked: Boolean(locked), sources, encoder, gpu };
+    const { state = 'unknown', role = 'OFF', onAir = null, preview = null, failoverActive = false, locked = false, sources = {}, encoder = null, gpu = null, graceUntil = null, graceRemainingMs = 0 } = live;
+    return { reachable: true, state, role, onAir, preview, failoverActive: Boolean(failoverActive), locked: Boolean(locked), sources, encoder, gpu, graceUntil, graceRemainingMs: Number(graceRemainingMs) || 0 };
   }
 
   async function withStatus(list) {
