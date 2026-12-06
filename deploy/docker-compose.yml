@@ -43,6 +43,8 @@ services:
       - EGRESS_PORT_MIN=${EGRESS_PORT_MIN:-9100}
       - EGRESS_PORT_MAX=${EGRESS_PORT_MAX:-9115}
       - EGRESS_STATUS_URL=${EGRESS_STATUS_URL:-http://c2c-egress:8091}
+      # c2c-switcher internal API (Phase 2): status, capabilities and cut/swap/lock commands.
+      - SWITCHER_STATUS_URL=${SWITCHER_STATUS_URL:-http://c2c-switcher:8092}
       - RELAY_PORT_MIN=${RELAY_PORT_MIN:-8897}
       - RELAY_PORT_MAX=${RELAY_PORT_MAX:-8912}
       - RELAY_STATUS_URL=http://c2c-relay:8090

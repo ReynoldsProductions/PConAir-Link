@@ -1,6 +1,7 @@
 // HTTP routes for /api/pipelines (docs/PIPELINES_API.md). Returns { status, data }; throws HttpError.
 // Auth model: Basic (people) may do everything; the Bearer API key (Companion) may read and
-// start/stop pipelines and outputs, but not create, edit or delete (those carry stream URLs/keys).
+// start/stop pipelines and outputs and operate the switcher (cut, swap, lock, ...), but not create, edit
+// or delete (those carry stream URLs/keys).
 
 import { HttpError } from '../recording.js';
 import { PipelineConfigError, toView } from '../pipelines-config.js';
@@ -9,9 +10,12 @@ import { PROTOCOLS, ENCODERS, MODES, OUTPUT_SLOTS } from '../pipelines/contract.
 import { PROTOCOL_CODECS } from '../formats.js';
 import { secretsOf } from '../pipelines/views.js';
 import { PRESETS } from '../pipelines/presets.js';
+import { parseSourceRef, ContractError } from '../pipelines/contract.js';
 
 const PREFIX = '/api/pipelines';
-const BEARER_OK = /^\/api\/pipelines\/[^/]+\/(start|stop|record\/(start|stop)|outputs\/[^/]+\/(start|stop))$/;
+const BEARER_OK = /^\/api\/pipelines\/[^/]+\/(start|stop|cut|preview|take|swap|lock|emergency|record\/(start|stop)|outputs\/[^/]+\/(start|stop))$/;
+const CONTROL = /^(cut|preview|take|swap|lock|emergency)$/;
+const ROLES = ['primary', 'backup', 'placeholder'];
 
 const protocolList = () => Object.keys(PROTOCOLS).map((id) => ({ id, schemes: PROTOCOLS[id], codecs: PROTOCOL_CODECS[id] }));
 
@@ -20,20 +24,33 @@ function scrub(value, secrets) {
   return JSON.parse(secrets.reduce((text, s) => text.split(JSON.stringify(s).slice(1, -1)).join('[redacted]'), JSON.stringify(value)));
 }
 
-export function createPipelinesRoutes({ config, pipelines, egressClient, recording, presets = PRESETS, capabilities = async () => null, log = console }) {
+export function createPipelinesRoutes({ config, pipelines, egressClient, switcher = null, recording, presets = PRESETS, capabilities = async () => (switcher ? switcher.capabilities() : null), log = console }) {
   const done = (data, status = 200) => ({ status, data });
 
   // Program recording state for the view; an OME outage must not break the pipeline list.
   const recordingOf = async (name) => (recording ? recording.recordingStatus({ kind: 'pgm', name }).catch(() => null) : null);
 
+  // Encode pipelines only: passthrough has no switcher. `reachable: false` tells the UI to disable controls.
+  function switcherView(p, sw) {
+    if (p.mode !== 'encode') return null;
+    if (!sw.ok) return { reachable: false, error: sw.error };
+    const live = sw.pipelines[p.name];
+    if (!live) return { reachable: true, state: p.enabled ? 'starting' : 'stopped', role: 'OFF', onAir: null, preview: null, failoverActive: false, locked: false, sources: {} };
+    const { state = 'unknown', role = 'OFF', onAir = null, preview = null, failoverActive = false, locked = false, sources = {}, encoder = null, gpu = null } = live;
+    return { reachable: true, state, role, onAir, preview, failoverActive: Boolean(failoverActive), locked: Boolean(locked), sources, encoder, gpu };
+  }
+
   async function withStatus(list) {
-    const egress = await egressClient.status().catch((err) => ({ ok: false, pipelines: {}, error: err.message }));
+    const [egress, sw] = await Promise.all([
+      egressClient.status().catch((err) => ({ ok: false, pipelines: {}, error: err.message })),
+      switcher ? switcher.status().catch((err) => ({ ok: false, pipelines: {}, error: err.message })) : { ok: false, pipelines: {}, error: 'switcher not configured' },
+    ]);
     const recs = await Promise.all(list.map((p) => recordingOf(p.name)));
     return list.map((p, i) => {
       const live = egress.ok ? egress.pipelines[p.name] : null;
       const slots = scrub(live?.slots ?? {}, secretsOf(p));
       const state = !egress.ok ? 'unknown' : live?.state ?? (p.enabled ? 'starting' : 'stopped');
-      return { ...toView(p), recording: recs[i], status: { state, slots, ...(egress.ok ? {} : { error: egress.error }) } };
+      return { ...toView(p), recording: recs[i], switcher: switcherView(p, sw), status: { state, slots, ...(egress.ok ? {} : { error: egress.error }) } };
     });
   }
 
@@ -61,7 +78,54 @@ export function createPipelinesRoutes({ config, pipelines, egressClient, recordi
     return pipelines.setEnabled(name, false);
   }
 
-  async function named(method, name, rest, body) {
+  // Source refs an operator may cut/preview to on this pipeline: the three roles or any configured source.
+  function allowedTargets(p) {
+    const { primary, backup, placeholder, extra = [] } = p.sources ?? {};
+    return new Set([...ROLES, ...[primary, backup, placeholder, ...extra].filter(Boolean)]);
+  }
+
+  function checkTarget(p, value, what) {
+    if (typeof value !== 'string' || !value) throw new HttpError(400, `${what} is required`);
+    if (!ROLES.includes(value)) {
+      try {
+        parseSourceRef(value);
+      } catch (err) {
+        if (err instanceof ContractError) throw new HttpError(400, err.message);
+        throw err;
+      }
+    }
+    if (!allowedTargets(p).has(value)) throw new HttpError(400, `${value} is not a source of pipeline ${p.name}`);
+    return value;
+  }
+
+  function controlBody(p, action, body) {
+    if (action === 'cut') return { to: checkTarget(p, body.to, '"to"') };
+    if (action === 'preview') return { source: checkTarget(p, body.source, '"source"') };
+    if (action === 'lock') {
+      if (typeof body.locked !== 'boolean') throw new HttpError(400, '"locked" must be true or false');
+      return { locked: body.locked };
+    }
+    return {};
+  }
+
+  // Operator actions on the switcher. The console validates and audits; the switcher decides.
+  async function control(name, action, body, actor) {
+    const p = pipelines.find(name);
+    if (p.mode !== 'encode') throw new HttpError(409, `${name} is a passthrough pipeline: it has no switcher`);
+    if (!p.enabled) throw new HttpError(409, `${name} is not on air`);
+    const payload = { ...controlBody(p, action, body), actor };
+    if (!switcher) throw new HttpError(503, 'switcher is not configured');
+    const res = await switcher.command(name, action, payload);
+    log.info(`[audit] control ${actor} ${name} ${action} ${JSON.stringify(payload)} -> ${res.status}`);
+    if (!res.ok) {
+      const message = typeof res.data?.error === 'string' ? res.data.error : `switcher returned ${res.status}`;
+      if (res.status === 0) throw new HttpError(503, message);
+      throw new HttpError([400, 404, 409].includes(res.status) ? res.status : 502, message);
+    }
+    return done({ pipeline: name, action, ...(res.data && typeof res.data === 'object' ? { result: res.data } : {}) });
+  }
+
+  async function named(method, name, rest, body, actor) {
     if (!pipelines.find(name)) throw new HttpError(404, `unknown pipeline: ${name}`);
     if (method === 'PUT' && !rest) {
       const { enabled, ...changes } = body; // on/off goes through start/stop (dependant confirmation, audit)
@@ -82,7 +146,7 @@ export function createPipelinesRoutes({ config, pipelines, egressClient, recordi
       if (!recording) throw new HttpError(501, 'recording is not available');
       return done(rest === 'record/start' ? await recording.startRecording({ kind: 'pgm', name, clip: body.clip }) : await recording.stopRecording({ kind: 'pgm', name }));
     }
-    if (/^(cut|preview|take|swap|lock)$/.test(rest ?? '')) throw new HttpError(501, `${rest} is not implemented yet`);
+    if (method === 'POST' && CONTROL.test(rest ?? '')) return control(name, rest, body, actor);
     throw new HttpError(rest || method === 'GET' ? 404 : 405, rest ? 'not found' : 'method not allowed');
   }
 
@@ -93,7 +157,8 @@ export function createPipelinesRoutes({ config, pipelines, egressClient, recordi
     if (method === 'GET' && pathname === `${PREFIX}/formats`) return formats();
     if (!['POST', 'PUT', 'DELETE'].includes(method)) throw new HttpError(405, 'method not allowed');
 
-    if (authKind === 'bearer' && !BEARER_OK.test(pathname)) throw new HttpError(403, 'API key may only start/stop pipelines and outputs');
+    if (authKind === 'bearer' && !BEARER_OK.test(pathname)) throw new HttpError(403, 'API key may only start/stop pipelines and outputs and operate the switcher');
+    const actor = authKind === 'bearer' ? 'api-key' : (config.consoleUser || 'operator');
     if (authKind === 'basic' && req.headers['x-c2c-request'] !== '1') throw new HttpError(403, 'missing X-C2C-Request header');
     log.info(`[audit] ${authKind} ${ip} ${method} ${pathname}`);
 
@@ -106,7 +171,7 @@ export function createPipelinesRoutes({ config, pipelines, egressClient, recordi
       const m = /^\/api\/pipelines\/([^/]+)(?:\/(.+))?$/.exec(pathname);
       if (!m) throw new HttpError(404, 'not found');
       const body = method === 'DELETE' ? {} : await readJson(req);
-      const result = await named(method, decodeURIComponent(m[1]), m[2], body);
+      const result = await named(method, decodeURIComponent(m[1]), m[2], body, actor);
       log.info(`[pipelines] ${method} ${decodeURIComponent(m[1])}${m[2] ? `/${m[2]}` : ''}`);
       return result;
     });
