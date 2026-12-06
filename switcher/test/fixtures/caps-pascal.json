@@ -1,0 +1,11 @@
+{
+  "probedAt": "2026-12-05T00:00:00.000Z",
+  "gpu": { "index": 0, "name": "Quadro P6000", "driver": "550.163.01", "memoryMiB": 24576 },
+  "gpus": [{ "index": 0, "name": "Quadro P6000", "driver": "550.163.01", "memoryMiB": 24576 }],
+  "nvenc": { "h264": true, "hevc": true },
+  "nvdec": { "h264": true, "hevc": true },
+  "cudaCompositor": true,
+  "software": { "h264": true, "hevc": true },
+  "cpuThreads": 12,
+  "errors": []
+}

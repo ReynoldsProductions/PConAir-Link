@@ -5,6 +5,7 @@
 import { admit, chooseEncoder, pipelineCost } from './capacity.js';
 import { CommandError } from './runner.js';
 import { buildSpec } from './spec.js';
+import { validateConfig } from './failover.js';
 
 const MAX_ERROR = 300;
 const clip = (s) => String(s).slice(0, MAX_ERROR);
@@ -49,6 +50,7 @@ export function createSwitcherManager({
       let spec;
       try {
         spec = buildSpec(raw, specOptions);
+        validateConfig(spec.failover);
       } catch (err) {
         nextRefused.set(raw.name, clip(`invalid pipeline: ${err.message}`));
         continue;

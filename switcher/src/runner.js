@@ -276,9 +276,9 @@ export function createRunner({
 
   /** Same engine, new failover settings from pipelines.json: configure on air (never cuts). */
   function updateFailover(failoverInput) {
-    const sig = fileSigOf(failoverInput);
-    if (sig === fileSig) return;
     try {
+      const sig = fileSigOf(failoverInput);
+      if (sig === fileSig) return;
       dispatch({ type: 'configure', config: failoverInput, now: failoverNow(), actor: 'config' });
       fileSig = sig;
       error = null;
