@@ -1,0 +1,366 @@
+// One encode pipeline at run time: the failover state machine (failover.js, used as-is), its timer, the
+// engine supervisor, and the mapping between them.
+//
+// Health clock (findings 0.2b gap 1): the engine's 100 ms heartbeat carries every source's frame times on
+// the engine's monotonic clock. They are mapped onto the controller's clock and replayed into failover.js in
+// time order, so loss is judged from when frames really arrived in the engine. The state machine's clock is
+// capped at "last heartbeat + HB_GRACE_MS": if heartbeats stall (busy engine, blocked pipe) time stops for
+// failover instead of every source looking lost, and an `engine-heartbeat-gap` alert is raised instead.
+
+import { ConfigError, init, reduce, restore, serialize, validateConfig, view } from './failover.js';
+
+export const HB_GRACE_MS = 250;
+export const HB_ALERT_MS = 600;
+export const MAX_ALERTS = 20;
+const ROLE_WORDS = new Set(['primary', 'backup', 'placeholder']);
+const ACTOR_RE = /^[\w .@:+-]{1,64}$/;
+
+export class CommandError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export const fileSigOf = (failoverInput) => JSON.stringify(validateConfig(failoverInput));
+
+function persistKey(s) {
+  return JSON.stringify([s.onAir, s.preview, s.manual, s.locked, s.holdReturn, s.config,
+    Object.entries(s.sources).map(([n, v]) => [n, v.status])]);
+}
+
+export function createRunner({
+  spec, encoder, gpu = null, output, secrets = [], snapshot = null, makeSupervisor, monotonic,
+  timers = { setTimeout, clearTimeout, setInterval, clearInterval }, log = console, onPersist = () => {},
+  wallClock = () => new Date(),
+}) {
+  const name = spec.name;
+  const tag = `[switcher ${name}]`;
+  const engineNames = new Set(spec.engine.sources.map((s) => s.name));
+  let fileSig = fileSigOf(spec.failover);
+  let fo;
+  let timer = null;
+  let gapWatch = null;
+  let pendingTick = false;
+  let offset = null;
+  let knownUntil = monotonic();
+  let hbRecvAt = null;
+  let hbAlerted = false;
+  let hb = null;
+  let lastKey = null;
+  let cutSeq = 0;
+  let lastCut = null;
+  let stopping = false;
+  let error = null;
+  let alerts = [];
+  const engineSources = {};
+  const lastSeen = {}; // source -> newest engine frame time already replayed (never replay a frame twice)
+
+  const failoverNow = () => Math.min(monotonic(), knownUntil + HB_GRACE_MS);
+  const toLocal = (engineMs) => (offset === null ? failoverNow() : engineMs + offset);
+
+  function pushAlert(a) {
+    const entry = { ...a, time: wallClock().toISOString() };
+    alerts = [...alerts.slice(-(MAX_ALERTS - 1)), entry];
+    const line = `${tag} ${a.level ?? 'info'} ${a.code}: ${a.message}`;
+    if (a.level === 'error') log.error(line);
+    else if (a.level === 'warn') log.warn(line);
+    else log.info(line);
+  }
+
+  function engineCut(effect) {
+    cutSeq += 1;
+    const id = `${name}-${Date.now().toString(36)}-${cutSeq}`;
+    sup.cut(effect.to, id).then((res) => {
+      if (lastCut?.id === id) lastCut = { ...lastCut, engine: res.ok ? { runningTimeNs: res.body?.runningTimeNs ?? null } : { error: res.error } };
+      if (!res.ok) log.warn(`${tag} engine cut to ${effect.to} not applied now (${res.error}); it is applied when the engine (re)starts`);
+    });
+    return id;
+  }
+
+  function apply(effects) {
+    for (const e of effects) {
+      if (e.type === 'schedule') {
+        timers.clearTimeout(timer);
+        timer = e.at === null ? null : timers.setTimeout(onTimer, Math.max(0, e.at - monotonic()));
+      } else if (e.type === 'cut') {
+        const id = engineCut(e);
+        lastCut = { id, from: e.from, to: e.to, fromRole: e.fromRole, toRole: e.toRole, reason: e.reason, actor: e.actor, time: wallClock().toISOString() };
+        log.info(`${tag} as-run cut ${e.from} -> ${e.to} (${e.toRole}, ${e.reason}, ${e.actor})`);
+      } else if (e.type === 'alert') {
+        pushAlert(e);
+      } else {
+        log.info(`${tag} as-run ${e.type} ${JSON.stringify({ ...e, type: undefined, pipeline: undefined })}`);
+      }
+    }
+  }
+
+  function persist() {
+    const key = persistKey(fo);
+    if (key === lastKey) return;
+    lastKey = key;
+    onPersist(name, { failover: serialize(fo), fileSig });
+  }
+
+  function dispatch(event) {
+    const r = reduce(fo, event);
+    fo = r.state;
+    apply(r.effects);
+    persist();
+    return r.effects;
+  }
+
+  function onTimer() {
+    timer = null;
+    if (stopping) return;
+    const now = failoverNow();
+    if (fo.scheduledAt !== null && now < fo.scheduledAt) {
+      pendingTick = true; // heartbeats are stale: the next heartbeat brings the facts and the tick
+      return;
+    }
+    dispatch({ type: 'tick', now });
+  }
+
+  function onHeartbeat(ev) {
+    const recv = monotonic();
+    if (!Number.isFinite(ev.nowMonoMs)) return;
+    const sample = recv - ev.nowMonoMs;
+    offset = offset === null ? sample : Math.min(offset, sample);
+    knownUntil = Math.max(knownUntil, ev.nowMonoMs + offset);
+    hbRecvAt = recv;
+    if (hbAlerted) {
+      hbAlerted = false;
+      pushAlert({ level: 'info', code: 'engine-heartbeat-recovered', message: 'engine heartbeat back', pipeline: name });
+    }
+    hb = ev;
+    const frames = [];
+    for (const [source, s] of Object.entries(ev.sources ?? {})) {
+      if (!fo.sources[source]) continue;
+      const seen = lastSeen[source] ?? -Infinity;
+      for (const t of s.frameTimes ?? []) {
+        if (Number.isFinite(t) && t > seen) frames.push({ source, now: t + offset });
+      }
+      const newest = Math.max(seen, ...(s.frameTimes ?? []).filter(Number.isFinite));
+      lastSeen[source] = newest;
+    }
+    frames.sort((a, b) => a.now - b.now);
+    for (const f of frames) dispatch({ type: 'frame', source: f.source, now: f.now });
+    if (pendingTick) {
+      pendingTick = false;
+      dispatch({ type: 'tick', now: failoverNow() });
+    }
+  }
+
+  function onEngineEvent(ev) {
+    switch (ev.type) {
+      case 'heartbeat':
+        onHeartbeat(ev);
+        break;
+      case 'source': {
+        engineSources[ev.source] = { ...engineSources[ev.source], state: ev.state, detail: ev.detail ?? null };
+        if (!fo.sources[ev.source]) break;
+        const now = Math.min(toLocal(ev.t), failoverNow());
+        if (ev.state === 'live') dispatch({ type: 'sourceUp', source: ev.source, now });
+        else if (ev.state === 'retrying' || ev.state === 'error') dispatch({ type: 'sourceDown', source: ev.source, now });
+        break;
+      }
+      case 'caps':
+        engineSources[ev.source] = { ...engineSources[ev.source], fastPath: ev.fastPath };
+        break;
+      case 'fatal':
+        pushAlert({ level: 'error', code: 'engine-fatal', message: String(ev.detail ?? 'engine program error').slice(0, 200), pipeline: name });
+        break;
+      case 'output':
+        if (ev.state === 'retrying') pushAlert({ level: 'warn', code: 'program-output-retrying', message: `publish of ${spec.engine.stream} to OME: ${String(ev.detail ?? '').slice(0, 160)}`, pipeline: name });
+        break;
+      default:
+        break;
+    }
+  }
+
+  function onLifecycle(ev) {
+    if (ev.type === 'connected') {
+      // A (re)started engine: never cut, give live sources a fresh grace period (failover.restore).
+      offset = null;
+      knownUntil = monotonic();
+      hbRecvAt = monotonic();
+      const r = restore(serialize(fo), failoverNow());
+      fo = r.state;
+      apply(r.effects);
+      sup.cut(fo.onAir, `${name}-sync-${Date.now().toString(36)}`);
+    } else if (ev.type === 'exit' && !stopping) {
+      pushAlert({ level: 'error', code: 'engine-exit', message: `engine exited (${ev.signal ?? `code ${ev.code}`}); restarting on ${fo.onAir}`, pipeline: name });
+    }
+  }
+
+  function gapCheck() {
+    if (stopping || hbRecvAt === null || !sup.status().connected || hbAlerted) return;
+    const gap = monotonic() - hbRecvAt;
+    if (gap > HB_ALERT_MS) {
+      hbAlerted = true;
+      pushAlert({ level: 'warn', code: 'engine-heartbeat-gap', message: `no engine heartbeat for ${Math.round(gap)} ms: failover paused until it is back`, pipeline: name });
+    }
+  }
+
+  // ---------------------------------------------------------------- state from snapshot or fresh
+  function boot() {
+    const now = monotonic();
+    let effects = [];
+    if (snapshot?.failover) {
+      try {
+        ({ state: fo, effects } = restore(snapshot.failover, now));
+        if (snapshot.fileSig !== fileSig) {
+          const r = reduce(fo, { type: 'configure', config: spec.failover, now, actor: 'config' });
+          fo = r.state;
+          effects = [...effects, ...r.effects];
+        }
+        log.info(`${tag} restored: on air ${fo.onAir} (${view(fo).role}), locked=${fo.locked}`);
+      } catch (err) {
+        log.warn(`${tag} saved state not usable (${err.message}); starting fresh`);
+        fo = null;
+      }
+    }
+    if (!fo) ({ state: fo, effects } = init(spec.failover, { now }));
+    apply(effects);
+    if (!engineNames.has(fo.onAir)) dispatch({ type: 'cut', to: fo.config.placeholder, now, actor: 'system' });
+    persist();
+  }
+
+  const sup = makeSupervisor({ name, onEvent: onEngineEvent, onLifecycle });
+  boot();
+
+  function resolveSource(ref, field) {
+    if (typeof ref !== 'string' || !ref.trim()) throw new CommandError(400, `"${field}" must be a source reference or primary/backup/placeholder`);
+    if (!ROLE_WORDS.has(ref)) return ref;
+    const resolved = fo.config[ref];
+    if (!resolved) throw new CommandError(409, `pipeline ${name} has no ${ref} source`);
+    return resolved;
+  }
+
+  function actorOf(body) {
+    if (body.actor === undefined || body.actor === null) return 'operator';
+    if (typeof body.actor !== 'string' || !ACTOR_RE.test(body.actor)) throw new CommandError(400, '"actor" must be 1-64 plain characters');
+    return body.actor;
+  }
+
+  function rejectFrom(effects, codes) {
+    const bad = effects.find((e) => e.type === 'alert' && codes.includes(e.code));
+    if (bad) throw new CommandError(409, bad.message);
+  }
+
+  /** Operator commands. Returns nothing; throws CommandError(400/409). */
+  function command(type, body = {}) {
+    if (body === null || typeof body !== 'object' || Array.isArray(body)) throw new CommandError(400, 'body must be a JSON object');
+    const actor = actorOf(body);
+    const now = failoverNow();
+    if (type === 'cut') {
+      const to = resolveSource(body.to, 'to');
+      if (!fo.sources[to]) throw new CommandError(409, `${to} is not a source of pipeline ${name}`);
+      rejectFrom(dispatch({ type: 'cut', to, actor, now }), ['cut-rejected']);
+    } else if (type === 'preview') {
+      const source = resolveSource(body.source, 'source');
+      rejectFrom(dispatch({ type: 'preview', source, actor, now }), ['preview-rejected']);
+    } else if (type === 'take') {
+      rejectFrom(dispatch({ type: 'take', actor, now }), ['take-rejected', 'cut-rejected']);
+    } else if (type === 'swap') {
+      rejectFrom(dispatch({ type: 'swap', actor, now }), ['swap-rejected']);
+    } else if (type === 'lock') {
+      if (typeof body.locked !== 'boolean') throw new CommandError(400, '"locked" must be true or false');
+      dispatch({ type: 'lock', locked: body.locked, actor, now });
+    } else if (type === 'emergency') {
+      rejectFrom(dispatch({ type: 'emergency', actor, now }), ['cut-rejected']);
+    } else {
+      throw new CommandError(404, `unknown command ${type}`);
+    }
+  }
+
+  /** Same engine, new failover settings from pipelines.json: configure on air (never cuts). */
+  function updateFailover(failoverInput) {
+    const sig = fileSigOf(failoverInput);
+    if (sig === fileSig) return;
+    try {
+      dispatch({ type: 'configure', config: failoverInput, now: failoverNow(), actor: 'config' });
+      fileSig = sig;
+      error = null;
+    } catch (err) {
+      if (!(err instanceof ConfigError)) throw err;
+      error = err.message;
+    }
+  }
+
+  function pipelineState() {
+    if (stopping) return 'stopping';
+    const s = sup.status();
+    if (s.state === 'restarting' || s.state === 'failed') return 'error';
+    const fresh = hbRecvAt !== null && monotonic() - hbRecvAt < 2000;
+    const playing = fresh && hb?.program?.state === 'playing' && hb?.program?.lastFrameAgeMs !== null && hb.program.lastFrameAgeMs < 1000;
+    const out = hb?.outputs?.program;
+    if (s.connected && playing && (out === undefined || out === 'live')) return 'on-air';
+    return 'starting';
+  }
+
+  function status() {
+    const v = view(fo);
+    const now = monotonic();
+    const sources = {};
+    for (const [ref, s] of Object.entries(v.sources)) {
+      const h = hb?.sources?.[ref];
+      const last = h?.lastFrameMonoMs;
+      sources[ref] = {
+        healthy: s.healthy,
+        lastFrameAgeMs: Number.isFinite(last) && offset !== null ? Math.max(0, Math.round(now - (last + offset))) : null,
+        role: s.role,
+        state: h?.state ?? engineSources[ref]?.state ?? 'unknown',
+        ...(engineSources[ref]?.fastPath !== undefined ? { fastPath: engineSources[ref].fastPath } : {}),
+      };
+    }
+    const s = sup.status();
+    const state = pipelineState();
+    const outState = hb?.outputs?.program ?? null;
+    let err = error;
+    if (!err && state === 'error') err = s.lastError ?? `engine ${s.state}`;
+    if (!err && outState && outState !== 'live' && s.connected) err = `program publish to OME is ${outState}`;
+    return {
+      state,
+      role: v.role,
+      onAir: v.onAir,
+      preview: v.preview,
+      failoverActive: v.failoverActive,
+      locked: v.locked,
+      autoPaused: v.autoPaused,
+      sources,
+      encoder,
+      gpu: encoder === 'nvenc' ? gpu : null,
+      error: err,
+      warnings: spec.warnings,
+      roles: { primary: v.primary, backup: v.backup, placeholder: v.placeholder, extra: v.extra },
+      program: hb?.program ? { stream: spec.engine.stream, fps: hb.program.fps, frames: hb.program.frames, ptsGaps: hb.program.ptsGaps, lastFrameAgeMs: hb.program.lastFrameAgeMs, output: outState } : { stream: spec.engine.stream, output: outState },
+      engine: { state: s.state, pid: s.pid, restarts: s.restarts, lastExit: s.lastExit, lastError: s.lastError },
+      lastCut,
+      alerts,
+    };
+  }
+
+  return Object.freeze({
+    name,
+    start() {
+      const engineConfig = { get: () => ({ ...spec.engine, encoder, initial: fo.onAir, output }) };
+      sup.start(engineConfig, secrets);
+      gapWatch = timers.setInterval(gapCheck, 250);
+    },
+    async stop() {
+      stopping = true;
+      timers.clearTimeout(timer);
+      timers.clearInterval(gapWatch);
+      timer = gapWatch = null;
+      await sup.stop();
+    },
+    command,
+    updateFailover,
+    status,
+    snapshot: () => ({ failover: serialize(fo), fileSig }),
+    // exposed for tests
+    _state: () => fo,
+    _onEngineEvent: onEngineEvent,
+  });
+}

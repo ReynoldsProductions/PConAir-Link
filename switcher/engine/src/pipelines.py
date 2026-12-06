@@ -1,12 +1,19 @@
-"""Pure builders for gst-launch descriptions (no GStreamer import, unit-tested in tests/).
+"""Pure builders for gst-launch descriptions (no GStreamer import; unit-tested in tests/).
 
-SPIKE 0.2b. Every source and every output runs in its own GstPipeline; only the program pipeline
-(switch + encode) is permanent. Sources hand frames to the program through appsink -> appsrc.
+Every source and every output runs in its own GstPipeline; only the program pipeline (switch + encode) is
+permanent. Sources hand frames to the program through appsink -> appsrc.
+
+Live and file sources are built in two steps: a *head* (receive + demux) and, once the demuxer announces a
+stream, a *chain* chosen from that stream's caps (H.264 or HEVC video, any audio). That is the caps-based
+decoder choice (findings 0.2b, gap 5).
 """
 from fractions import Fraction
 
 AUDIO_CAPS = "audio/x-raw,format=S16LE,rate=48000,channels=2,layout=interleaved"
 TS_CAPS = "video/mpegts,systemstream=true,packetsize=188"
+VIDEO_CODECS = {"video/x-h264": "h264", "video/x-h265": "hevc"}
+BUILTIN_PATTERNS = ("slate", "bars", "black")
+SLATE_TEXT = "PLEASE STAND BY"
 
 
 def parse_fps(text):
@@ -37,65 +44,126 @@ def video_tail(gpu):
     return "video/x-raw(memory:CUDAMemory),format=NV12" if gpu else "video/x-raw,format=I420"
 
 
-def h264_decoder(gpu):
-    return "nvh264dec" if gpu else "avdec_h264 max-threads=2"
+def codec_of_caps(caps_name):
+    """'video/x-h265' -> 'hevc'; None for anything the engine can't decode."""
+    return VIDEO_CODECS.get(caps_name)
 
 
-def _audio_branch(demux):
-    return (f"{demux}. ! queue max-size-time=1000000000 ! aacparse ! avdec_aac ! audioconvert ! "
-            f"audioresample ! {AUDIO_CAPS} ! appsink name=asink emit-signals=true sync={{sync}} "
-            f"max-buffers=50 drop=true")
+def video_decoder(codec, gpu):
+    if codec == "h264":
+        return "h264parse ! nvh264dec" if gpu else "h264parse ! avdec_h264 max-threads=2"
+    if codec == "hevc":
+        return "h265parse ! nvh265dec" if gpu else "h265parse ! avdec_h265 max-threads=2"
+    raise ValueError(f"unsupported video codec {codec!r}")
 
 
-def _video_branch(demux, gpu, convert=""):
-    conv = "videoconvert ! " if (not gpu and convert) else ""
-    return (f"{demux}. ! queue max-size-time=1000000000 ! h264parse ! {h264_decoder(gpu)} ! {conv}"
-            f"{video_tail(gpu)} ! appsink name=vsink emit-signals=true sync={{sync}} max-buffers=5 drop=true")
+def video_chain(codec, gpu, sync):
+    """Bin description from a demuxer video pad to the 'vsink' appsink (ghost sink pad added by the caller).
+
+    GPU: cudaconvert turns 10-bit/4:2:2 decoder output into NV12 (passthrough when it already is NV12)."""
+    conv = "cudaconvert" if gpu else "videoconvert"
+    return (f"queue max-size-time=1000000000 max-size-buffers=0 max-size-bytes=0 ! {video_decoder(codec, gpu)} ! "
+            f"{conv} ! {video_tail(gpu)} ! "
+            f"appsink name=vsink emit-signals=true sync={'true' if sync else 'false'} max-buffers=5 drop=true")
 
 
-def source_description(cfg, gpu, fmt):
-    """gst-launch description for one source sub-pipeline.
+AUDIO_DECODERS = {"audio/mpeg": "aacparse ! avdec_aac"}
 
-    cfg: {"type": "srt", "uri": ...} | {"type": "file", "path": ..., "loop": true} | {"type": "image", "path": ...}
-    fmt: {"width", "height", "fps"} of the program.
-    Live sources use sync=false (we retime on arrival); files and stills are paced by their own clock.
+
+def audio_decoder(caps_name):
+    """Decoder for a demuxer audio pad, or None (AAC is what c2c-relay / OME deliver; others are skipped)."""
+    return AUDIO_DECODERS.get(caps_name)
+
+
+def audio_chain(sync, decoder="aacparse ! avdec_aac"):
+    """Bin description from a demuxer audio pad to the 'asink' appsink."""
+    return (f"queue max-size-time=1000000000 max-size-buffers=0 max-size-bytes=0 ! {decoder} ! audioconvert ! "
+            f"audioresample ! {AUDIO_CAPS} ! appsink name=asink emit-signals=true "
+            f"sync={'true' if sync else 'false'} max-buffers=50 drop=true")
+
+
+def source_head(cfg):
+    """Receive + demux part of a live/file source. The demuxer is named 'd'. srtsrc is named 'src'.
+
+    cfg: {"type": "srt", "uri": ..., "latencyMs"} | {"type": "file", "path": ..., "container": "mp4"|"ts"}.
+    The SRT stream id and passphrase are set as element properties by the caller, never in the description.
     """
     kind = cfg.get("type")
     if kind == "srt":
-        latency = int(cfg.get("srtLatencyMs", 120))
-        head = f"srtsrc uri={_quote(cfg['uri'])} latency={latency} ! queue max-size-time=500000000 ! tsdemux name=d"
-        desc = " ".join([head, _video_branch("d", gpu, convert="1"), _audio_branch("d")])
-        return desc.replace("{sync}", "false")
+        latency = int(cfg.get("latencyMs", 120))
+        return (f"srtsrc name=src uri={_quote(cfg['uri'])} latency={latency} ! "
+                "queue max-size-time=500000000 max-size-buffers=0 max-size-bytes=0 ! tsdemux name=d")
     if kind == "file":
-        head = f"filesrc location={_quote(cfg['path'])} ! qtdemux name=d"
-        desc = " ".join([head, _video_branch("d", gpu, convert="1"), _audio_branch("d")])
-        return desc.replace("{sync}", "true")
+        demux = "tsdemux" if cfg.get("container") == "ts" else "qtdemux"
+        return f"filesrc location={_quote(cfg['path'])} ! {demux} name=d"
+    raise ValueError(f"source type {kind!r} has no demuxer head")
+
+
+def _freeze_tail(fmt, gpu):
+    fps = parse_fps(fmt["fps"])
+    upload = f" ! cudaupload ! {video_tail(gpu)}" if gpu else ""   # caps ! caps is a parse error
+    return (f" ! imagefreeze is-live=true ! video/x-raw,framerate={fps.numerator}/{fps.denominator}{upload} ! "
+            "appsink name=vsink emit-signals=true sync=false max-buffers=5 drop=true")
+
+
+def still_description(cfg, gpu, fmt):
+    """A still (image file or built-in pattern) conformed once to the program size, then repeated live."""
+    w, h = int(fmt["width"]), int(fmt["height"])
+    cpu_fmt = "NV12" if gpu else "I420"
+    sized = f"video/x-raw,format={cpu_fmt},width={w},height={h},pixel-aspect-ratio=1/1"
+    kind = cfg.get("type")
     if kind == "image":
-        fps = parse_fps(fmt["fps"])
-        w, h = int(fmt["width"]), int(fmt["height"])
-        cpu_fmt = "NV12" if gpu else "I420"
-        upload = f" ! cudaupload ! {video_tail(gpu)}" if gpu else ""   # caps ! caps is a parse error
-        # Conform once (scale + letterbox) before imagefreeze repeats the frame.
-        return (f"filesrc location={_quote(cfg['path'])} ! decodebin ! videoconvert ! "
-                f"videoscale add-borders=true ! video/x-raw,format={cpu_fmt},width={w},height={h},"
-                f"pixel-aspect-ratio=1/1 ! imagefreeze is-live=true ! "
-                f"video/x-raw,framerate={fps.numerator}/{fps.denominator}{upload} ! "
-                f"appsink name=vsink emit-signals=true sync=false max-buffers=5 drop=true")
-    raise ValueError(f"unknown source type {kind!r}")
+        head = (f"filesrc location={_quote(cfg['path'])} ! decodebin ! videoconvert ! "
+                f"videoscale add-borders=true ! {sized}")
+    elif kind == "builtin":
+        pattern = cfg.get("pattern")
+        if pattern not in BUILTIN_PATTERNS:
+            raise ValueError(f"unknown built-in source {pattern!r}")
+        raw = f"video/x-raw,format=I420,width={w},height={h},pixel-aspect-ratio=1/1,framerate=1/1"
+        if pattern == "slate":
+            size = max(12, h // 18)
+            head = (f"videotestsrc num-buffers=1 pattern=solid-color foreground-color=0xff1c2a3a ! {raw} ! "
+                    f"textoverlay text={_quote(cfg.get('text', SLATE_TEXT))} font-desc=\"Sans Bold {size}px\" "
+                    f"valignment=center halignment=center shaded-background=false ! videoconvert ! {sized}")
+        else:
+            vpat = "smpte100" if pattern == "bars" else "black"
+            head = f"videotestsrc num-buffers=1 pattern={vpat} ! {raw} ! videoconvert ! {sized}"
+    else:
+        raise ValueError(f"source type {kind!r} is not a still")
+    return head + _freeze_tail(fmt, gpu)
+
+
+def is_still(cfg):
+    return cfg.get("type") in ("image", "builtin")
 
 
 def video_encoder(encoder, fmt, video):
+    """Same definition on both paths: CBR, GOP in frames, no B-frames."""
     fps = parse_fps(fmt["fps"])
     kbps = int(video.get("kbps", 9000))
     gop = gop_frames(fps, video.get("gopSeconds", 2))
+    codec = video.get("codec", "h264")
+    if codec not in ("h264", "hevc"):
+        raise ValueError(f"unsupported output codec {codec!r}")
     if encoder == "nvenc":
-        # nvh264enc in 1.26 is the CUDA-mode NVENC element (takes CUDA memory, no system-memory copy).
-        return (f"nvh264enc rc-mode=cbr bitrate={kbps} gop-size={gop} bframes=0 preset=p4 tune=low-latency "
+        # nvh264enc / nvh265enc in 1.26 are the CUDA-mode NVENC elements (take CUDA memory, no copy).
+        element = "nvh264enc" if codec == "h264" else "nvh265enc"
+        bframes = " bframes=0" if codec == "h264" else ""
+        return (f"{element} rc-mode=cbr bitrate={kbps} gop-size={gop}{bframes} preset=p4 tune=low-latency "
                 f"zerolatency=true repeat-sequence-header=true vbv-buffer-size={kbps}")
     if encoder == "software":
-        return (f"x264enc bitrate={kbps} pass=cbr speed-preset=veryfast tune=zerolatency key-int-max={gop} "
-                f"bframes=0 vbv-buf-capacity=1000 option-string=\"nal-hrd=cbr:force-cfr=1:keyint_min={gop}\"")
+        if codec == "h264":
+            return (f"x264enc bitrate={kbps} pass=cbr speed-preset=veryfast tune=zerolatency key-int-max={gop} "
+                    f"bframes=0 vbv-buf-capacity=1000 option-string=\"nal-hrd=cbr:force-cfr=1:keyint_min={gop}\"")
+        return (f"x265enc bitrate={kbps} speed-preset=veryfast tune=zerolatency key-int-max={gop} "
+                f"option-string=\"bframes=0:vbv-maxrate={kbps}:vbv-bufsize={kbps}\"")
     raise ValueError(f"unknown encoder {encoder!r}")
+
+
+def _encoded_caps(codec):
+    if codec == "hevc":
+        return "video/x-h265,profile=main ! h265parse config-interval=-1"
+    return "video/x-h264,profile=high ! h264parse config-interval=-1"
 
 
 def program_description(encoder, fmt, video, audio, source_ids, latency_ms):
@@ -106,25 +174,26 @@ def program_description(encoder, fmt, video, audio, source_ids, latency_ms):
     w, h = int(fmt["width"]), int(fmt["height"])
     lat_ns = int(latency_ms) * 1_000_000
     mixer = "cudacompositor" if gpu else "compositor"
-    out_caps = (f"video/x-raw(memory:CUDAMemory),format=NV12" if gpu else "video/x-raw,format=I420")
+    out_caps = "video/x-raw(memory:CUDAMemory),format=NV12" if gpu else "video/x-raw,format=I420"
     base_upload = " ! cudaupload" if gpu else ""
     base_fmt = "NV12" if gpu else "I420"
     abps = int(audio.get("kbps", 192)) * 1000
     bg = "" if gpu else " background=black"
+    codec = video.get("codec", "h264")
     parts = [
-        f"{mixer} name=vmix force-live=true latency=0{bg} ! "
+        f"{mixer} name=vmix force-live=true latency=0 emit-signals=true{bg} ! "
         f"{out_caps},width={w},height={h},framerate={rate} ! queue max-size-buffers=3 ! "
-        f"{video_encoder(encoder, fmt, video)} ! video/x-h264,profile=high ! h264parse config-interval=-1 ! "
-        f"queue max-size-time=2000000000 ! mux.",
-        f"audiomixer name=amix force-live=true latency=0 ! {AUDIO_CAPS} ! "
-        f"audioconvert ! avenc_aac bitrate={abps} ! aacparse name=aacparse ! queue max-size-time=2000000000 ! mux.",
-        # latency: wait for the first video buffer so the first PMT already lists both streams
-        # (mediamtx and many decoders ignore PMT updates).
+        f"{video_encoder(encoder, fmt, video)} ! {_encoded_caps(codec)} ! "
+        "queue max-size-time=2000000000 max-size-buffers=0 max-size-bytes=0 ! mux.",
+        f"audiomixer name=amix force-live=true latency=0 emit-signals=true ! {AUDIO_CAPS} ! "
+        f"audioconvert ! avenc_aac bitrate={abps} ! aacparse name=aacparse ! "
+        "queue max-size-time=2000000000 max-size-buffers=0 max-size-bytes=0 ! mux.",
+        # latency: wait for the first video buffer so the first PMT already lists both streams.
         "mpegtsmux name=mux alignment=7 latency=500000000 ! appsink name=tsout emit-signals=true sync=false",
         # Base layer: guarantees a running output clock even when every source is gone.
         f"videotestsrc is-live=true pattern=black ! video/x-raw,format={base_fmt},width=64,height=64,"
         f"framerate={rate}{base_upload} ! vmix.sink_0",
-        f"audiotestsrc is-live=true wave=silence samplesperbuffer=960 ! {AUDIO_CAPS} ! amix.sink_0",
+        f"audiotestsrc is-live=true wave=silence samplesperbuffer=480 ! {AUDIO_CAPS} ! amix.sink_0",
     ]
     for index, sid in enumerate(source_ids, start=1):
         parts.append(f"appsrc name=v_{sid} is-live=true format=time do-timestamp=false min-latency={lat_ns} "
@@ -135,11 +204,15 @@ def program_description(encoder, fmt, video, audio, source_ids, latency_ms):
 
 
 def output_description(cfg):
+    """One output sub-pipeline fed with the program's MPEG-TS. Production: one 'srt' publish into OME.
+
+    The SRT sink is named 'sink'; stream id / passphrase / pbkeylen are set as properties by the caller."""
     kind = cfg.get("type")
     head = (f"appsrc name=src is-live=true format=time do-timestamp=false leaky-type=downstream "
             f"max-bytes=8000000 caps={TS_CAPS}")
     if kind == "srt":
-        return f"{head} ! srtsink uri={_quote(cfg['uri'])} sync=false wait-for-connection=false"
+        latency = int(cfg.get("latencyMs", 200))
+        return f"{head} ! srtsink name=sink uri={_quote(cfg['uri'])} latency={latency} sync=false wait-for-connection=false"
     if kind == "rtmp":
         return (f"{head} ! tsdemux name=d d. ! queue ! h264parse ! flvmux name=m streamable=true ! "
                 f"rtmp2sink location={_quote(cfg['uri'])} sync=false async-connect=true "
@@ -156,3 +229,37 @@ def letterbox(src_w, src_h, dst_w, dst_h, par=Fraction(1)):
     w = int(round(disp_w * scale)) & ~1
     h = int(round(src_h * scale)) & ~1
     return ((dst_w - w) // 2, (dst_h - h) // 2, w, h)
+
+
+class FrameHistory:
+    """Frame arrival times of one source, thinned to one entry per `bucket_ms`, drained by the heartbeat.
+
+    The controller replays these in time order into failover.js, so a stalled heartbeat (or a stalled
+    event pipe) never looks like source loss: the controller judges loss from *engine* frame times
+    (findings 0.2b, gap 1). Bounded: keeps the newest `cap` entries.
+    """
+
+    def __init__(self, bucket_ms=50.0, cap=1200):
+        self._bucket = bucket_ms
+        self._cap = cap
+        self._times = []
+        self._last = None
+        self._sent = None
+
+    def add(self, now_ms):
+        if self._last is not None and now_ms - self._last < self._bucket:
+            return
+        self._last = now_ms
+        self._times.append(now_ms)
+        if len(self._times) > self._cap:
+            self._times = self._times[-self._cap:]
+
+    def drain(self, last_ms=None):
+        """Return and clear the thinned times since the previous drain; ends with `last_ms` (the newest
+        frame) when that frame was not reported yet. Never repeats a time already reported."""
+        out, self._times = self._times, []
+        if last_ms is not None and (not out or last_ms > out[-1]) and (self._sent is None or last_ms > self._sent):
+            out.append(last_ms)
+        if out:
+            self._sent = out[-1]
+        return [int(t) for t in out]

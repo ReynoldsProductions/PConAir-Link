@@ -1,0 +1,99 @@
+# c2c-switcher integration rig (lane 2A). TEST-ONLY secrets (TESTKEY-*). Run via run.sh.
+#
+#   ome        : OvenMediaEngine v0.21.0 with the repo's test Server.xml (provider :9999 with the backhaul
+#                passphrase, SRT tap :9998, FILE recorder into ${WORK}/rec).
+#   studio-a/b : synthetic 1080p59.94 studios (testsrc2 + label + tone, x264 ultrafast), published into OME
+#                over SRT exactly like c2c-relay (streams studioa / studiob).
+#   switcher   : the image under test. Reads pipelines.json, reads the studios from the OME tap and
+#                publishes pgm-main back into OME.
+#   egress     : c2c-egress, unchanged: reads pgm-main from the tap and pushes it to sink-rtmp.
+#   sink-rtmp  : local mediamtx RTMP sink.   probe: ffmpeg/ffprobe toolbox on the same network.
+# Host ports (127.0.0.1 only, lane block 21000-21099): switcher API, egress status, OME REST API.
+name: ${INT_PROJECT:-wt-2a}
+
+x-ffmpeg-image: &ffmpeg linuxserver/ffmpeg@sha256:66fa8e2351fb78f9dad2c59c946be2658edcc529339320da3f2cf788312368af
+x-studio: &studio
+  image: *ffmpeg
+  entrypoint: ["sh", "/studio.sh"]
+  user: "1000:1000"
+  volumes:
+    - ./studio.sh:/studio.sh:ro
+  depends_on: [ome]
+  restart: "no"
+  networks: [itest]
+
+services:
+  ome:
+    image: ovenmedialabs/ovenmediaengine:v0.21.0
+    environment:
+      OME_API_TOKEN: TESTKEY-OMEAPITOKEN01
+      OME_SRT_PASSPHRASE: TESTKEY-OMEBACKHAUL01
+    volumes:
+      - ../ome/Server.xml:/opt/ovenmediaengine/bin/origin_conf/Server.xml:ro
+      - ${WORK:?run via run.sh}/rec:/recordings
+    ports:
+      - "127.0.0.1:${OME_API_PORT:-21081}:8081"
+    networks: [itest]
+
+  studio-a:
+    <<: *studio
+    environment: { LABEL: "STUDIO A", TONE: "440", STREAM: studioa, PASS: TESTKEY-OMEBACKHAUL01, SIZE: "${STUDIO_SIZE:-1920x1080}" }
+
+  studio-b:
+    <<: *studio
+    environment: { LABEL: "STUDIO B", TONE: "880", STREAM: studiob, PASS: TESTKEY-OMEBACKHAUL01, SIZE: "${STUDIO_SIZE:-1920x1080}" }
+
+  switcher:
+    build:
+      context: ../../..
+      dockerfile: switcher/Dockerfile
+    image: ${INT_PROJECT:-wt-2a}-c2c-switcher:itest
+    environment:
+      - PIPELINES_FILE=/data/pipelines.json
+      - OME_SRT_PASSPHRASE=TESTKEY-OMEBACKHAUL01
+      - OME_SRT_HOST=ome
+      - SWITCHER_SOURCE_URL_TEMPLATE=srt://ome:9998?streamid=default/app/{stream}
+      - NVIDIA_VISIBLE_DEVICES=${SWITCHER_GPUS:-all}
+    runtime: ${SWITCHER_RUNTIME:-nvidia}
+    volumes:
+      - ${WORK:?run via run.sh}/data:/data:ro
+      - ${WORK:?run via run.sh}/state:/state
+      - ${WORK:?run via run.sh}/media:/media:ro
+    ports:
+      - "127.0.0.1:${SWITCHER_PORT:-21092}:8092"
+    depends_on: [ome]
+    networks: [itest]
+
+  egress:
+    build:
+      context: ../../../console
+      dockerfile: Dockerfile.egress
+    image: ${INT_PROJECT:-wt-2a}-c2c-egress:itest
+    environment:
+      - PIPELINES_FILE=/data/pipelines.json
+      - EGRESS_SOURCE_URL_TEMPLATE=srt://ome:9998?streamid=default/app/{stream}
+    volumes:
+      - ${WORK:?run via run.sh}/data:/data:ro
+    ports:
+      - "127.0.0.1:${EGRESS_PORT:-21091}:8091"
+    depends_on: [ome, sink-rtmp]
+    networks: [itest]
+
+  sink-rtmp:
+    image: bluenviron/mediamtx:1.21.3
+    # uid 1000: root-run containers share a host-wide inotify quota that mediamtx's config watcher exhausts
+    user: "1000:1000"
+    volumes:
+      - ../egress/sink-rtmp.yml:/mediamtx.yml:ro
+    networks: [itest]
+
+  probe:
+    image: *ffmpeg
+    entrypoint: ["sleep", "infinity"]
+    volumes:
+      - ${WORK:?run via run.sh}/rec:/rec:ro
+    networks: [itest]
+
+networks:
+  itest:
+    driver: bridge
