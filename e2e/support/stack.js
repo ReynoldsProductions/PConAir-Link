@@ -36,6 +36,39 @@ const egress = createServer((req, res) => {
   json(res, { pipelines: status, error: null });
 });
 
+// Fake c2c-switcher on a fixed port (E2E_SWITCHER_PORT, default console port + 1) so tests can drive it:
+//   GET /__calls -> commands received;  POST /__set { reachable?, roles?: { <pipeline>: {...status} } }
+const switcherState = { reachable: true, pipelines: {}, calls: [] };
+const ROLE_OF = { primary: 'PRIMARY', backup: 'BACKUP', placeholder: 'PLACEHOLDER' };
+const switcher = createServer((req, res) => {
+  let raw = '';
+  req.on('data', (c) => { raw += c; });
+  req.on('end', () => {
+    const body = raw ? JSON.parse(raw) : {};
+    if (req.url === '/__calls') return json(res, switcherState.calls);
+    if (req.url === '/__set') {
+      if (body.reachable !== undefined) switcherState.reachable = body.reachable;
+      Object.assign(switcherState.pipelines, body.pipelines ?? {});
+      if (body.reset) switcherState.calls = [];
+      return json(res, { ok: true });
+    }
+    if (!switcherState.reachable) return res.destroy();
+    if (req.method === 'GET' && req.url === '/status') return json(res, { pipelines: switcherState.pipelines, error: null });
+    if (req.method === 'GET' && req.url === '/capabilities') return json(res, { encoders: ['software'] });
+    const m = /^\/pipelines\/([^/]+)\/(\w+)$/.exec(req.url);
+    if (req.method === 'POST' && m) {
+      switcherState.calls.push({ pipeline: m[1], action: m[2], body });
+      const st = switcherState.pipelines[m[1]] ?? (switcherState.pipelines[m[1]] = { state: 'on-air', role: 'PRIMARY', failoverActive: false, locked: false, sources: {} });
+      if (m[2] === 'cut') Object.assign(st, { role: ROLE_OF[body.to] ?? 'MANUAL' });
+      if (m[2] === 'emergency') Object.assign(st, { role: 'PLACEHOLDER' });
+      if (m[2] === 'lock') Object.assign(st, { locked: body.locked });
+      return json(res, { ok: true });
+    }
+    return res.writeHead(404).end('{}');
+  });
+});
+await new Promise((resolve) => switcher.listen(Number(process.env.E2E_SWITCHER_PORT || port + 1), '127.0.0.1', resolve));
+
 const [omePort, egressPort] = [await listen(ome), await listen(egress)];
 
 const child = spawn(process.execPath, [join(root, 'console', 'src', 'server.js')], {
@@ -48,6 +81,7 @@ const child = spawn(process.execPath, [join(root, 'console', 'src', 'server.js')
     OME_API_URL: `http://127.0.0.1:${omePort}`,
     OME_ACCESS_TOKEN: 'e2e-token',
     EGRESS_STATUS_URL: `http://127.0.0.1:${egressPort}`,
+    SWITCHER_STATUS_URL: `http://127.0.0.1:${Number(process.env.E2E_SWITCHER_PORT || port + 1)}`,
     RECORDINGS_DIR: join(dir, 'rec'),
     STATE_FILE: join(dir, 'state.json'),
     INPUTS_FILE: join(dir, 'inputs.json'),
@@ -60,7 +94,7 @@ const child = spawn(process.execPath, [join(root, 'console', 'src', 'server.js')
   },
 });
 
-const stop = () => { child.kill(); ome.close(); egress.close(); };
+const stop = () => { child.kill(); ome.close(); egress.close(); switcher.close(); };
 process.on('SIGTERM', stop);
 process.on('SIGINT', stop);
 child.on('exit', (code) => process.exit(code ?? 1));

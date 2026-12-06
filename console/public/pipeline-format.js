@@ -35,13 +35,36 @@ export function sourceRows(p) {
   return rows;
 }
 
-// What is on air. The switcher (Phase 2) reports status.role; until then a passthrough pipeline
-// with a live output slot is PRIMARY and everything else is OFF.
+// What is on air. Encode pipelines: the switcher's role (OFF while it is unreachable or the pipeline is
+// stopped). Passthrough has no switcher: PRIMARY while an output slot is live, otherwise OFF.
 export function onAirRole(p) {
-  const role = p.status?.role;
-  if (role && Object.hasOwn(ROLE_CLASS, role)) return role;
+  if (p.mode === 'encode') {
+    const role = p.switcher?.reachable ? p.switcher.role : null;
+    return p.enabled && role && Object.hasOwn(ROLE_CLASS, role) ? role : 'OFF';
+  }
   const live = Object.values(p.status?.slots ?? {}).some((s) => s?.state === 'live');
-  return p.mode === 'passthrough' && p.enabled && live ? 'PRIMARY' : 'OFF';
+  return p.enabled && live ? 'PRIMARY' : 'OFF';
+}
+
+// Why the switcher controls are disabled, or '' when usable.
+export function controlsBlocked(p) {
+  if (p.mode !== 'encode') return 'Passthrough pipelines have no switcher';
+  if (!p.switcher?.reachable) return 'Switcher unreachable';
+  if (!p.enabled) return 'Start the pipeline first';
+  return '';
+}
+
+// Health dots for every distinct configured source: [{ ref, role, state: ok|lost|unknown, title }].
+export function sourceHealth(p) {
+  const s = p.sources ?? {};
+  const roles = [['primary', s.primary], ['backup', s.backup], ['placeholder', s.placeholder], ...(s.extra ?? []).map((x) => ['extra', x])];
+  const seen = new Set();
+  return roles.filter(([, ref]) => ref && !seen.has(ref) && seen.add(ref)).map(([role, ref]) => {
+    const h = p.switcher?.reachable ? p.switcher.sources?.[ref] : null;
+    const state = !h ? 'unknown' : h.healthy ? 'ok' : 'lost';
+    const age = Number.isFinite(h?.lastFrameAgeMs) ? ` (last frame ${Math.round(h.lastFrameAgeMs / 100) / 10} s ago)` : '';
+    return { ref, role, state, title: `${role}: ${ref} - ${state === 'ok' ? 'healthy' : state === 'lost' ? 'no frames' : 'unknown'}${state === 'lost' ? age : ''}` };
+  });
 }
 
 // Names of other pipelines that use pgm:<name> as a source (all of them, or only on-air ones).
