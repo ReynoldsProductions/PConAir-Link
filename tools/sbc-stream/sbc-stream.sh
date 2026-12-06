@@ -38,6 +38,9 @@ LOG_EVERY=${LOG_EVERY:-30}
 IMAGE=${IMAGE:-sbc-ffmpeg:local}     # Debian ffmpeg (GnuTLS); linuxserver's OpenSSL build breaks RTMPS
 NAME=${NAME:-sbc-stream-ffmpeg}
 MAX_TEMP_C=${MAX_TEMP_C:-85}    # stop the test if the SoC gets this hot
+# v4l2 controls applied before capture. exposure_dynamic_framerate=0 stops UVC webcams (e.g. Logitech C920)
+# halving the frame rate in low light; unknown controls are ignored. Set CAMERA_CTRLS= to skip.
+CAMERA_CTRLS=${CAMERA_CTRLS-exposure_dynamic_framerate=0}
 
 log() { printf '%s %s\n' "$(date -Is)" "$*" | tee -a "$LOG_DIR/events.log" >&2; }
 ff() { docker run --rm "$@"; }
@@ -136,6 +139,10 @@ main() {
   if [[ $SOURCE == webcam ]]; then
     [[ $DEVICE == auto ]] && DEVICE=$(find_device) || true
     [[ -e ${DEVICE:-} ]] || { log "no webcam found (DEVICE=$DEVICE); plug one in or use SOURCE=test"; exit 1; }
+    if [[ -n $CAMERA_CTRLS ]]; then
+      ff --device "$DEVICE" --entrypoint v4l2-ctl "$IMAGE" -d "$DEVICE" --set-ctrl "$CAMERA_CTRLS" >/dev/null 2>&1 \
+        && log "camera controls set: $CAMERA_CTRLS" || log "camera controls not applied ($CAMERA_CTRLS): unsupported by this camera?"
+    fi
     if [[ $VIDEO_MODE == auto ]]; then
       if list_formats "$DEVICE" | grep -qi 'h264'; then VIDEO_MODE=copy; else VIDEO_MODE=x264; fi
     fi
