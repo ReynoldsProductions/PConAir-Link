@@ -13,7 +13,6 @@ export const HB_GRACE_MS = 250;
 export const HB_ALERT_MS = 600;
 export const MAX_ALERTS = 20;
 const ROLE_WORDS = new Set(['primary', 'backup', 'placeholder']);
-const ACTOR_RE = /^[\w .@:+-]{1,64}$/;
 
 export class CommandError extends Error {
   constructor(status, message) {
@@ -239,8 +238,10 @@ export function createRunner({
 
   function actorOf(body) {
     if (body.actor === undefined || body.actor === null) return 'operator';
-    if (typeof body.actor !== 'string' || !ACTOR_RE.test(body.actor)) throw new CommandError(400, '"actor" must be 1-64 plain characters');
-    return body.actor;
+    if (typeof body.actor !== 'string') throw new CommandError(400, '"actor" must be a string');
+    // Free text from the console (user name or "api-key"): keep it log-safe rather than refusing the cut.
+    const clean = body.actor.replace(/[^\w .@:+-]/g, '_').slice(0, 64).trim();
+    return clean || 'operator';
   }
 
   function rejectFrom(effects, codes) {

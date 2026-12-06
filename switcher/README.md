@@ -1,4 +1,144 @@
-# c2c-switcher: failover state machine
+# c2c-switcher
+
+Runs every enabled **encode** pipeline of `pipelines.json`: reads its sources from OME, switches and fails over
+between them, encodes the program and publishes it back into OME as `pgm-<name>`, where `c2c-egress` and the
+program recording pick it up unchanged.
+
+```
+ pipelines.json (ro) ─▶ controller (Node 24, zero deps, src/) ── :8092 API (internal) ◀── console
+                           │  per pipeline: failover.js state machine + timer + admission + persistence
+                           │  Unix socket (HTTP/JSON + NDJSON events)
+                           ▼
+          engine (Python + GStreamer 1.26, engine/src/), one process per pipeline
+   OME tap srt://ovenmediaengine:9998 ─▶ NVDEC ─▶ cudacompositor ─▶ NVENC ─▶ srt://ovenmediaengine:9999 pgm-<name>
+   media:<file> stills/loops, slate / bars / black ─┘
+```
+
+## Controller (`src/`)
+
+| File | What |
+|---|---|
+| `server.js` | entry point: env, capability probe, capacity budget, state file, reconcile loop, API |
+| `manager.js` | reads pipelines.json (mtime poll, like egress), admission, one runner per admitted pipeline, status, commands |
+| `runner.js` | one pipeline: `failover.js` (unchanged), its timer, engine events → failover events, effects → engine, persistence, status |
+| `engine-supervisor.js` | spawns/restarts one engine (backoff 1/2/5/10 s, hang watchdog 5 s), writes its config (0600), attaches to its events |
+| `engine-client.js` | HTTP over the engine's Unix socket |
+| `spec.js` | pipelines.json entry → engine config + failover config (pure) |
+| `capacity.js` / `capacity.json` | encoder choice from probed features, budgets per GPU class, admission (pure) |
+| `capabilities.js` | probe: `nvidia-smi` + short test encodes/decodes (`gst-launch-1.0`) |
+| `state-store.js` | `/state/switcher-state.json`, atomic, coalesced writes |
+| `failover.js`, `failover-config.js` | the pure state machine (lane 1F, see below) |
+
+### Sources
+
+| Reference | Engine source |
+|---|---|
+| `input:<n>` | `srt://ovenmediaengine:9998`, stream id `default/app/<n>` (OME SRT tap, caller; reconnects 250/500/1000 ms) |
+| `pgm:<p>` | the same tap, stream `pgm-<p>` |
+| `media:<file>` | `MEDIA_DIR/<file>`: `png/jpg/…` still (conformed once), `mp4/mov/ts` loop |
+| `bars`, `black`, `slate` | built-in; `slate` (“PLEASE STAND BY”) is the placeholder when `sources.placeholder` is empty or its file is missing |
+
+Every source is decoded and kept warm, so cuts are instant. H.264 and HEVC sources are decoded on the GPU
+(NVDEC) when the pipeline uses NVENC, on the CPU on the software path.
+
+### Health clock (findings 0.2b, gap 1)
+
+The engine sends a heartbeat every 100 ms with each source's frame arrival times (thinned to one per 50 ms) on
+its monotonic clock. The runner maps them onto its own clock and replays them into `failover.js` in time
+order, so a source is lost exactly `lossTimeoutMs` after its last frame **arrived in the engine**. The state
+machine's clock is capped at "last heartbeat + 250 ms": if heartbeats stall, failover pauses and an
+`engine-heartbeat-gap` alert is raised instead of every source looking lost. A frame time is never replayed
+twice. An engine that is silent for 5 s is killed and restarted.
+
+### Admission control
+
+`capacity.json` holds measured limits per GPU class (P6000 from findings 0-ENC: NVENC and NVDEC ~540
+1080p59.94-fps each, budgets 60 % / 70 %). A GPU that isn't listed gets cautious defaults (240 fps, 50 %) and a
+warning. Costs: NVENC = program fps × area, NVDEC = 59.94 per live source (`input:`, `pgm:`, loops), software
+path = 1.5 threads per live source + 1.5 × area for x264, against 75 % of the CPU threads. Running pipelines
+are admitted first, so a new pipeline never evicts a show on air. Env overrides: `MAX_PIPELINES`,
+`MAX_LIVE_SOURCES`, `NVENC_FPS`, `NVDEC_FPS`, `CPU_THREADS`. A refused pipeline shows `state: "error"` with
+the reason in `/status`.
+
+Encoder choice (`encoder` in pipelines.json): `auto` = NVENC when the probe's NVENC + NVDEC + cudacompositor
+tests passed, else software (logged as the emergency path); `nvenc` = refused without a working NVENC;
+`software` = x264/x265.
+
+### Persistence
+
+The failover state (on-air source, preview, lock, manual/auto, roles after a swap) is written to
+`STATE_DIR/switcher-state.json` on every change (not on frames). On start each pipeline is restored with
+`failover.restore` (never cuts) and the engine starts directly on the persisted on-air source. Stopping a
+pipeline (`enabled: false`) forgets its state; an engine-settings change restarts the engine on the same
+source (~2–3 s gap in the program, see "Open items").
+
+## HTTP API (:8092, internal only)
+
+| Method | Path | Body | Result |
+|---|---|---|---|
+| GET | `/status` | | `{ pipelines: { <name>: PipelineStatus }, error }` (docs/PIPELINES_API.md) |
+| GET | `/capabilities` | | probe result + `capacity` budget + per-pipeline encoder choice |
+| GET | `/healthz` | | `{ status: "ok" }` |
+| POST | `/pipelines/:name/cut` | `{ to, actor? }` | `to` = `primary` \| `backup` \| `placeholder` (current roles, after any swap) or a source ref of the pipeline |
+| POST | `/pipelines/:name/preview` | `{ source, actor? }` | role name or source ref |
+| POST | `/pipelines/:name/take` \| `swap` \| `emergency` | `{ actor? }` | |
+| POST | `/pipelines/:name/lock` | `{ locked, actor? }` | |
+
+Success: `200 { ok: true, pipeline: PipelineStatus }`. Errors: `{ error }` with 400 (bad body), 404 (unknown
+pipeline), 409 (not on air, passthrough, source down/unknown, nothing in preview, no backup). Bodies ≤ 4 KB.
+`actor` is free text from the console; it is made log-safe and cut to 64 chars.
+
+## Engine (`engine/src/`)
+
+Productionised from spike 0.2b (`docs/findings/0.2b.md`). Changes against the spike's known gaps:
+
+| Gap | Production |
+|---|---|
+| 1 spurious loss | heartbeat with per-source frame times, own thread (not the GLib loop); controller judges loss from them |
+| 2 cut A/V alignment | cut applied inside the aggregators (`samples-selected`): video on the next output frame (running time T), audio at the first block reaching T with a one-block (10 ms) half-gain crossfade (`cutplan.py`) |
+| 5 H.264 only / fixed sources | decoder chosen from the demuxer's caps (H.264 or HEVC; `cudaconvert` to NV12 for 10-bit). Sources still fixed per process (add/remove on air is a follow-up) |
+| 6 silent → black | `holdLastFrame` (pipelines.json `switcher.holdLastFrame` or `HOLD_LAST_FRAME=1`): sets the compositor pad's `max-last-buffer-repeat` to unlimited (default: 2 frames, then black). Wired, not yet exercised by the exit test |
+| 7 output liveness | the one output (SRT publish to OME) is `live` only while SRT ACKs advance; rebuilt after 4 s without ACKs or 8 s without a connection |
+
+Not done: gap 3 (wait in compressed domain), gap 4 (per-source audio resampling for clock drift).
+
+Control: HTTP on a Unix socket (`RUN_DIR/<pipeline>.sock`, 0600) — `GET /health`, `/status`, `/events`
+(NDJSON), `POST /cut {to, id}` (idempotent by `id`), `POST /sources/<name>/restart`. The config file
+(`RUN_DIR/<pipeline>.json`, 0600) holds the backhaul passphrase; stream id and passphrase are set as element
+properties, never in a pipeline description or log line.
+
+## Run and test
+
+```bash
+npm test                                         # controller unit tests (Node >= 22), 90 % line/function floor
+python3 -m unittest discover -s engine/tests     # engine's pure parts (no GStreamer needed)
+docker build -f switcher/Dockerfile -t c2c-switcher:dev .     # from the repo root
+test/integration/switcher/run.sh                 # Phase 2 exit test on the GPU (OME + 2 studios + switcher + egress)
+ENCODER=software SIZE=720p test/integration/switcher/run.sh
+```
+
+| Env | Default | |
+|---|---|---|
+| `PIPELINES_FILE` | `/data/pipelines.json` | read-only |
+| `STATE_DIR` / `MEDIA_DIR` / `RUN_DIR` | `/state` / `/media` / `/tmp/c2c-switcher` | |
+| `OME_SRT_HOST` / `OME_SRT_PORT` / `OME_SRT_PASSPHRASE` | `ovenmediaengine` / `9999` / – | program publish (backhaul, like c2c-relay) |
+| `SWITCHER_SOURCE_URL_TEMPLATE` | `srt://ovenmediaengine:9998?streamid=default/app/{stream}` | the OME tap |
+| `SWITCHER_PORT`, `RECONCILE_MS` | `8092`, `2000` | |
+| `CAPACITY_FILE`, `MAX_PIPELINES`, `MAX_LIVE_SOURCES`, `NVENC_FPS`, `NVDEC_FPS`, `CPU_THREADS` | | admission |
+| `HOLD_LAST_FRAME` | `0` | default for gap 6 |
+
+## Open items
+
+- Extra renditions (`renditions[1..]`, published as `pgm-<name>__<id>`) are not encoded yet; a warning shows in
+  `/status`. One extra encode branch per rendition off the same compositor (no extra decode).
+- Changing a pipeline's sources/format/encoder restarts its engine (program gap ~2–3 s). Sources can be added
+  on air via compositor request pads (engine `PUT /sources`), not implemented yet.
+- `pgm:` sources work as inputs but there is no cycle-aware start order (lane 2D).
+- Multi-GPU pinning (always GPU 0), per-source audio resampling, compressed-domain A/V wait.
+
+---
+
+## Failover state machine (`src/failover.js`)
 
 Pure, dependency-free state machine for one pipeline's primary / backup / placeholder failover and
 master-control cuts (see `docs/RESTREAM_PLAN.md`, "Failover behaviour"). No I/O, no timers, no clock reads:
@@ -15,7 +155,7 @@ let { state, effects } = init(config, { now });            // effects: [{type:'s
 
 `state` is plain JSON, never mutated; `reduce` returns new objects. Persist whenever `state` changed.
 
-## Config
+### Config
 
 `validateConfig(input, { known? })` returns a frozen config or throws `ConfigError` (`.errors` lists every
 problem). `configFromPipeline(pipelineJsonEntry)` maps a `pipelines.json` entry to the input.
@@ -32,7 +172,7 @@ problem). `configFromPipeline(pipelineJsonEntry)` maps a `pipelines.json` entry 
 
 `known` (optional iterable) makes every referenced source have to be in it.
 
-## Events (`{ type, now, ... }`, `now` required)
+### Events (`{ type, now, ... }`, `now` required)
 
 | type | fields | meaning |
 |---|---|---|
@@ -50,7 +190,7 @@ problem). `configFromPipeline(pipelineJsonEntry)` maps a `pipelines.json` entry 
 Events for unknown sources are ignored. Cuts to unknown or lost sources are rejected with an alert.
 Malformed events throw `TypeError`. `actor` defaults to `'operator'`; automatic cuts use `'auto'`.
 
-## Effects (returned in order)
+### Effects (returned in order)
 
 | type | fields |
 |---|---|
@@ -61,7 +201,7 @@ Malformed events throw `TypeError`. `actor` defaults to `'operator'`; automatic 
 | `lock` | `at, locked, actor` |
 | `preview` | `at, source` (null when cleared) |
 
-## Snapshot and view
+### Snapshot and view
 
 - `serialize(state)` returns a JSON-safe deep copy. `restore(snapshot, now)` returns `{ state, effects }` and
   never cuts: the on-air source is kept, live sources get a fresh grace period, lost ones stay lost. Throws
@@ -71,7 +211,7 @@ Malformed events throw `TypeError`. `actor` defaults to `'operator'`; automatic 
   `role` is `PRIMARY | BACKUP | PLACEHOLDER | MANUAL` (by role of the on-air source). `failoverActive` is true
   when off primary because of failure (not manual, not just after a swap).
 
-## Behaviour notes
+### Behaviour notes
 
 - Lost = no frame for `lossTimeoutMs` (checked on every event, so a late frame after a long gap still counts
   as a loss first). The placeholder is always available.
@@ -79,5 +219,3 @@ Malformed events throw `TypeError`. `actor` defaults to `'operator'`; automatic 
 - `after-stable`: from backup, return to primary; from placeholder, to primary else backup, once healthy
   continuously for `stableSeconds`. Any loss resets that clock. Not after a swap/role edit until the operator cuts.
 - If a configure removes the on-air source from the roles it stays on air, tracked, as MANUAL.
-
-Run `npm test` (Node >= 22; coverage floor 90% lines and functions).

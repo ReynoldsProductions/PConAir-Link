@@ -116,6 +116,45 @@ services:
       - ovenmediaengine
     restart: unless-stopped
 
+  # c2c-switcher (Phase 2): one GStreamer engine per enabled *encode* pipeline. Reads its sources from OME's
+  # SRT tap (:9998, internal), switches/fails over, encodes on the GPU (NVENC) and publishes the program back
+  # into OME as pgm-<name> (provider :9999 with the backhaul passphrase), where c2c-egress and program
+  # recording pick it up. API on :8092 is internal only (the console polls it; no host port).
+  c2c-switcher:
+    build:
+      context: ..
+      dockerfile: switcher/Dockerfile
+    image: c2c-switcher:0.2.0
+    container_name: c2c-switcher
+    environment:
+      - PIPELINES_FILE=/data/pipelines.json
+      - MEDIA_DIR=/media
+      - STATE_DIR=/state
+      - OME_SRT_HOST=ovenmediaengine
+      - OME_SRT_PORT=9999
+      - OME_SRT_PASSPHRASE=${OME_SRT_PASSPHRASE:?set OME_SRT_PASSPHRASE in .env}
+      - SWITCHER_SOURCE_URL_TEMPLATE=${SWITCHER_SOURCE_URL_TEMPLATE:-srt://ovenmediaengine:9998?streamid=default/app/{stream}}
+      # Admission-control overrides (defaults come from switcher/capacity.json + the GPU probe).
+      - MAX_PIPELINES=${SWITCHER_MAX_PIPELINES:-}
+      - MAX_LIVE_SOURCES=${SWITCHER_MAX_LIVE_SOURCES:-}
+      - NVIDIA_VISIBLE_DEVICES=${SWITCHER_GPUS:-all}
+      - NVIDIA_DRIVER_CAPABILITIES=compute,video,utility
+    volumes:
+      - ${C2C_DATA_DIR:-./data}:/data:ro
+      - ${C2C_MEDIA_DIR:-./data/media}:/media:ro
+      # Runtime failover state (on-air source, lock, roles) so a restart comes back without a cut.
+      - ${SWITCHER_STATE_DIR:-./data/switcher}:/state
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu, video, compute, utility]
+    depends_on:
+      - ovenmediaengine
+    restart: unless-stopped
+
 networks:
   egress-out:
     driver: bridge

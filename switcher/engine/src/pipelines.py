@@ -121,7 +121,7 @@ def still_description(cfg, gpu, fmt):
             raise ValueError(f"unknown built-in source {pattern!r}")
         raw = f"video/x-raw,format=I420,width={w},height={h},pixel-aspect-ratio=1/1,framerate=1/1"
         if pattern == "slate":
-            size = max(12, h // 18)
+            size = max(12, h // 24)
             head = (f"videotestsrc num-buffers=1 pattern=solid-color foreground-color=0xff1c2a3a ! {raw} ! "
                     f"textoverlay text={_quote(cfg.get('text', SLATE_TEXT))} font-desc=\"Sans Bold {size}px\" "
                     f"valignment=center halignment=center shaded-background=false ! videoconvert ! {sized}")

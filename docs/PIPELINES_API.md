@@ -119,6 +119,23 @@ stream isn't present in OME.
 } }, "error": null }
 ```
 
+Additive fields (lane 2A; consumers may ignore them): per pipeline `error` (string or null: why it is
+`error`/refused, or a program-publish problem), `autoPaused`, `warnings` (e.g. missing media, extra renditions
+not yet encoded), `roles: { primary, backup, placeholder, extra }` (current, after any swap), `program:
+{ stream, fps, frames, ptsGaps, lastFrameAgeMs, output }`, `engine: { state, pid, restarts, lastExit,
+lastError }`, `lastCut: { from, to, fromRole, toRole, reason, actor, time, engine: { runningTimeNs } }`,
+`alerts` (last 20 failover/engine alerts), `cost` (admission: `liveSources`, `nvencFps`, `nvdecFps`,
+`cpuThreads`); per source `role`, `state` (engine: `connecting` | `live` | `retrying` | `error`) and
+`fastPath`. Disabled encode pipelines report `{ state: "stopped", role: "OFF" }`; refused ones
+`{ state: "error", role: "OFF", error }`; passthrough ones `{ mode: "passthrough", state: "on-air" | "stopped",
+role: "PRIMARY" | "OFF" }`. An omitted `sources.placeholder` is the built-in `slate`.
+
+Commands (`POST /pipelines/:name/{cut,preview,take,swap,lock,emergency}`, bodies `{ to }` / `{ source }` /
+`{}` / `{}` / `{ locked }` / `{}` plus optional `actor`) answer `200 { ok: true, pipeline: <status> }` or
+`{ error }` with 400 / 404 / 409. `GET /capabilities` returns the probe (`gpu`, `gpus`, `nvenc`, `nvdec`,
+`cudaCompositor`, `software`, `cpuThreads`, `errors`), `capacity` (budgets, GPU class, warnings) and
+`pipelines: { <name>: { requested, encoder, reason } }`.
+
 ## Companion variables (lanes 1H, 2G)
 
 Per pipeline `<p>`: `pgm_<p>_state`, `pgm_<p>_role`, `pgm_<p>_onair`, `pgm_<p>_rec`, `pgm_<p>_rec_take`,

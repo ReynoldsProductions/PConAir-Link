@@ -146,9 +146,10 @@ test('autoReturn manual: placeholder stays after primary recovers; operator cut 
   assert.equal(ctx.runner.status().role, 'PLACEHOLDER');
   run(ctx, 12_000, [A]);
   assert.equal(ctx.runner.status().role, 'PLACEHOLDER');
-  ctx.runner.command('cut', { to: 'primary', actor: 'tom' });
+  ctx.runner.command('cut', { to: 'primary', actor: 'tom\n<x>' + 'y'.repeat(80) });
   assert.equal(ctx.runner.status().role, 'PRIMARY');
-  assert.equal(ctx.runner.status().lastCut.actor, 'tom');
+  assert.equal(ctx.runner.status().lastCut.actor, `tom__x_${'y'.repeat(57)}`);
+  ctx.runner.command('lock', { locked: true, actor: '  ' });
 });
 
 test('commands: role names follow the current roles (after swap), errors map to 400/409', () => {
@@ -167,7 +168,7 @@ test('commands: role names follow the current roles (after swap), errors map to 
   const err = (fn) => { try { fn(); } catch (e) { return e; } return null; };
   assert.equal(err(() => ctx.runner.command('cut', {})).status, 400);
   assert.equal(err(() => ctx.runner.command('cut', { to: 'input:nope' })).status, 409);
-  assert.equal(err(() => ctx.runner.command('cut', { to: A, actor: 'x'.repeat(65) })).status, 400);
+  assert.equal(err(() => ctx.runner.command('cut', { to: A, actor: 42 })).status, 400);
   assert.equal(err(() => ctx.runner.command('lock', { locked: 'yes' })).status, 400);
   assert.equal(err(() => ctx.runner.command('cut', [])).status, 400);
   assert.equal(err(() => ctx.runner.command('frobnicate', {})).status, 404);
