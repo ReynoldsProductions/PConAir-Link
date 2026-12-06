@@ -77,7 +77,7 @@ export function createRecordingService({ config, ome, state, inputs, pipelines =
   // Active record for a target. Overridden (passthrough) targets only see their own pgm records, and
   // inputs ignore pgm records, so recording a passthrough doesn't mark its source input as recording.
   const activeFor = (records, target) =>
-    target.override ? activeRecordFor(programRecords(records, target.name), target.stream) : activeRecordFor(inputRecords(records), target.stream);
+    target.override ? activeRecordFor(programRecords(records, target.name), target.stream) : activeRecordFor(target.kind === 'pgm' ? records : inputRecords(records), target.stream);
 
   const clipFor = (s, key) => sanitizeName(s.clips[key]) || 'untitled';
   const nextTakeFor = (s, key, clip = clipFor(s, key)) =>
