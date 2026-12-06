@@ -29,7 +29,7 @@ function inputOptions(sourceUrl) {
   const common = ['-analyzeduration', '2000000', '-probesize', '5000000', '-fflags', '+genpts'];
   const scheme = sourceUrl.slice(0, sourceUrl.indexOf(':')).toLowerCase();
   if (scheme === 'http' || scheme === 'https') {
-    return [...common, '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_at_eof', '1', '-reconnect_delay_max', '5', '-rw_timeout', String(HTTP_RW_TIMEOUT_US)];
+    return [...common, '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5', '-rw_timeout', String(HTTP_RW_TIMEOUT_US)];
   }
   if (scheme === 'rtsp') return [...common, '-rtsp_transport', 'tcp'];
   if (scheme === 'srt') return [...common, '-rw_timeout', String(SRT_RW_TIMEOUT_US)];

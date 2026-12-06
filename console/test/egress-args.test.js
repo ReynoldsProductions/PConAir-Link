@@ -38,6 +38,7 @@ test('input options depend on the source scheme', () => {
   assert.equal(opt(http, '-reconnect'), '1');
   assert.ok(http.includes('-reconnect_streamed') && http.includes('-reconnect_delay_max'));
   assert.ok(http.includes('-rw_timeout'));
+  assert.ok(!http.includes('-reconnect_at_eof'), 'at_eof loops against OME LL-HLS and never produces output');
   const rtsp = buildEgressArgs(slots.rtmp, { sourceUrl: 'rtsp://mtx:8554/pgm-main' });
   assert.equal(opt(rtsp, '-rtsp_transport'), 'tcp');
   assert.ok(!rtsp.includes('-reconnect'));
