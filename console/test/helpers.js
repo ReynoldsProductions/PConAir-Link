@@ -77,7 +77,9 @@ export async function startTestApp({ clock, listRecordings = async () => [], rel
   const del = send('DELETE');
   const close = async () => {
     server.close();
-    await rm(dir, { recursive: true, force: true });
+    server.closeAllConnections?.();
+    await audit.flush(); // an audit write still in flight would recreate files while rm runs (ENOTEMPTY)
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
   };
   return { base, users, audit, media, get, post, put, del, pipelines, close, ome, state, inputs, recDir, dir };
 }
