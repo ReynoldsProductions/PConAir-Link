@@ -1,0 +1,93 @@
+// Who may call what. This table is the single source of truth for authorization: every /api route
+// has an entry, and a request that matches no entry is refused (default deny). The table also says
+// what to audit (`action`) and what to snapshot before/after (`snap`).
+//
+// role: minimum role ('operator' < 'admin'). key: true when the Bearer API key (Companion) may use it;
+// the API key acts as an operator restricted to key:true routes. detail: include the request body in the audit line.
+
+export const RANK = Object.freeze({ operator: 1, admin: 2 });
+
+const N = '([^/]+)'; // one path segment
+const R = (path) => new RegExp(`^${path}$`);
+const GET = ['GET'];
+const POST = ['POST'];
+
+export const ROUTES = Object.freeze([
+  // Read-only status (Companion polls these).
+  { id: 'status', methods: GET, re: R('/api/status'), role: 'operator', key: true },
+  { id: 'inputs.list', methods: GET, re: R('/api/inputs'), role: 'operator', key: true },
+  { id: 'state', methods: GET, re: R('/api/state'), role: 'operator', key: true },
+  { id: 'recordings.list', methods: GET, re: R('/api/recordings'), role: 'operator', key: true },
+  { id: 'pipelines.list', methods: GET, re: R('/api/pipelines'), role: 'operator', key: true },
+  { id: 'pipelines.formats', methods: GET, re: R('/api/pipelines/formats'), role: 'operator', key: true },
+
+  // Operator controls: start/stop, cut, take, record.
+  { id: 'shoot', methods: POST, re: R('/api/shoot'), role: 'operator', key: true, action: 'shoot.set', detail: true },
+  { id: 'recordings.clear', methods: POST, re: R('/api/recordings/clear'), role: 'operator', key: true, action: 'recordings.clear' },
+  { id: 'record.start-all', methods: POST, re: R('/api/record/start-all'), role: 'operator', key: true, action: 'record.start-all' },
+  { id: 'record.stop-all', methods: POST, re: R('/api/record/stop-all'), role: 'operator', key: true, action: 'record.stop-all' },
+  { id: 'input.record', methods: POST, re: R(`/api/inputs/${N}/record/(start|stop|toggle)`), role: 'operator', key: true, action: 'record.input', detail: true },
+  { id: 'input.clip', methods: POST, re: R(`/api/inputs/${N}/clip`), role: 'operator', key: true, action: 'input.clip', detail: true },
+  { id: 'input.take', methods: POST, re: R(`/api/inputs/${N}/take`), role: 'operator', key: true, action: 'input.take', detail: true },
+  { id: 'input.listener', methods: POST, re: R(`/api/inputs/${N}/listener`), role: 'operator', key: true, action: 'input.listener', detail: true },
+  { id: 'pipeline.power', methods: POST, re: R(`/api/pipelines/${N}/(start|stop)`), role: 'operator', key: true, action: 'pipeline.power', snap: 'pipeline', detail: true },
+  { id: 'pipeline.output', methods: POST, re: R(`/api/pipelines/${N}/outputs/([^/]+)/(start|stop)`), role: 'operator', key: true, action: 'pipeline.output', snap: 'pipeline' },
+  { id: 'pipeline.record', methods: POST, re: R(`/api/pipelines/${N}/record/(start|stop)`), role: 'operator', key: true, action: 'record.pipeline', detail: true },
+  { id: 'pipeline.control', methods: POST, re: R(`/api/pipelines/${N}/(cut|preview|take|swap|lock|emergency)`), role: 'operator', key: true, action: 'switcher.control', detail: true },
+
+  // Admin: pipeline / output / input configuration, stream keys, media, users, audit.
+  { id: 'pipeline.create', methods: POST, re: R('/api/pipelines'), role: 'admin', action: 'pipeline.create', snap: 'pipeline', nameFromBody: true },
+  { id: 'pipeline.update', methods: ['PUT'], re: R(`/api/pipelines/${N}`), role: 'admin', action: 'pipeline.update', snap: 'pipeline' },
+  { id: 'pipeline.delete', methods: ['DELETE'], re: R(`/api/pipelines/${N}`), role: 'admin', action: 'pipeline.delete', snap: 'pipeline' },
+  { id: 'config.inputs.list', methods: GET, re: R('/api/config/inputs'), role: 'admin' },
+  { id: 'config.input.create', methods: POST, re: R('/api/config/inputs'), role: 'admin', action: 'input.create', snap: 'input', nameFromBody: true },
+  { id: 'config.input.update', methods: POST, re: R(`/api/config/inputs/${N}`), role: 'admin', action: 'input.update', snap: 'input' },
+  { id: 'config.input.delete', methods: POST, re: R(`/api/config/inputs/${N}/delete`), role: 'admin', action: 'input.delete', snap: 'input' },
+  { id: 'config.input.passphrase', methods: POST, re: R(`/api/config/inputs/${N}/regenerate-passphrase`), role: 'admin', action: 'input.regenerate-passphrase', snap: 'input' },
+  { id: 'media.list', methods: GET, re: R('/api/media'), role: 'admin' },
+  { id: 'media.image', methods: GET, re: R(`/api/media/${N}(/thumb)?`), role: 'admin' },
+  { id: 'media.upload', methods: POST, re: R('/api/media'), role: 'admin', action: 'media.upload' },
+  { id: 'media.delete', methods: ['DELETE'], re: R(`/api/media/${N}`), role: 'admin', action: 'media.delete' },
+  { id: 'audit.read', methods: GET, re: R('/api/audit'), role: 'admin' },
+  { id: 'users.list', methods: GET, re: R('/api/users'), role: 'admin' },
+  { id: 'users.create', methods: POST, re: R('/api/users'), role: 'admin', action: 'user.create', snap: 'user', nameFromBody: true },
+  { id: 'users.update', methods: ['PUT'], re: R(`/api/users/${N}`), role: 'admin', action: 'user.update', snap: 'user' },
+  { id: 'users.delete', methods: ['DELETE'], re: R(`/api/users/${N}`), role: 'admin', action: 'user.delete', snap: 'user' },
+
+  // Any signed-in person: who am I, change my own password.
+  { id: 'me', methods: GET, re: R('/api/me'), role: 'operator', key: true },
+  { id: 'me.password', methods: POST, re: R('/api/me/password'), role: 'operator', action: 'user.password', snap: 'self' },
+]);
+
+// The relay sync token is handled before this table (it may read exactly one route).
+export function matchRoute(method, pathname) {
+  for (const route of ROUTES) {
+    if (!route.methods.includes(method)) continue;
+    const m = route.re.exec(pathname);
+    if (m) return { route, match: m };
+  }
+  return null;
+}
+
+export const pathKnown = (pathname) => ROUTES.some((r) => r.re.test(pathname));
+
+// What to write to the audit log for a matched route: { action, target, detail? }. `body` is the parsed request body.
+export function describe(route, match, body = {}) {
+  const seg = match[1] ? decodeURIComponent(match[1]) : undefined;
+  const target = seg ?? (route.nameFromBody && typeof body.name === 'string' ? body.name : undefined);
+  switch (route.id) {
+    case 'pipeline.power': return { action: `pipeline.${match[2]}`, target, detail: body.confirm ? { confirm: true } : undefined };
+    case 'pipeline.output': return { action: `output.${match[3]}`, target, detail: { slot: decodeURIComponent(match[2]) } };
+    case 'pipeline.record': return { action: `record.${match[2]}`, target, detail: { kind: 'pgm', ...(body.clip ? { clip: body.clip } : {}) } };
+    case 'input.record': return { action: `record.${match[2]}`, target, detail: { kind: 'input', ...(body.clip ? { clip: body.clip } : {}) } };
+    case 'pipeline.control': return { action: `switcher.${match[2]}`, target, detail: body };
+    default: return { action: route.action, target, detail: route.detail ? body : undefined };
+  }
+}
+
+// Pure decision: { ok: true } or { ok: false, status, error }. `principal` is { kind, role }.
+export function authorize(principal, route) {
+  if (principal.kind === 'bearer' && !route.key) return { ok: false, status: 403, error: 'API key may not use this route' };
+  if ((RANK[principal.role] ?? 0) < RANK[route.role]) return { ok: false, status: 403, error: `requires the ${route.role} role` };
+  return { ok: true };
+}

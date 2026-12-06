@@ -86,6 +86,8 @@ const child = spawn(process.execPath, [join(root, 'console', 'src', 'server.js')
     STATE_FILE: join(dir, 'state.json'),
     INPUTS_FILE: join(dir, 'inputs.json'),
     PIPELINES_FILE: join(dir, 'pipelines.json'),
+    USERS_FILE: join(dir, 'users.json'),
+    AUDIT_FILE: join(dir, 'audit', 'audit.jsonl'),
     INPUTS: 'cam1:8897,cam2:8898',
     MEDIA_DIR: join(dir, 'media'),
     // The runner may not have ffmpeg: a stand-in ffprobe reads the PNG header; thumbnails fall back to the image.

@@ -167,3 +167,6 @@ dialog.drawer[open] { display: flex; }
 .sw-actions button:disabled { cursor: not-allowed; }
 .sw-actions .sw-emergency { font-weight: 700; margin-left: auto; }
 .sw-note { min-height: 1em; }
+
+/* Operators never see admin-only controls (the server refuses them anyway: access.js). */
+body[data-role="operator"] [data-admin] { display: none !important; }

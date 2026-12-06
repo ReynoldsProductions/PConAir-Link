@@ -62,7 +62,7 @@ status field.
 
 ## Console HTTP API (lane 1A)
 
-All under the existing auth; mutating routes are rate-limited and audited like the input routes. JSON
+All under the role model in [SECURITY.md](SECURITY.md): reads, start/stop, outputs start/stop, record and switcher control need `operator` (the API key may too); create/edit/delete need `admin`. Mutating routes are rate-limited and written to the audit log. JSON
 bodies stay under the 4 KB limit.
 
 | Method | Path | Body / result |

@@ -1,0 +1,154 @@
+// Table-driven authorization: every route in access.js is called as every kind of caller and must land on
+// the role it declares. A route without an entry is refused, and a new /api string in the source that the
+// table doesn't know about fails the source scan below.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile, readdir } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { join, dirname } from 'node:path';
+import { ROUTES, matchRoute, authorize, describe, pathKnown } from '../src/access.js';
+import { startTestApp, AUTH, OP_AUTH, API_KEY } from './helpers.js';
+
+// One concrete request per route id. Adding a route to ROUTES without adding it here fails the first test.
+const SAMPLES = {
+  status: ['GET', '/api/status'],
+  'inputs.list': ['GET', '/api/inputs'],
+  state: ['GET', '/api/state'],
+  'recordings.list': ['GET', '/api/recordings'],
+  'pipelines.list': ['GET', '/api/pipelines'],
+  'pipelines.formats': ['GET', '/api/pipelines/formats'],
+  shoot: ['POST', '/api/shoot', { shoot: 'Day2' }],
+  'recordings.clear': ['POST', '/api/recordings/clear'],
+  'record.start-all': ['POST', '/api/record/start-all'],
+  'record.stop-all': ['POST', '/api/record/stop-all'],
+  'input.record': ['POST', '/api/inputs/cam1/record/stop'],
+  'input.clip': ['POST', '/api/inputs/cam1/clip', { clip: 'Intro' }],
+  'input.take': ['POST', '/api/inputs/cam1/take', { next: 2 }],
+  'input.listener': ['POST', '/api/inputs/nope/listener', { enabled: true }],
+  'pipeline.power': ['POST', '/api/pipelines/nope/start'],
+  'pipeline.output': ['POST', '/api/pipelines/nope/outputs/primary/start'],
+  'pipeline.record': ['POST', '/api/pipelines/nope/record/stop'],
+  'pipeline.control': ['POST', '/api/pipelines/nope/cut', { to: 'backup' }],
+  'pipeline.create': ['POST', '/api/pipelines', {}],
+  'pipeline.update': ['PUT', '/api/pipelines/nope', {}],
+  'pipeline.delete': ['DELETE', '/api/pipelines/nope'],
+  'config.inputs.list': ['GET', '/api/config/inputs'],
+  'config.input.create': ['POST', '/api/config/inputs', {}],
+  'config.input.update': ['POST', '/api/config/inputs/nope', {}],
+  'config.input.delete': ['POST', '/api/config/inputs/nope/delete'],
+  'config.input.passphrase': ['POST', '/api/config/inputs/nope/regenerate-passphrase'],
+  'media.list': ['GET', '/api/media'],
+  'media.image': ['GET', '/api/media/nope/thumb'],
+  'media.upload': ['POST', '/api/media'],
+  'media.delete': ['DELETE', '/api/media/nope'],
+  'audit.read': ['GET', '/api/audit'],
+  'users.list': ['GET', '/api/users'],
+  'users.create': ['POST', '/api/users', {}],
+  'users.update': ['PUT', '/api/users/ghost', { role: 'admin' }],
+  'users.delete': ['DELETE', '/api/users/ghost'],
+  me: ['GET', '/api/me'],
+  'me.password': ['POST', '/api/me/password', {}],
+};
+
+const CALLERS = {
+  anonymous: null,
+  operator: OP_AUTH,
+  admin: AUTH,
+  apikey: `Bearer ${API_KEY}`,
+};
+
+const refused = (status, text) => status === 401 || (status === 403 && /requires the|API key may not use/.test(text));
+
+test('every route has a sample, and ids are unique', () => {
+  const ids = ROUTES.map((r) => r.id);
+  assert.equal(new Set(ids).size, ids.length, 'duplicate route id');
+  assert.deepEqual(ids.filter((id) => !SAMPLES[id]), [], 'route without a sample: add it to SAMPLES');
+  assert.deepEqual(Object.keys(SAMPLES).filter((id) => !ids.includes(id)), [], 'sample for a route that no longer exists');
+  for (const r of ROUTES) {
+    assert.ok(['operator', 'admin'].includes(r.role), `${r.id}: bad role`);
+    if (r.methods.some((m) => m !== 'GET')) assert.ok(r.action || ['audit.read'].includes(r.id) || r.id === 'me', `${r.id}: a mutating route needs an audit action`);
+    assert.ok(!(r.key && r.role === 'admin'), `${r.id}: the API key must never reach an admin route`);
+  }
+});
+
+test('each sample is matched by exactly its own route', () => {
+  for (const [id, [method, path]] of Object.entries(SAMPLES)) {
+    assert.equal(matchRoute(method, path)?.route.id, id, `${method} ${path}`);
+  }
+});
+
+test('source scan: every /api path in the routing code belongs to the table', async () => {
+  const src = join(dirname(fileURLToPath(import.meta.url)), '..', 'src');
+  const files = ['app.js', ...(await readdir(join(src, 'routes'))).map((f) => `routes/${f}`)];
+  const known = ROUTES.map((r) => r.re.source.replace(/\\\//g, '/'));
+  const SYNC_ONLY = ['/api/relay/inputs'];
+  const missing = [];
+  for (const f of files) {
+    for (const token of (await readFile(join(src, f), 'utf8')).match(/\/api\/[A-Za-z0-9_\-/]+/g) ?? []) {
+      const t = token.replace(/\/$/, '');
+      if (SYNC_ONLY.includes(t) || known.some((k) => k.includes(t))) continue;
+      missing.push(`${f}: ${token}`);
+    }
+  }
+  assert.deepEqual(missing, [], 'route path not covered by access.js ROUTES');
+});
+
+test('authorize: role order, API key restriction, unknown roles', () => {
+  const key = ROUTES.find((r) => r.id === 'status');
+  const adminOnly = ROUTES.find((r) => r.id === 'users.list');
+  assert.equal(authorize({ kind: 'basic', role: 'operator' }, key).ok, true);
+  assert.equal(authorize({ kind: 'basic', role: 'operator' }, adminOnly).status, 403);
+  assert.equal(authorize({ kind: 'basic', role: 'admin' }, adminOnly).ok, true);
+  assert.equal(authorize({ kind: 'bearer', role: 'operator' }, key).ok, true);
+  assert.equal(authorize({ kind: 'bearer', role: 'admin' }, ROUTES.find((r) => r.id === 'media.list')).ok, false);
+  assert.equal(authorize({ kind: 'basic', role: 'guest' }, key).ok, false);
+  assert.equal(authorize({ kind: 'basic', role: null }, key).ok, false);
+});
+
+test('describe: audit action names and targets', () => {
+  const of = (method, path, body) => { const { route, match } = matchRoute(method, path); return describe(route, match, body); };
+  assert.deepEqual(of('POST', '/api/pipelines/main/cut', { to: 'backup' }), { action: 'switcher.cut', target: 'main', detail: { to: 'backup' } });
+  assert.equal(of('POST', '/api/pipelines/main/start', { confirm: true }).action, 'pipeline.start');
+  assert.deepEqual(of('POST', '/api/pipelines/main/outputs/primary/stop', {}), { action: 'output.stop', target: 'main', detail: { slot: 'primary' } });
+  assert.deepEqual(of('POST', '/api/pipelines/main/record/start', { clip: 'A' }).detail, { kind: 'pgm', clip: 'A' });
+  assert.deepEqual(of('POST', '/api/inputs/cam%201/record/toggle', {}), { action: 'record.toggle', target: 'cam 1', detail: { kind: 'input' } });
+  assert.equal(of('POST', '/api/pipelines', { name: 'new' }).target, 'new');
+  assert.equal(of('POST', '/api/pipelines', { name: 5 }).target, undefined);
+  assert.equal(of('POST', '/api/shoot', { shoot: 'x' }).detail.shoot, 'x');
+  assert.equal(of('POST', '/api/recordings/clear').detail, undefined);
+  assert.equal(pathKnown('/api/pipelines/x/start'), true);
+  assert.equal(pathKnown('/api/nothing'), false);
+});
+
+test('every route, every caller: lands on the declared role', async () => {
+  const t = await startTestApp();
+  try {
+    for (const route of ROUTES) {
+      const [method, path, body] = SAMPLES[route.id];
+      for (const [who, auth] of Object.entries(CALLERS)) {
+        const headers = { 'X-C2C-Request': '1', 'Content-Type': 'application/json', ...(auth ? { Authorization: auth } : {}) };
+        const res = await fetch(t.base + path, { method, headers, body: method === 'GET' || method === 'DELETE' || body === undefined ? undefined : JSON.stringify(body) });
+        const text = await res.text();
+        const allowed = who === 'admin' || (route.role === 'operator' && (who === 'operator' || (who === 'apikey' && route.key)));
+        const label = `${who} ${method} ${path} -> ${res.status} ${text.slice(0, 80)}`;
+        if (who === 'anonymous') assert.equal(res.status, 401, label);
+        else if (allowed) assert.ok(!refused(res.status, text), label);
+        else assert.ok(res.status === 403 && refused(res.status, text), label);
+      }
+    }
+  } finally {
+    await t.close();
+  }
+});
+
+test('an /api path with no table entry is refused for everyone, even admin', async () => {
+  const t = await startTestApp();
+  try {
+    for (const [method, path] of [['GET', '/api/secret-new-route'], ['POST', '/api/inputs/cam1/new-action'], ['GET', '/api/users/ghost'], ['PATCH', '/api/pipelines']]) {
+      const res = await fetch(t.base + path, { method, headers: { Authorization: AUTH, 'X-C2C-Request': '1' } });
+      assert.ok([404, 405].includes(res.status), `${method} ${path} -> ${res.status}`);
+    }
+  } finally {
+    await t.close();
+  }
+});

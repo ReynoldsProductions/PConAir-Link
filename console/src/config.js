@@ -29,6 +29,13 @@ function required(env, key) {
   return value;
 }
 
+function positive(raw, fallback, name) {
+  if (raw === undefined || raw === '') return fallback;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1) throw new ConfigError(`${name} must be a positive integer`);
+  return n;
+}
+
 export function loadConfig(env = process.env) {
   const password = required(env, 'CONSOLE_PASSWORD');
   if (password.length < 12) throw new ConfigError('CONSOLE_PASSWORD must be at least 12 characters');
@@ -76,6 +83,12 @@ export function loadConfig(env = process.env) {
     mediaDir: env.MEDIA_DIR || '/media',
     ffprobeBin: env.FFPROBE_BIN || 'ffprobe',
     ffmpegBin: env.FFMPEG_BIN || 'ffmpeg',
+    usersFile: env.USERS_FILE || '/data/users.json',
+    // Set RESET_ADMIN=1 once to re-apply CONSOLE_PASSWORD to the CONSOLE_USER account (lost-password recovery).
+    resetAdmin: ['1', 'true'].includes(String(env.RESET_ADMIN ?? '').toLowerCase()),
+    auditFile: env.AUDIT_FILE || '/data/audit/audit.jsonl',
+    auditMaxBytes: positive(env.AUDIT_MAX_BYTES, 5 * 1024 * 1024, 'AUDIT_MAX_BYTES'),
+    auditKeep: positive(env.AUDIT_KEEP, 5, 'AUDIT_KEEP'),
     pipelinesFile: env.PIPELINES_FILE || '/data/pipelines.json',
     egressPortMin,
     egressPortMax,

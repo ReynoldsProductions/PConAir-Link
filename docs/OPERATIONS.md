@@ -82,7 +82,7 @@ Use `docker compose up -d` (not `restart`) after editing `.env` so the container
 
 ## Access control
 
-- **People** use HTTP Basic (`engineer` / `C2C_CONSOLE_PASSWORD`). **Companion** uses the Bearer `C2C_API_KEY`.
+- **People** use HTTP Basic with a personal account (roles `operator` and `admin`, see [SECURITY.md](SECURITY.md)). The first start turns `engineer` / `C2C_CONSOLE_PASSWORD` into the initial admin. **Companion** uses the Bearer `C2C_API_KEY` (an operator limited to the Companion routes).
 - The API key is limited to status and record control: every `/api/config/*` route (input registry, which returns
   the camera SRT passphrases) answers 403 to it. Manage inputs from the browser.
 - **Relay sync token (DMZ host):** `C2C_SYNC_TOKEN` is a third credential, read-only and single-purpose: it opens
