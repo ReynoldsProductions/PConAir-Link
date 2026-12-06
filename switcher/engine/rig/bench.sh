@@ -2,7 +2,8 @@
 # Resource benchmark for spike 0.2b: N live 1080p sources (SRT, looped studio files) + 1 program encode.
 #   rig/bench.sh <n-sources> <nvenc|software> <out-dir> [mix]
 # mix = "same" (all studio A, 1080p59.94 = pipeline format, the no-conversion case) or "mixed"
-# (odd sources are studio B, 1080p50 -> frame-rate conform). Needs the rig network (compose up) and
+# (odd sources are studio B, 1080p50 -> frame-rate conform), "720" (scale up) or "4k" (2160p29.97, scale
+# down). Needs the rig network (compose up) and
 # MEDIA_DIR. Samples nvidia-smi dmon and docker stats for 60 s after a 20 s warm-up.
 set -euo pipefail
 N=${1:?n}; ENC=${2:?encoder}; OUT=${3:?out}; MIX=${4:-same}
@@ -31,8 +32,12 @@ docker run -d --name wt-02b-bench --network $NET --runtime nvidia -e NVIDIA_VISI
   -v "$RIG/../src:/app/src:ro" wt-02b-engine:dev --config /config/engine.json >/dev/null
 sleep 3
 for i in $(seq 1 "$N"); do
-  SRC=/media/studio-a.ts
-  if [ "$MIX" = mixed ] && [ $((i % 2)) -eq 0 ]; then SRC=/media/studio-b.ts; fi
+  case "$MIX" in
+    mixed) SRC=/media/studio-a.ts; [ $((i % 2)) -eq 0 ] && SRC=/media/studio-b.ts ;;
+    720) SRC=/media/studio-a-720.ts ;;      # 720p59.94 -> scaled to 1080p in the compositor
+    4k) SRC=/media/studio-a-2160p30.ts ;;   # 2160p29.97 -> scaled down + frame-rate conform
+    *) SRC=/media/studio-a.ts ;;
+  esac
   docker run -d --name "wt-02b-benchstudio-$i" --network $NET -v "$RIG/studio.sh:/rig/studio.sh:ro" \
     -v "$MEDIA_DIR:/media:ro" -e SRC_FILE=$SRC -e "OUT=srt://wt-02b-bench:$((9000 + i))?mode=caller&latency=120000" \
     --entrypoint sh linuxserver/ffmpeg:latest /rig/studio.sh >/dev/null

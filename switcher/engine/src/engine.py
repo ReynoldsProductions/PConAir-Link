@@ -8,6 +8,7 @@ to this process over a small HTTP API (see control.py and switcher/engine/README
 import argparse
 import json
 import logging
+import queue
 import signal
 import sys
 import threading
@@ -29,19 +30,36 @@ HEARTBEAT_MS = 100
 
 
 class EventBus:
-    """NDJSON events to stdout and to every /events subscriber."""
+    """NDJSON events to every /events subscriber and (minus the 'frames' heartbeat) to stdout.
+
+    stdout goes through a bounded queue and its own thread: in the soak a stalled docker log driver
+    blocked print() in the main loop for > 1 s, the heartbeat stopped, and the controller declared
+    both studios lost. Event delivery must never wait on logging.
+    """
 
     def __init__(self) -> None:
         self._subs = []
         self._lock = threading.Lock()
+        self._stdout = queue.Queue(maxsize=10000)
+        threading.Thread(target=self._drain, daemon=True, name="stdout").start()
+
+    def _drain(self) -> None:
+        while True:
+            line = self._stdout.get()
+            sys.stdout.write(line + "\n")
+            sys.stdout.flush()
 
     def emit(self, event: dict) -> None:
         line = json.dumps({"t": int(mono_ms()), **event}, separators=(",", ":"))
-        sys.stdout.write(line + "\n")
         with self._lock:
             subs = list(self._subs)
         for sub in subs:
             sub(line)
+        if event.get("type") != "frames":
+            try:
+                self._stdout.put_nowait(line)
+            except queue.Full:
+                pass
 
     def subscribe(self, fn) -> None:
         with self._lock:

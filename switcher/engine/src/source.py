@@ -16,7 +16,7 @@ from retimer import Retimer
 
 log = logging.getLogger("source")
 
-BACKOFF_MS = (250, 500, 1000, 2000, 4000)
+BACKOFF_MS = (250, 500, 1000)   # cap 1 s: OME tap rejects missing streams at once (findings 0.1)
 STALL_RESTART_MS = 3000          # live source that delivered frames and then went silent
 CONNECT_RESTART_MS = 10000       # caller that never got a frame (listener waits forever)
 COPY_FLAGS = (Gst.BufferCopyFlags.FLAGS | Gst.BufferCopyFlags.TIMESTAMPS
