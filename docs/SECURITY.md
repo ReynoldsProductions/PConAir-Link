@@ -89,8 +89,16 @@ view of what was on air, so it covers cuts made by Companion, failover and opera
 Redaction reuses `redact()` plus key-name masking, and secrets known from the stored pipeline are scrubbed by value. The log is append-only
 by convention (the console never rewrites it); it is not tamper-evident against someone with write access to the volume.
 
+## Client address and proxies
+
+The address used for lockouts and the audit log is the TCP peer address. `X-Forwarded-For` (rightmost entry) and `X-Forwarded-Proto` are honoured **only when `TRUST_PROXY=1` and the TCP peer is listed
+in `C2C_TRUSTED_PROXIES`** (comma list of IPs, IPv4/IPv6 CIDRs and/or host names, e.g. `c2c-proxy` in compose). Host names are resolved at start and every 30 s, so a recreated proxy container keeps working.
+A client that connects to the console directly (for example Companion on the published plain-HTTP port) is an ordinary peer: its forwarded headers are ignored, so it cannot rotate its address to dodge the
+login lockout or spoof the audit log. `TRUST_PROXY=1` with an empty list trusts nobody and the console logs an error at start.
+
 ## Rate limiting
 
 Every non-GET API call counts against a per-caller limit (120 per minute per user or API key, then 20 s lockout with `Retry-After`),
 implemented with `throttle.js`. Failed logins are limited per client address as before (8 failures in 10 minutes locks that address for 5).
+Failed logins are also limited **per account name** (20 failures in 10 minutes locks that account for 5 minutes, even for the right password), so a guess spread over many addresses against one account is slowed; the cost is that someone can lock a known account out for 5 minutes, which is audited as `login.lockout`.
 Uploads keep their own limiter (10 per minute, 2 at once) and are admin-only; the size limit is enforced while streaming.

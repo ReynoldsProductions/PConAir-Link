@@ -36,7 +36,9 @@ async function checkPassword(record, password) {
   return expected.length === actual.length && timingSafeEqual(expected, actual);
 }
 
-function validatePassword(password) {
+// `legacy`: the environment password of an existing deployment is accepted at any length so an upgrade never fails on it.
+function validatePassword(password, { legacy = false } = {}) {
+  if (legacy && typeof password === 'string' && password.length > 0 && password.length < MIN_PASSWORD) return;
   if (typeof password !== 'string' || password.length < MIN_PASSWORD) throw new UserError(`password must be at least ${MIN_PASSWORD} characters`);
   if (password.length > MAX_PASSWORD) throw new UserError(`password must be at most ${MAX_PASSWORD} characters`);
 }
@@ -95,9 +97,9 @@ export function createUsersStore(path, { clock = () => new Date(), log = console
   const need = (cur, name) => cur.find((u) => u.name === name) ?? (() => { throw unknownUser(name); })();
   const adminCount = (list) => list.filter((u) => u.role === 'admin').length;
 
-  async function create({ name, password, role }) {
+  async function create({ name, password, role }, opts) {
     validateName(name);
-    validatePassword(password);
+    validatePassword(password, opts);
     validateRole(role);
     const record = { name, role, ...(await hashPassword(password)), createdAt: clock().toISOString() };
     await mutate((cur) => {
@@ -107,8 +109,8 @@ export function createUsersStore(path, { clock = () => new Date(), log = console
     return view(record);
   }
 
-  async function setPassword(name, password) {
-    validatePassword(password);
+  async function setPassword(name, password, opts) {
+    validatePassword(password, opts);
     const creds = await hashPassword(password);
     await mutate((cur) => {
       need(cur, name);
@@ -137,18 +139,24 @@ export function createUsersStore(path, { clock = () => new Date(), log = console
     });
   }
 
+  const warnIfShort = (name, password) => {
+    if (password.length < MIN_PASSWORD) log.error(`[users] the password of "${name}" is shorter than ${MIN_PASSWORD} characters: change it now (POST /api/me/password); new passwords must be at least ${MIN_PASSWORD}`);
+  };
+
   // First run: seeds the admin from the environment. RESET_ADMIN=1: re-applies the environment password.
   // Otherwise the stored password wins and a stale environment value is only reported.
   async function ensureAdmin({ name, password, reset = false }) {
     const existing = find(name);
     if (!existing && users.length === 0) {
-      await create({ name, password, role: 'admin' });
+      await create({ name, password, role: 'admin' }, { legacy: true });
       log.info(`[users] created initial admin "${name}" from CONSOLE_PASSWORD`);
+      warnIfShort(name, password);
       return 'seeded';
     }
     if (existing && reset) {
-      await setPassword(name, password);
+      await setPassword(name, password, { legacy: true });
       await setRole(name, 'admin');
+      warnIfShort(name, password);
       log.info(`[users] reset password of "${name}" from CONSOLE_PASSWORD (RESET_ADMIN=1)`);
       return 'reset';
     }

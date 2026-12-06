@@ -1,6 +1,8 @@
 // Loads and validates runtime configuration from environment variables.
 // Fails fast with a clear message: a misconfigured console must not start.
 
+import { parseTrustedList } from './proxy-trust.js';
+
 const NAME_RE = /^[A-Za-z0-9_-]{1,32}$/;
 
 export class ConfigError extends Error {}
@@ -34,6 +36,14 @@ function positive(raw, fallback, name) {
   const n = Number(raw);
   if (!Number.isInteger(n) || n < 1) throw new ConfigError(`${name} must be a positive integer`);
   return n;
+}
+
+function trustedProxies(raw) {
+  try {
+    return parseTrustedList(raw);
+  } catch (err) {
+    throw new ConfigError(err.message);
+  }
 }
 
 export function loadConfig(env = process.env) {
@@ -101,6 +111,8 @@ export function loadConfig(env = process.env) {
     // Optional allowlist of client addresses the sync token may be used from (the relay host).
     syncAllowedIps: Object.freeze((env.SYNC_ALLOWED_IPS || '').split(',').map((a) => a.trim()).filter(Boolean)),
     // Set to 1 only when the console sits behind your own reverse proxy (see docs/OPERATIONS.md).
+    // Peers allowed to set X-Forwarded-For / -Proto when TRUST_PROXY=1: IPs, CIDRs or host names (compose: c2c-proxy).
+    trustedProxies: Object.freeze(trustedProxies(env.C2C_TRUSTED_PROXIES)),
     trustProxy: ['1', 'true'].includes(String(env.TRUST_PROXY ?? '').toLowerCase()),
     staleAfterMs: Number(env.STALE_AFTER_MS ?? 5000),
   });

@@ -3,7 +3,8 @@
 
 import { readFile } from 'node:fs/promises';
 import { join, extname } from 'node:path';
-import { createAuthenticator } from './auth.js';
+import { createAuthenticator, parseBasic } from './auth.js';
+import { createTrustMatcher } from './proxy-trust.js';
 import { HttpError } from './recording.js';
 import { UserError } from './users.js';
 import { matchRoute, pathKnown, authorize, describe } from './access.js';
@@ -80,16 +81,18 @@ const cameraSettings = (input, host) => ({
 });
 
 // Client address for throttling/audit. X-Forwarded-For is honoured (rightmost entry, i.e. the one
-// our own reverse proxy appended) only when TRUST_PROXY is set; otherwise anyone could spoof it.
-function clientIp(req, trustProxy) {
-  if (trustProxy) {
+// our own reverse proxy appended) only when the socket peer is a trusted proxy (TRUST_PROXY plus
+// C2C_TRUSTED_PROXIES); a client hitting the console directly can't spoof its address or the scheme.
+function clientIp(req, fromTrustedProxy) {
+  if (fromTrustedProxy) {
     const last = String(req.headers['x-forwarded-for'] ?? '').split(',').pop().trim();
     if (last) return last;
   }
   return req.socket?.remoteAddress || 'unknown';
 }
 
-export function createApp({ config, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle(), pipelines, egressClient, switcher, presets, capabilities, media, uploadLimiter, users, audit = NO_AUDIT, authenticator, control = createThrottle({ maxFails: 120, windowMs: 60_000, lockMs: 20_000 }) }) {
+export function createApp({ config, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle(), pipelines, egressClient, switcher, presets, capabilities, media, uploadLimiter, users, audit = NO_AUDIT, authenticator, control = createThrottle({ maxFails: 120, windowMs: 60_000, lockMs: 20_000 }), userThrottle = createThrottle({ maxFails: 20, windowMs: 10 * 60_000, lockMs: 5 * 60_000 }), trust = config.trustProxy ? createTrustMatcher(config.trustedProxies ?? [], { log }) : null }) {
+  const viaTrustedProxy = (req) => Boolean(trust?.isTrusted(req.socket?.remoteAddress));
   const authenticate = authenticator ?? createAuthenticator({ config, users });
   const adminRoutes = createAdminRoutes({ users, audit });
   const mediaRoutes = media ? createMediaRoutes({ media, pipelines, limiter: uploadLimiter, log }) : null;
@@ -309,21 +312,26 @@ export function createApp({ config, recording, inputs, state, listRecordings, pu
 
     if (pathname === '/healthz') return ok(res, { status: 'ok' });
 
-    const ip = clientIp(req, config.trustProxy);
-    const wait = throttle.retryAfter(ip);
+    const ip = clientIp(req, viaTrustedProxy(req));
+    // Two limits: per client address, and per account name (a guess spread over many addresses still trips it).
+    const userKey = `user:${(parseBasic(req.headers.authorization)?.user ?? '').toLowerCase().slice(0, 64)}`;
+    const wait = Math.max(throttle.retryAfter(ip), userKey === 'user:' ? 0 : userThrottle.retryAfter(userKey));
     if (wait) return send(res, 429, 'too many failed logins — try again later', { 'Retry-After': String(wait) });
 
     const principal = await authenticate(req.headers);
     if (!principal || principal.rejected) {
       // A request with no credentials is just the browser's first visit; only wrong credentials count.
       if (principal?.rejected) {
-        const locked = throttle.fail(ip);
+        const byIp = throttle.fail(ip);
+        const byUser = userKey !== 'user:' && userThrottle.fail(userKey);
+        const locked = byIp || byUser;
         log.error(`[auth] failed login from ${ip}${locked ? ' — locked out' : ''}`);
         await audit.record({ actor: principal.user || '(none)', via: 'basic', ip, action: locked ? 'login.lockout' : 'login.failure', outcome: 'denied', status: 401 });
       }
       return send(res, 401, 'authentication required', { 'WWW-Authenticate': 'Basic realm="c2c-console", charset="UTF-8"' });
     }
     throttle.succeed(ip);
+    userThrottle.succeed(userKey);
     const authKind = principal.kind;
 
     if (authKind === 'sync') return syncRoute(req, res, pathname, ip);

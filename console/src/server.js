@@ -15,6 +15,7 @@ import { createPipelinesStore } from './pipelines-config.js';
 import { createMediaStore } from './media.js';
 import { createEgressStatusClient } from './pipelines/egress-status.js';
 import { createSwitcherClient } from './pipelines/switcher-client.js';
+import { createTrustMatcher } from './proxy-trust.js';
 import { createUsersStore } from './users.js';
 import { createAudit } from './audit.js';
 import { createFailoverWatcher } from './audit-watch.js';
@@ -70,9 +71,14 @@ async function relayStatus() {
 
 const recording = createRecordingService({ config, ome, state, inputs, pipelines, relayStatus });
 const publicDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
-const handler = createApp({ config, recording, inputs, state, publicDir, listRecordings: () => listRecordings(config.recordingsDir), pipelines, egressClient, switcher, presets: PRESETS, capabilities: () => switcher.capabilities(), media, users, audit });
+const trust = config.trustProxy ? createTrustMatcher(config.trustedProxies, {}) : null;
+await trust?.start();
+const handler = createApp({ trust, config, recording, inputs, state, publicDir, listRecordings: () => listRecordings(config.recordingsDir), pipelines, egressClient, switcher, presets: PRESETS, capabilities: () => switcher.capabilities(), media, users, audit });
 createFailoverWatcher({ switcher, audit }).start();
 
+if (config.trustProxy && !config.trustedProxies.length) {
+  console.error('[config] TRUST_PROXY is on but C2C_TRUSTED_PROXIES is empty: forwarded headers are ignored from every peer. Set C2C_TRUSTED_PROXIES (e.g. c2c-proxy).');
+}
 createServer(handler).listen(config.port, () => {
   console.info(`[c2c-console] listening on :${config.port} — inputs: ${inputs.list().map((i) => `${i.name}:${i.port}`).join(', ') || 'none'} — shoot: ${state.get().shoot} — preview: ${config.omePreviewUrl ? 'on' : 'off'} — api key: ${config.apiKey ? 'on' : 'off'}`);
 });
