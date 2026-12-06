@@ -251,6 +251,8 @@ class Source:
             "epochs": 0 if self.retimer is None else self.retimer.epochs,
             "retimeForwardSteps": 0 if self.retimer is None else self.retimer.forward_steps,
             "retimeForwardMs": 0 if self.retimer is None else self.retimer.forward_total_ns // 1_000_000,
+            "retimeBackSteps": 0 if self.retimer is None else self.retimer.back_steps,
+            "retimeBackMs": 0 if self.retimer is None else self.retimer.back_total_ns // 1_000_000,
             "caps": self.caps_str,
             "leadMs": self._take_lead(),
         }

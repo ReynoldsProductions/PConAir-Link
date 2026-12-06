@@ -153,6 +153,25 @@ class RetimerTest(unittest.TestCase):
         self.assertEqual(self.r.map("v", 0, 1_016 * MS), 1_016 * MS)
         self.assertEqual(self.r.forward_steps, 1)
 
+    def test_tightens_when_every_stream_is_needlessly_early(self):
+        r = Retimer(late_ns=5 * MS, early_ns=2_000 * MS)
+        r.map("v", 0, 1_000 * MS)
+        r.map("a", 0, 1_000 * MS)
+        # both streams 500 ms early for a whole 2 s window (the first window still holds the on-time anchor)
+        for t in range(1, 46):
+            r.map("v", (t * 100 + 500) * MS, (1_000 + t * 100) * MS)
+            r.map("a", (t * 100 + 500) * MS, (1_000 + t * 100) * MS)
+        self.assertEqual(r.back_steps, 1)
+        self.assertEqual(r.back_total_ns, 480 * MS)
+        self.assertEqual(r.map("v", 5_100 * MS, 5_600 * MS), 5_620 * MS)   # 20 ms early again
+
+    def test_no_tighten_while_one_stream_is_on_time(self):
+        r = Retimer(late_ns=5 * MS, early_ns=2_000 * MS)
+        for t in range(0, 30):
+            r.map("v", t * 100 * MS, (1_000 + t * 100 - 900) * MS)   # video 900 ms early (waits for audio)
+            r.map("a", t * 100 * MS, (1_000 + t * 100) * MS)         # audio on time
+        self.assertEqual(r.back_steps, 0)
+
     def test_output_is_strictly_monotonic_per_stream(self):
         self.r.map("v", 0, 1_000 * MS)
         self.assertGreater(self.r.map("v", 0, 1_000 * MS), 1_000 * MS)

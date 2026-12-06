@@ -16,14 +16,28 @@ drift (sender slower than us), which costs one small forward step of ~late_ns no
 
 A buffer more than `early_ns` ahead of "now" means the source timeline jumped (file loop, sender
 restart without reconnect): the offset is re-anchored backwards. Every anchor is counted in `epochs`.
+
+Latency creep: a source whose timestamps are irregular (the rig's looped files have an audio gap at
+every loop point) collects forward steps, so its buffers end up queued ever earlier until `early_ns`
+(2 s) and the queues overflow. The 60-minute soak showed exactly that. So, once per `window_ns`, if
+even the latest-arriving stream was more than `tighten_ns` early for the whole window, the offset
+steps back to leave it `target_ns` early ("tighten"). A real, continuous sender never triggers it.
 """
 import threading
 
 
 class Retimer:
-    def __init__(self, late_ns: int, early_ns: int) -> None:
+    def __init__(self, late_ns: int, early_ns: int, tighten_ns: int = 200_000_000,
+                 target_ns: int = 20_000_000, window_ns: int = 2_000_000_000) -> None:
         self._late_ns = late_ns
         self._early_ns = early_ns
+        self._tighten_ns = tighten_ns
+        self._target_ns = target_ns
+        self._window_ns = window_ns
+        self._win_start = None
+        self._win_min = {}
+        self.back_steps = 0
+        self.back_total_ns = 0
         self._offset = None
         self._last_out = {}
         self._lock = threading.Lock()
@@ -49,8 +63,25 @@ class Retimer:
                 self._offset = now - running_time
                 self.epochs += 1
                 out = now
+            self._track_lead(kind, out - now, now)
             last = self._last_out.get(kind)
             if last is not None and out <= last:
                 out = last + 1
             self._last_out = {**self._last_out, kind: out}
             return out
+
+    def _track_lead(self, kind: str, lead: int, now: int) -> None:
+        if self._win_start is None:
+            self._win_start = now
+        prev = self._win_min.get(kind)
+        self._win_min = {**self._win_min, kind: lead if prev is None else min(prev, lead)}
+        if now - self._win_start < self._window_ns:
+            return
+        slack = min(self._win_min.values())
+        if slack > self._tighten_ns:
+            step = slack - self._target_ns
+            self._offset -= step
+            self.back_steps += 1
+            self.back_total_ns += step
+        self._win_start = now
+        self._win_min = {}
