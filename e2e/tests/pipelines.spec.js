@@ -127,6 +127,43 @@ test('an encode pipeline warns above a preset bitrate limit but still saves', as
   await expect(enc.locator('.fmt')).toContainText('12 Mbps');
 });
 
+// A valid 1x1 PNG.
+const PNG_1X1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+
+test('upload a placeholder image, use it, see inline errors, then delete it', async () => {
+  const enc = page.locator('#pipelines .card[data-pipeline="enc"]');
+  await enc.getByRole('button', { name: 'Edit' }).click();
+  await expect(page.locator('#pipeline-drawer')).toBeVisible();
+  const select = page.locator('#pipeline-form [name="placeholder"]');
+  const file = page.locator('#media-file');
+
+  await file.setInputFiles({ name: 'not-an-image.png', mimeType: 'image/png', buffer: Buffer.from('<svg/>') });
+  await expect(page.locator('#media-error')).toContainText(/PNG and JPEG/);
+
+  await file.setInputFiles({ name: 'Show Slate.png', mimeType: 'image/png', buffer: PNG_1X1 });
+  await expect(select).toHaveValue(/^media:[0-9a-f]{12}-Show-Slate\.png$/);
+  await expect(page.locator('#media-error')).toBeHidden();
+  await expect.poll(() => page.locator('#media-thumb').evaluate((i) => i.naturalWidth)).toBeGreaterThan(0);
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('#pipeline-drawer')).toBeHidden();
+
+  // In use: delete is refused and names the pipeline.
+  await enc.getByRole('button', { name: 'Edit' }).click();
+  await page.locator('#media-delete').click();
+  await expect(page.locator('#media-error')).toContainText(/used by pipeline.*enc/);
+
+  // Detach, save, then delete works.
+  const value = await select.inputValue();
+  await select.selectOption('');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('#pipeline-drawer')).toBeHidden();
+  await enc.getByRole('button', { name: 'Edit' }).click();
+  await select.selectOption(value);
+  await page.locator('#media-delete').click();
+  await expect(select).toHaveValue('');
+  await page.getByRole('button', { name: 'Cancel' }).click();
+});
+
 test('phone width screenshots and no secret reaches the page or the network', async () => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: `${SHOTS}/card-phone.png`, fullPage: true });

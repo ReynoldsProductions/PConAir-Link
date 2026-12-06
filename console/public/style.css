@@ -148,3 +148,9 @@ dialog.drawer[open] { display: flex; }
   dialog.drawer { width: 100vw; border-radius: 0; }
   .pipeline-grid { grid-template-columns: 1fr; }
 }
+
+.media-picker { display: grid; gap: 6px; }
+.media-thumb { max-width: 160px; height: auto; border-radius: 6px; border: 1px solid var(--line); background: #000; }
+.media-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.btn-file { cursor: pointer; border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; font-size: 13px; }
+.media-picker progress { width: 120px; }

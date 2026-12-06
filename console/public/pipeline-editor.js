@@ -8,6 +8,8 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const option = (value, label) => Object.assign(document.createElement('option'), { value, textContent: label });
 const num = (v) => (v === '' ? undefined : Number(v));
 const BUILTIN = ['bars', 'black'];
+const MAX_UPLOAD = 10 * 1024 * 1024;
+const shortName = (n) => n.replace(/^[0-9a-f]{12}-/, '');
 
 function fill(select, options, value) {
   select.replaceChildren(...options.map(([v, l]) => option(v, l)));
@@ -22,6 +24,7 @@ export function createPipelineEditor({ api, getInputs, getPipelines, getCatalog,
   let slots = null;
   let editing = null; // pipeline view being edited, or null when creating
   let kbpsDirty = false;
+  let media = []; // GET /api/media
 
   const sourceOptions = (exclude) => [
     ...getInputs().map((i) => [`input:${i.name}`, `Input: ${i.label || i.name}`]),
@@ -81,6 +84,83 @@ export function createPipelineEditor({ api, getInputs, getPipelines, getCatalog,
     syncKbpsWarn();
   }
 
+  // ---- placeholder media ----
+  const mediaError = (msg) => { const el = $('#media-error'); el.textContent = msg ?? ''; el.hidden = !msg; };
+
+  function syncMedia() {
+    const v = f.placeholder.value;
+    const img = $('#media-thumb');
+    const url = v.startsWith('media:') ? `/api/media/${encodeURIComponent(v.slice(6))}/thumb` : v === '' ? '/api/media/default-slate' : null;
+    img.hidden = !url;
+    if (url) img.src = url;
+    $('#media-delete').hidden = !v.startsWith('media:');
+  }
+
+  function fillPlaceholder(selected) {
+    const imgs = media.map((m) => [`media:${m.name}`, `Image: ${shortName(m.name)} (${m.width}x${m.height})`]);
+    fill(f.placeholder, [['', 'Built-in slate'], ...BUILTIN.map((b) => [b, b]), ...imgs, ...sourceOptions(editing?.name)], selected ?? '');
+    syncMedia();
+  }
+
+  async function loadMedia() {
+    try {
+      media = (await api('/api/media')).media;
+    } catch {
+      media = [];
+    }
+  }
+
+  // Raw image body via XHR: the browser streams the File from disk and reports upload progress.
+  function sendFile(file) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      const bar = $('#media-progress');
+      xhr.open('POST', `/api/media?name=${encodeURIComponent(file.name)}`);
+      xhr.setRequestHeader('X-C2C-Request', '1');
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      xhr.upload.onprogress = (e) => { if (e.lengthComputable) bar.value = Math.round((e.loaded / e.total) * 100); };
+      xhr.onerror = () => reject(new Error('upload failed (connection closed - the file may be too large)'));
+      xhr.onload = () => {
+        let body = null;
+        try { body = JSON.parse(xhr.responseText); } catch { /* plain text */ }
+        if (xhr.status === 201 && body?.data) resolve(body.data);
+        else reject(new Error(body?.error ?? `upload failed (HTTP ${xhr.status})`));
+      };
+      xhr.send(file);
+    });
+  }
+
+  async function onUpload(file) {
+    mediaError(null);
+    if (!file) return;
+    if (file.size > MAX_UPLOAD) return mediaError('That file is over 10 MB.');
+    const bar = $('#media-progress');
+    bar.value = 0;
+    bar.hidden = false;
+    try {
+      const entry = await sendFile(file);
+      await loadMedia();
+      fillPlaceholder(`media:${entry.name}`);
+    } catch (err) {
+      mediaError(err.message);
+    } finally {
+      bar.hidden = true;
+      $('#media-file').value = '';
+    }
+  }
+
+  async function onDeleteMedia() {
+    mediaError(null);
+    const name = f.placeholder.value.slice(6);
+    try {
+      await api(`/api/media/${encodeURIComponent(name)}`, { method: 'DELETE' });
+      await loadMedia();
+      fillPlaceholder('');
+    } catch (err) {
+      mediaError(err.message);
+    }
+  }
+
   // ---- open / populate ----
   async function open(pipeline) {
     catalog = await getCatalog();
@@ -97,7 +177,9 @@ export function createPipelineEditor({ api, getInputs, getPipelines, getCatalog,
     const srcs = sourceOptions(p.name);
     fill(f.primary, srcs.length ? srcs : [['', 'No inputs yet']], p.sources.primary);
     fill(f.backup, [['', 'None'], ...srcs], p.sources.backup ?? '');
-    fill(f.placeholder, [['', 'Built-in slate'], ...BUILTIN.map((b) => [b, b]), ...srcs], p.sources.placeholder ?? '');
+    await loadMedia();
+    mediaError(null);
+    fillPlaceholder(p.sources.placeholder);
 
     const sizes = [...new Set(catalog.formats.map((x) => x.size))];
     const rates = [...new Map(catalog.formats.map((x) => [x.fps, x.label.slice(x.size.length)])).entries()];
@@ -191,6 +273,9 @@ export function createPipelineEditor({ api, getInputs, getPipelines, getCatalog,
   f.kbps.addEventListener('input', () => { kbpsDirty = true; syncKbpsWarn(); });
   f.codec.addEventListener('change', () => syncCodec());
   f.autoReturn.addEventListener('change', syncMode);
+  f.placeholder.addEventListener('change', syncMedia);
+  $('#media-file').addEventListener('change', (e) => onUpload(e.target.files[0]));
+  $('#media-delete').addEventListener('click', onDeleteMedia);
   $('#pd-close').addEventListener('click', close);
   $('#pd-cancel').addEventListener('click', close);
   dialog.addEventListener('close', () => slots && SLOTS.forEach((s) => slots[s].scrub()));

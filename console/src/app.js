@@ -9,6 +9,7 @@ import { InputConfigError, generatePassphrase } from './inputs-config.js';
 import { parsePreviewPath, proxyPreview } from './preview.js';
 import { createThrottle } from './throttle.js';
 import { createPipelinesRoutes } from './routes/pipelines.js';
+import { createMediaRoutes } from './routes/media.js';
 
 export { checkBasicAuth } from './auth.js';
 
@@ -71,7 +72,8 @@ function clientIp(req, trustProxy) {
   return req.socket?.remoteAddress || 'unknown';
 }
 
-export function createApp({ config, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle(), pipelines, egressClient, presets, capabilities }) {
+export function createApp({ config, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle(), pipelines, egressClient, presets, capabilities, media, uploadLimiter }) {
+  const mediaRoutes = media ? createMediaRoutes({ media, pipelines, limiter: uploadLimiter, log }) : null;
   const pipelineRoutes = pipelines ? createPipelinesRoutes({ config, pipelines, recording, egressClient, presets, capabilities, log }) : null;
 
   async function recordings(showAll) {
@@ -173,6 +175,11 @@ export function createApp({ config, recording, inputs, state, listRecordings, pu
     // The API key exists for Companion (status + record control). It must not read or change the
     // input registry: that API returns every camera's SRT passphrase.
     if (authKind === 'bearer' && pathname.startsWith('/api/config/')) throw new HttpError(403, 'API key cannot access /api/config');
+    if (mediaRoutes?.matches(pathname)) {
+      const r = await mediaRoutes.handle({ req, url, authKind, ip });
+      if (r.raw) return send(res, r.raw.status, r.raw.body, { 'Content-Type': r.raw.type, ...r.raw.headers });
+      return json(res, r.status, { success: true, data: r.data, error: null });
+    }
     if (pipelineRoutes?.matches(pathname)) {
       const r = await pipelineRoutes.handle({ req, pathname, authKind, ip, readJson });
       return json(res, r.status, { success: true, data: r.data, error: null });
@@ -256,7 +263,12 @@ export function createApp({ config, recording, inputs, state, listRecordings, pu
     try {
       await route(req, res);
     } catch (err) {
-      if (err instanceof HttpError) return fail(res, err.status, err.message);
+      if (err instanceof HttpError) {
+        if (err.status === 429 && err.retryAfter) res.setHeader('Retry-After', String(err.retryAfter));
+        // An aborted upload leaves unread body bytes on the socket: close it rather than drain them.
+        if (err.status === 413 || err.status === 415 || err.status === 422) res.setHeader('Connection', 'close');
+        return fail(res, err.status, err.message);
+      }
       if (err instanceof InputConfigError) return fail(res, 400, err.message);
       log.error(`[http] ${req.method} ${req.url} failed: ${err.stack ?? err.message}`);
       if (!res.headersSent) fail(res, err.status && err.status < 500 ? err.status : 502, 'request failed — see console logs');

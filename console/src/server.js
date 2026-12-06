@@ -12,6 +12,7 @@ import { createInputsStore, generatePassphrase } from './inputs-config.js';
 import { createRecordingService } from './recording.js';
 import { PRESETS } from './pipelines/presets.js';
 import { createPipelinesStore } from './pipelines-config.js';
+import { createMediaStore } from './media.js';
 import { createEgressStatusClient } from './pipelines/egress-status.js';
 
 let config;
@@ -35,7 +36,14 @@ const seed = config.seedInputs.map((i) => ({ ...i, passphrase: config.seedPassph
 const inputs = createInputsStore(config.inputsFile, { portMin: config.relayPortMin, portMax: config.relayPortMax, seed });
 await inputs.load();
 
-const pipelines = createPipelinesStore(config.pipelinesFile, { portMin: config.egressPortMin, portMax: config.egressPortMax, getInputs: () => inputs.list(), requireKey: (o) => Boolean(PRESETS.find((p) => p.id === o.preset)?.keyLabel) });
+const media = createMediaStore({ dir: config.mediaDir, ffprobe: config.ffprobeBin, ffmpeg: config.ffmpegBin });
+try {
+  console.info(`[media] ${await media.load()} file(s) in ${config.mediaDir}`);
+} catch (err) {
+  console.error(`[media] cannot use ${config.mediaDir}: ${err.message} - uploads will fail`);
+}
+
+const pipelines = createPipelinesStore(config.pipelinesFile, { getMedia: () => media.names(), portMin: config.egressPortMin, portMax: config.egressPortMax, getInputs: () => inputs.list(), requireKey: (o) => Boolean(PRESETS.find((p) => p.id === o.preset)?.keyLabel) });
 await pipelines.load();
 const egressClient = createEgressStatusClient({ url: config.egressStatusUrl });
 
@@ -47,7 +55,7 @@ async function relayStatus() {
 
 const recording = createRecordingService({ config, ome, state, inputs, pipelines, relayStatus });
 const publicDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
-const handler = createApp({ config, recording, inputs, state, publicDir, listRecordings: () => listRecordings(config.recordingsDir), pipelines, egressClient, presets: PRESETS });
+const handler = createApp({ config, recording, inputs, state, publicDir, listRecordings: () => listRecordings(config.recordingsDir), pipelines, egressClient, presets: PRESETS, media });
 
 createServer(handler).listen(config.port, () => {
   console.info(`[c2c-console] listening on :${config.port} — inputs: ${inputs.list().map((i) => `${i.name}:${i.port}`).join(', ') || 'none'} — shoot: ${state.get().shoot} — preview: ${config.omePreviewUrl ? 'on' : 'off'} — api key: ${config.apiKey ? 'on' : 'off'}`);

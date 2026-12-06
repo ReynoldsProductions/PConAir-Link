@@ -2,9 +2,13 @@
 # Base pinned by digest (node:24-alpine = v24.22.3 at build time 2026-11-24).
 FROM node@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
 WORKDIR /app
+# ffprobe/ffmpeg validate and thumbnail uploaded placeholder images (distro package, no GPU use).
+USER root
+RUN apk add --no-cache ffmpeg && mkdir -p /media && chown node:node /media
 COPY package.json ./
 COPY src ./src
 COPY public ./public
+COPY assets/default-slate.png ./assets/default-slate.png
 ENV NODE_ENV=production PORT=3020
 USER node
 EXPOSE 3020
