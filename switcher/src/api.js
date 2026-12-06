@@ -18,17 +18,15 @@ function send(res, status, body) {
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let size = 0;
+    let tooLarge = false;
     const chunks = [];
     req.on('data', (c) => {
       size += c.length;
-      if (size > MAX_BODY) {
-        reject(new CommandError(400, `body larger than ${MAX_BODY} bytes`));
-        req.destroy();
-        return;
-      }
-      chunks.push(c);
+      if (size > MAX_BODY) tooLarge = true; // keep draining so the 400 can be sent
+      else chunks.push(c);
     });
     req.on('end', () => {
+      if (tooLarge) return reject(new CommandError(400, `body larger than ${MAX_BODY} bytes`));
       const text = Buffer.concat(chunks).toString('utf8').trim();
       if (!text) return resolve({});
       try {
