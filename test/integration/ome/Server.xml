@@ -45,6 +45,17 @@
 						<Key>SRTO_PASSPHRASE</Key>
 						<Value>${env:OME_SRT_PASSPHRASE}</Value>
 					</Option>
+					<!-- One UDP socket serves every ingest on this port, and libsrt's single receive worker sends
+					     ACK/NAKs through it (blocking). At the default 64 KiB request (128 KiB effective) one peer
+					     whose ARP entry is unresolved fills it in ~1.4 s (the kernel parks packets for an unresolved
+					     neighbour, up to unres_qlen_bytes = 208 KiB, still charged to this socket); then sendmsg
+					     blocks and EVERY ingest on the port stalls (docs/findings/3S.md, bug 2). 1 MiB is capped
+					     by net.core.wmem_max (208 KiB) and doubled by the kernel: 416 KiB, more than one
+					     neighbour queue can hold. -->
+					<Option>
+						<Key>SRTO_UDP_SNDBUF</Key>
+						<Value>1048576</Value>
+					</Option>
 				</Options>
 			</SRT>
 		</Providers>
