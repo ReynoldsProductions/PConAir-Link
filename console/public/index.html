@@ -209,6 +209,16 @@
           <label>Primary <select name="primary"></select></label>
           <label class="encode-only">Backup <select name="backup"></select></label>
           <label class="encode-only">Placeholder <select name="placeholder"></select></label>
+          <div class="encode-only media-picker" id="media-picker">
+            <img id="media-thumb" class="media-thumb" alt="Placeholder preview" width="160" height="90" hidden>
+            <div class="media-actions">
+              <label class="btn-file">Upload image<input type="file" id="media-file" accept="image/png,image/jpeg" hidden></label>
+              <button type="button" id="media-delete" class="small" hidden>Delete image</button>
+              <progress id="media-progress" max="100" value="0" hidden></progress>
+            </div>
+            <p class="muted small">PNG or JPEG, up to 10 MB and 4096x2160. Empty = built-in slate.</p>
+            <p class="form-error" id="media-error" hidden></p>
+          </div>
         </fieldset>
         <fieldset class="encode-only">
           <legend>Video &amp; audio</legend>

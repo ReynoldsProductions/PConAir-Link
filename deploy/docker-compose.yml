@@ -50,10 +50,14 @@ services:
       - RECORDINGS_SHARE=${RECORDINGS_SHARE:-}
       - TRUST_PROXY=${C2C_TRUST_PROXY:-}
       - RECORDINGS_DIR=/recordings
+      - MEDIA_DIR=/media
       - TZ=${TZ:-UTC}
     volumes:
       - ${RECORDINGS_DIR}:/recordings:ro
       - ${C2C_DATA_DIR:-./data}:/data
+      # Placeholder images uploaded in the UI (rw here; the switcher mounts the same path read-only).
+      # Must be writable by uid 1000 (the container's node user).
+      - ${C2C_MEDIA_DIR:-./data/media}:/media
     depends_on:
       - ovenmediaengine
     restart: unless-stopped

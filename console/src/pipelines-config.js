@@ -160,6 +160,7 @@ export function createPipelinesStore(path, { portMin = EGRESS_PORT_DEFAULTS.port
     range,
     dependants: (name) => dependantsOf(name, pipelines),
     usingInput: (input) => pipelines.filter((p) => sourceRefs(p).includes(`input:${input}`)).map((p) => p.name),
+    usingMedia: (name) => pipelines.filter((p) => sourceRefs(p).includes(`media:${name}`)).map((p) => p.name),
     add: async (raw) => {
       let created;
       await mutate((cur) => {

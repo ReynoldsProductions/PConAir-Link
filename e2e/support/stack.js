@@ -53,6 +53,10 @@ const child = spawn(process.execPath, [join(root, 'console', 'src', 'server.js')
     INPUTS_FILE: join(dir, 'inputs.json'),
     PIPELINES_FILE: join(dir, 'pipelines.json'),
     INPUTS: 'cam1:8897,cam2:8898',
+    MEDIA_DIR: join(dir, 'media'),
+    // The runner may not have ffmpeg: a stand-in ffprobe reads the PNG header; thumbnails fall back to the image.
+    FFPROBE_BIN: join(root, 'e2e', 'support', 'fake-ffprobe.js'),
+    FFMPEG_BIN: '/nonexistent/ffmpeg',
   },
 });
 
