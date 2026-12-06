@@ -30,7 +30,10 @@ Written by the console (atomic write, mode 0600), read by `c2c-egress` and `c2c-
         "extra": ["input:studiob", "media:loop.mp4", "bars"]   // encode only (Phase 3)
       },
       "failover": { "lossTimeoutMs": 1000, "autoReturn": "manual", "stableSeconds": 10,
-                    "startupGraceSeconds": 15 },  // 0..120: no automatic failover while sources connect
+                    "startupGraceSeconds": 15,    // 0..120: no automatic failover while sources connect
+                    "degradedFpsPercent": 50,     // 0..95 (0 = off): below this % of the source's fps ...
+                    "degradedMs": 1000,           // 200..10000: ... for this long = lost ("degraded")
+                    "sharedStallHoldMs": 2000 },  // 0..10000 (0 = off): see "Degraded sources and shared stalls"
       "outputs": {
         "primary":   { "enabled": true, "protocol": "rtmps", "url": "rtmps://a.rtmps.youtube.com:443/live2",
                        "streamKey": "…", "rendition": "main", "preset": "youtube-primary" },
@@ -126,6 +129,27 @@ sources that have not delivered a frame are `status: "connecting"` (not lost). W
 still have no frames are lost and normal failover applies. Operator cuts work during grace (to sources that
 are up). `/status` carries `graceUntil` (ISO time when failover is armed, `null` once armed) and
 `graceRemainingMs`; the console shows "Starting: failover armed in N s".
+
+**Degraded sources and shared stalls** (lane 3S, [findings](findings/3S.md)). Loss is judged from engine
+frame times only up to the newest engine heartbeat: the failover clock never runs ahead of what the engine
+has reported, so loss detection may take up to one heartbeat (100 ms) longer than `lossTimeoutMs`.
+- *Degraded*: a source that still delivers frames, but too few (a starved link: 5–17 fps out of 59.94 in the
+  network test), never trips `lossTimeoutMs`. Each heartbeat carries the source's frame rate over the last
+  second and its nominal rate (from the stream's caps). Below `degradedFpsPercent` of nominal for `degradedMs`,
+  the source counts as **lost** (alert `source-lost`, "degraded: N of M fps"); it recovers at
+  `degradedFpsPercent + 25` (max 95) % and then needs `stableSeconds` like any other recovery. Sources whose
+  stream signals no frame rate, and the first second of every connection, are never degraded. 20 % packet
+  loss, 40 ms jitter and Gilbert-Elliott bursts at 60 ms RTT / 200 ms latency do not trigger it (SRT recovers
+  every frame).
+- *Shared stall*: when the on-air source times out and at least one other source stopped within 500 ms of it
+  and is silent too, the stall is upstream of the switcher (one OME, one network) rather than two studios
+  failing at once. If no source is left to fail over to, the cut to the placeholder waits up to
+  `sharedStallHoldMs` after the loss (alert `shared-stall-hold`); when the on-air source comes back no cut
+  happens (`shared-stall-recovered`), when another source comes back first the switcher cuts to it, and when
+  nothing comes back the placeholder goes on air at `lostAt + sharedStallHoldMs`. A source the engine reports
+  down (disconnect) is never held.
+Per source, `/status` adds `degraded: true` while degraded and `fps` (last second); per pipeline
+`stallHoldUntil` is not exposed (alerts carry it).
 
 Additive fields (lane 2A; consumers may ignore them): per pipeline `graceUntil`, `graceRemainingMs`, `error` (string or null: why it is
 `error`/refused, or a program-publish problem), `autoPaused`, `warnings` (e.g. missing media, extra renditions

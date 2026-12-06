@@ -47,6 +47,11 @@ function validateFailover(raw, mode) {
     stableSeconds: intInRange(f.stableSeconds ?? 10, 1, 600, 'failover.stableSeconds'),
     // c2c-switcher: no automatic failover for this long after the engine (re)starts (sources are "connecting")
     startupGraceSeconds: intInRange(f.startupGraceSeconds ?? 15, 0, 120, 'failover.startupGraceSeconds'),
+    // c2c-switcher: a source below this % of its nominal frame rate for degradedMs counts as lost (0 = off)
+    degradedFpsPercent: intInRange(f.degradedFpsPercent ?? 50, 0, 95, 'failover.degradedFpsPercent'),
+    degradedMs: intInRange(f.degradedMs ?? 1000, 200, 10000, 'failover.degradedMs'),
+    // c2c-switcher: on-air and another source silent together (upstream stall) -> wait this long before the placeholder
+    sharedStallHoldMs: intInRange(f.sharedStallHoldMs ?? 2000, 0, 10000, 'failover.sharedStallHoldMs'),
   };
 }
 

@@ -26,7 +26,10 @@ test('valid encode pipeline gets defaults and is frozen', () => {
   assert.equal(p.enabled, false);
   assert.equal(p.encoder, 'auto');
   assert.deepEqual(p.renditions, [{ id: 'main', video: { codec: 'h264', kbps: 9000, gopSeconds: 2 }, audio: { kbps: 192 } }]);
-  assert.deepEqual(p.failover, { lossTimeoutMs: 1000, autoReturn: 'manual', stableSeconds: 10, startupGraceSeconds: 15 });
+  assert.deepEqual(p.failover, {
+    lossTimeoutMs: 1000, autoReturn: 'manual', stableSeconds: 10, startupGraceSeconds: 15,
+    degradedFpsPercent: 50, degradedMs: 1000, sharedStallHoldMs: 2000,
+  });
   assert.equal(p.outputs.primary.enabled, false);
   assert.equal(p.outputs.primary.rendition, 'main');
   assert.ok(Object.isFrozen(p) && Object.isFrozen(p.outputs.primary) && Object.isFrozen(p.renditions[0].video));
@@ -120,6 +123,14 @@ test('failover ranges', () => {
   bad(base({ failover: { startupGraceSeconds: 121 } }), /startupGraceSeconds/);
   assert.equal(v(base({ failover: { startupGraceSeconds: 0 } })).failover.startupGraceSeconds, 0);
   assert.equal(v(base({ failover: { startupGraceSeconds: 120 } })).failover.startupGraceSeconds, 120);
+  bad(base({ failover: { degradedFpsPercent: -1 } }), /degradedFpsPercent/);
+  bad(base({ failover: { degradedFpsPercent: 96 } }), /degradedFpsPercent/);
+  bad(base({ failover: { degradedMs: 199 } }), /degradedMs/);
+  bad(base({ failover: { degradedMs: 10001 } }), /degradedMs/);
+  bad(base({ failover: { sharedStallHoldMs: -1 } }), /sharedStallHoldMs/);
+  bad(base({ failover: { sharedStallHoldMs: 10001 } }), /sharedStallHoldMs/);
+  const h = v(base({ failover: { degradedFpsPercent: 0, degradedMs: 200, sharedStallHoldMs: 0 } })).failover;
+  assert.deepEqual([h.degradedFpsPercent, h.degradedMs, h.sharedStallHoldMs], [0, 200, 0]);
   bad(base({ failover: { autoReturn: 'sometimes' } }), /autoReturn/);
   bad(base({ failover: { lossTimeoutMs: 'abc' } }), /lossTimeoutMs/);
   assert.equal(v(base({ failover: { lossTimeoutMs: 300, stableSeconds: 600, autoReturn: 'after-stable' } })).failover.autoReturn, 'after-stable');

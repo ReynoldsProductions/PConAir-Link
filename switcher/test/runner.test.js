@@ -96,6 +96,54 @@ test('a heartbeat stall does not look like loss; it raises a heartbeat-gap alert
   assert.ok(HB_ALERT_MS < 1000);
 });
 
+test('a 0.95 s stall of every source is not a loss although the heartbeat with the resumed frames is late (3S bug 2)', () => {
+  const ctx = setup();
+  ctx.sup.connect();
+  run(ctx, 2000, [A, B]);
+  const m0 = ctx.t.monotonic();
+  for (let i = 0; i < 9; i += 1) {
+    ctx.t.advance(100);
+    ctx.beat({ [A]: [], [B]: [] }); // heartbeats keep coming, no frames (upstream stall)
+  }
+  ctx.t.advance(100); // the loss timer (last frame + 1000 ms) fires before the next heartbeat
+  assert.equal(ctx.runner.status().role, 'PRIMARY', 'no loss judged beyond what the engine has reported');
+  ctx.beat({ [A]: [m0 + 920], [B]: [m0 + 925] }); // frames resumed 943 ms after the last one
+  ctx.t.advance(100);
+  run(ctx, 300, [A, B]);
+  const s = ctx.runner.status();
+  assert.equal(s.role, 'PRIMARY');
+  assert.ok(!s.alerts.some((a) => a.code === 'source-lost'), JSON.stringify(s.alerts));
+});
+
+test('degraded source: per-source fps in the heartbeat fails a trickling primary over to the backup (3S bug 1)', () => {
+  const ctx = setup();
+  ctx.sup.connect();
+  run(ctx, 2000, [A, B]);
+  const beatRate = (fpsA) => {
+    ctx.t.advance(100);
+    const now = ctx.t.monotonic() - 3;
+    const hb = heartbeat(now, { [A]: [now - 10], [B]: [now - 60, now - 10] });
+    hb.sources[A] = { ...hb.sources[A], fps: fpsA, fpsNominal: 59.94 };
+    hb.sources[B] = { ...hb.sources[B], fps: 60, fpsNominal: 59.94 };
+    ctx.sup.event(hb);
+  };
+  let n = 0;
+  while (ctx.runner.status().role === 'PRIMARY' && n < 30) {
+    beatRate(8);
+    n += 1;
+  }
+  const s = ctx.runner.status();
+  assert.equal(s.role, 'BACKUP');
+  assert.ok(n * 100 >= 1000 && n * 100 <= 1200, `failover ${n * 100} ms after the rate dropped`);
+  assert.equal(s.sources[A].degraded, true);
+  assert.equal(s.sources[A].fps, 8);
+  assert.ok(s.alerts.some((a) => a.code === 'source-lost' && /degraded/.test(a.message)));
+  // a heartbeat without rate fields (older engine) changes nothing
+  ctx.t.advance(100);
+  ctx.beat({ [A]: [ctx.t.monotonic() - 10], [B]: [ctx.t.monotonic() - 10] });
+  assert.equal(ctx.runner.status().sources[A].degraded, true);
+});
+
 test('real loss during a heartbeat stall is still detected when heartbeats resume', () => {
   const ctx = setup();
   ctx.sup.connect();

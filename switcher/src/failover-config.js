@@ -9,8 +9,25 @@ export const STARTUP_GRACE_MIN_MS = 0;
 export const STARTUP_GRACE_MAX_MS = 120_000;
 // Pipelines default to 15 s (configFromPipeline); the bare state machine defaults to 0 (no start-up grace).
 export const PIPELINE_STARTUP_GRACE_SECONDS = 15;
+// Degraded source (findings 3S, bug 1): a frame rate below degradedFpsPercent of the source's nominal rate for
+// degradedMs counts as lost. 0 disables. The bare state machine defaults to off, pipelines to 50 % / 1000 ms.
+export const DEGRADED_PERCENT_MIN = 0;
+export const DEGRADED_PERCENT_MAX = 95;
+export const DEGRADED_MS_MIN = 200;
+export const DEGRADED_MS_MAX = 10_000;
+export const PIPELINE_DEGRADED_FPS_PERCENT = 50;
+export const PIPELINE_DEGRADED_MS = 1000;
+// Shared stall (findings 3S, bug 2): when the on-air source and another source go silent together, an upstream
+// stall (OME, network) is far more likely than two studios failing at once, so the cut to the placeholder waits
+// up to sharedStallHoldMs after the loss. 0 disables. Bare state machine: off; pipelines: 2000 ms.
+export const SHARED_STALL_HOLD_MIN_MS = 0;
+export const SHARED_STALL_HOLD_MAX_MS = 10_000;
+export const PIPELINE_SHARED_STALL_HOLD_MS = 2000;
 export const AUTO_RETURN_MODES = Object.freeze(['manual', 'after-stable']);
-export const DEFAULTS = Object.freeze({ lossTimeoutMs: 1000, autoReturn: 'manual', stableSeconds: 10, startupGraceMs: 0 });
+export const DEFAULTS = Object.freeze({
+  lossTimeoutMs: 1000, autoReturn: 'manual', stableSeconds: 10, startupGraceMs: 0,
+  degradedFpsPercent: 0, degradedMs: 1000, sharedStallHoldMs: 0,
+});
 
 const MAX_SOURCE_NAME = 200;
 
@@ -78,6 +95,9 @@ export function validateConfig(input, opts = {}) {
   if (!AUTO_RETURN_MODES.includes(c.autoReturn)) errors.push(`autoReturn must be one of ${AUTO_RETURN_MODES.join(', ')}`);
   checkInt(errors, 'stableSeconds', c.stableSeconds, STABLE_SECONDS_MIN, STABLE_SECONDS_MAX);
   checkInt(errors, 'startupGraceMs', c.startupGraceMs, STARTUP_GRACE_MIN_MS, STARTUP_GRACE_MAX_MS);
+  checkInt(errors, 'degradedFpsPercent', c.degradedFpsPercent, DEGRADED_PERCENT_MIN, DEGRADED_PERCENT_MAX);
+  checkInt(errors, 'degradedMs', c.degradedMs, DEGRADED_MS_MIN, DEGRADED_MS_MAX);
+  checkInt(errors, 'sharedStallHoldMs', c.sharedStallHoldMs, SHARED_STALL_HOLD_MIN_MS, SHARED_STALL_HOLD_MAX_MS);
   if (opts.known !== undefined) {
     const known = new Set(opts.known);
     const refs = [['primary', primary], ['backup', rawBackup], ['placeholder', placeholder],
@@ -97,6 +117,9 @@ export function validateConfig(input, opts = {}) {
     autoReturn: c.autoReturn,
     stableSeconds: c.stableSeconds,
     startupGraceMs: c.startupGraceMs,
+    degradedFpsPercent: c.degradedFpsPercent,
+    degradedMs: c.degradedMs,
+    sharedStallHoldMs: c.sharedStallHoldMs,
   });
 }
 
@@ -115,5 +138,15 @@ export function configFromPipeline(pipeline) {
     autoReturn: f.autoReturn,
     stableSeconds: f.stableSeconds,
     startupGraceMs: Number.isFinite(f.startupGraceSeconds) ? f.startupGraceSeconds * 1000 : PIPELINE_STARTUP_GRACE_SECONDS * 1000,
+    ...pipelineHealthDefaults(f),
+  };
+}
+
+/** Degraded-source and shared-stall settings of a pipelines.json `failover` block, with the pipeline defaults. */
+export function pipelineHealthDefaults(f = {}) {
+  return {
+    degradedFpsPercent: f.degradedFpsPercent ?? PIPELINE_DEGRADED_FPS_PERCENT,
+    degradedMs: f.degradedMs ?? PIPELINE_DEGRADED_MS,
+    sharedStallHoldMs: f.sharedStallHoldMs ?? PIPELINE_SHARED_STALL_HOLD_MS,
   };
 }

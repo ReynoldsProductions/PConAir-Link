@@ -45,10 +45,31 @@ Every source is decoded and kept warm, so cuts are instant. H.264 and HEVC sourc
 
 The engine sends a heartbeat every 100 ms with each source's frame arrival times (thinned to one per 50 ms) on
 its monotonic clock. The runner maps them onto its own clock and replays them into `failover.js` in time
-order, so a source is lost exactly `lossTimeoutMs` after its last frame **arrived in the engine**. The state
-machine's clock is capped at "last heartbeat + 250 ms": if heartbeats stall, failover pauses and an
-`engine-heartbeat-gap` alert is raised instead of every source looking lost. A frame time is never replayed
-twice. An engine that is silent for 5 s is killed and restarted.
+order, so a source is lost `lossTimeoutMs` after its last frame **arrived in the engine** (plus at most one
+heartbeat). The state machine's clock is capped at the engine time of the last heartbeat: it never judges loss
+beyond what the engine has reported (it used to run 250 ms ahead, which turned 0.9 s upstream stalls into
+losses: findings 3S). If heartbeats stall, failover pauses and an `engine-heartbeat-gap` alert is raised
+instead of every source looking lost. A frame time is never replayed twice. An engine that is silent for 5 s
+is killed and restarted.
+
+### Degraded sources and shared stalls (findings 3S)
+
+Each heartbeat also carries every source's `fps` (frames in the last second, null for the first second of a
+connection) and `fpsNominal` (from the stream's caps). The runner replays them as `rate` events:
+below `failover.degradedFpsPercent` (default 50) of nominal for `degradedMs` (default 1000) a source is lost
+as "degraded" even though frames still trickle in; it recovers at +25 points. When the on-air source times out
+together with another source (last frames within 500 ms) and nothing healthy is left, the placeholder cut
+waits up to `failover.sharedStallHoldMs` (default 2000): an upstream stall (OME, network) usually ends within
+that. See docs/PIPELINES_API.md.
+
+### Source watchdog (engine)
+
+A live source that delivered frames and then went silent for 3 s is rebuilt (backoff 250/500/1000 ms). A
+fresh caller connection is rebuilt after 3 s without any data reaching its decoders, or after 10 s with data
+but no decoded frame (a mid-GOP join waits for the next IDR). Source appsinks are `async=false`: with async
+sinks a mid-GOP join deadlocked the source pipeline in preroll ("caps but no frames", findings 3S bug 3).
+Engine `/status` per source adds `diag` (buffers into / out of each decoder chain, DISCONT / CORRUPTED
+counts, buffers dropped for lack of a running time) and `srt` (srtsrc statistics).
 
 ### Admission control
 
