@@ -1,0 +1,26 @@
+# Installed by install.sh (which replaces __USER__). Webcam -> YouTube at boot.
+[Unit]
+Description=Webcam to YouTube (sbc-stream)
+Wants=network-online.target
+After=network-online.target sound.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=__USER__
+SupplementaryGroups=video audio
+Environment=KEY_FILE=/etc/sbc-stream/youtube.key
+Environment=LOG_DIR=/var/log/sbc-stream
+Environment=RUNNER=native
+EnvironmentFile=-/etc/sbc-stream/sbc-stream.env
+LogsDirectory=sbc-stream
+ExecStart=/usr/local/bin/sbc-stream
+# Exit 1 (no webcam yet, no key, no network at start) is retried; exit 0 (stopped, or too hot) is not.
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=15
+SuccessExitStatus=143
+Nice=-5
+
+[Install]
+WantedBy=multi-user.target
