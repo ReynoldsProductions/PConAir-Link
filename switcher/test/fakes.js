@@ -40,11 +40,15 @@ export const quietLog = () => {
 
 /** Fake engine supervisor: records calls, lets the test push engine events. */
 export function fakeSupervisor() {
-  const calls = { cuts: [], started: null, stopped: 0, restarts: [], engine: [] };
+  const calls = { cuts: [], started: null, stopped: 0, restarts: [], engine: [], trace: [] };
   let refuse = null; // (method, arg) -> error string | null
+  let delay = null; // (method, arg) -> Promise | null: hold a call open (ordering tests)
   const engineCall = async (method, arg) => {
     calls.engine.push([method, arg]);
+    calls.trace.push(`${method}:start`);
     if (!st.connected) return { ok: false, error: 'engine not connected' };
+    await delay?.(method, arg);
+    calls.trace.push(`${method}:end`);
     const err = refuse?.(method, arg);
     return err ? { ok: false, status: 409, error: err } : { ok: true, status: 200, body: {} };
   };
@@ -75,6 +79,7 @@ export function fakeSupervisor() {
     event: (ev) => handlers.onEvent(ev),
     set: (changes) => { st = { ...st, ...changes }; },
     refuse: (fn) => { refuse = fn; },
+    delay: (fn) => { delay = fn; },
     calls,
   };
   return sup;

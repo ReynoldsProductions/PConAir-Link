@@ -197,3 +197,17 @@ test('an engine restart clears the freeze (the new engine starts unfrozen)', asy
   ctx.sup.connect();
   assert.equal(ctx.runner.status().frozen, false);
 });
+
+test('engine calls are serialised across edits: a slow DELETE finishes before the re-add PUT starts', async () => {
+  const ctx = setup(pipe({ extra: [C] }));
+  run(ctx, 500, [A, B, C]);
+  let release;
+  ctx.sup.delay((m) => (m === 'delete' ? new Promise((r) => { release = r; }) : null));
+  ctx.runner.reconfigure(buildSpec(pipe({})));
+  ctx.runner.reconfigure(buildSpec(pipe({ extra: [C] })));
+  for (let i = 0; i < 5; i += 1) await flush();
+  assert.deepEqual(ctx.sup.calls.trace, ['delete:start'], 'PUT waits for the DELETE');
+  release();
+  for (let i = 0; i < 5; i += 1) await flush();
+  assert.deepEqual(ctx.sup.calls.trace, ['delete:start', 'delete:end', 'put:start', 'put:end']);
+});

@@ -53,6 +53,7 @@ export function createRunner({
   const retained = new Map(); // on-air source removed from the file: name -> engine spec, deleted once off air
   let frozen = false;
   let reconfigInfo = null;
+  let engineChain = Promise.resolve();
   const engineSourceList = () => [...spec.engine.sources, ...retained.values()];
   const engineHas = (n) => engineSourceList().some((s) => s.name === n);
   let fileSig = fileSigOf(spec.failover);
@@ -96,10 +97,17 @@ export function createRunner({
     if (retained.has(effect.from)) {
       // cut away from a source removed while on air: now it can go (after the cut has landed)
       retained.delete(effect.from);
-      done.then(() => engineOp(`remove ${effect.from}`, () => sup.deleteSource(effect.from)));
+      const gone = effect.from;
+      enqueue(`remove ${gone}`, async () => { await done; return sup.deleteSource(gone); });
       log.info(`${tag} ${effect.from} is off air: removing it from the engine (pending removal)`);
     }
     return id;
+  }
+
+  /** Engine reconfiguration calls run one at a time, in order (a quick remove + re-add must not reorder). */
+  function enqueue(what, fn) {
+    engineChain = engineChain.then(() => engineOp(what, fn));
+    return engineChain;
   }
 
   /** One engine reconfiguration call; failures (other than "not connected": the next start has the spec) alert. */
@@ -370,7 +378,7 @@ export function createRunner({
     if (ops.length || deferred.length) {
       log.info(`${tag} live reconfiguration: +[${reconfigInfo.added.join(', ')}] -[${plan.removed.join(', ')}] ~[${reconfigInfo.updated.join(', ')}]${deferred.length ? `, on air (removal deferred): ${deferred.join(', ')}` : ''}`);
     }
-    ops.reduce((chain, [what, fn]) => chain.then(() => engineOp(what, fn)), Promise.resolve());
+    for (const [what, fn] of ops) enqueue(what, fn);
     return reconfigInfo;
   }
 
