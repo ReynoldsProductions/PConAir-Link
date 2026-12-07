@@ -29,6 +29,8 @@ export function createUploadLimiter({ max = 10, windowMs = 60_000, maxConcurrent
 export function createMediaRoutes({ media, pipelines, limiter = createUploadLimiter(), log = console }) {
   const done = (data, status = 200) => ({ status, data });
   const usedBy = (name) => (pipelines?.usingMedia ? pipelines.usingMedia(name) : []);
+  // Read-only view for operators and the API key: no paths; errors are the short, already user-safe conform reasons.
+  const summaryOf = (m) => ({ name: m.name, kind: m.kind, state: m.state, size: m.size, width: m.width ?? null, height: m.height ?? null, duration: m.duration ?? null, fps: m.fps ?? null, progress: m.progress ?? null, error: m.error ?? null, uploadedAt: m.uploadedAt, usedBy: usedBy(m.name) });
 
   function nameOf(raw) {
     try {
@@ -65,7 +67,7 @@ export function createMediaRoutes({ media, pipelines, limiter = createUploadLimi
     const preview = method === 'GET' && (pathname === `${PREFIX}/summary` || pathname === `${PREFIX}/${DEFAULT_SLATE}` || /^\/api\/media\/[^/]+\/thumb$/.test(pathname));
     if (!preview && authKind !== 'basic') throw new HttpError(403, 'media requires an administrator login (API key not allowed)');
     if (method !== 'GET' && req.headers['x-c2c-request'] !== '1') throw new HttpError(403, 'missing X-C2C-Request header');
-    if (method === 'GET' && pathname === `${PREFIX}/summary`) return done({ media: media.list().map(({ name, kind, state }) => ({ name, kind, state })) });
+    if (method === 'GET' && pathname === `${PREFIX}/summary`) return done({ media: media.list().map(summaryOf) });
 
     if (method === 'GET' && pathname === PREFIX) return done({ media: media.list(), defaultSlate: { name: DEFAULT_SLATE, url: `${PREFIX}/${DEFAULT_SLATE}` } });
     if (method === 'POST' && pathname === PREFIX) return upload(req, url, ip);

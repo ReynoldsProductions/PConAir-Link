@@ -9,6 +9,7 @@ import {
 import {
   tiles, tally, autoReturnOn, isRemoving, logEvents, thumbUrl, liveStream, programStream, bannerNotes, tileForKey, isTypingTarget, eventText, eventLevel,
 } from './mc-model.js';
+import { humanizeMedia } from './media-model.js';
 
 const POLL_MS = 1000;
 const EVENTS_MS = 3000;
@@ -117,7 +118,7 @@ export function createMasterControl({ api }) {
     img.hidden = true;
     const fb = document.createElement('span');
     fb.className = 'tile-fallback';
-    fb.textContent = t.label.replace(/^(input|media|pgm):/, '');
+    fb.textContent = t.label;
     shot.append(img, fb);
     const meta = document.createElement('div');
     meta.className = 'tile-meta';
@@ -126,7 +127,8 @@ export function createMasterControl({ api }) {
     num.textContent = i < 9 ? String(i + 1) : '';
     const label = document.createElement('span');
     label.className = 'tile-label';
-    label.textContent = `${t.label.replace(/^(input|media|pgm):/, '')} · ${t.role}`;
+    label.textContent = `${t.label} · ${t.role}`;
+    label.title = t.ref;
     const st = document.createElement('span');
     st.className = 'tile-state';
     meta.append(num, label, st);
@@ -178,10 +180,10 @@ export function createMasterControl({ api }) {
     const pvw = $('.mc-pvw', view);
     pgm.dataset.tally = sw?.reachable && p.enabled ? 'program' : '';
     pgm.dataset.frozen = sw?.reachable && sw.frozen ? '1' : '';
-    $('.mc-pgm-src', pgm).textContent = sw?.onAir ?? '';
+    $('.mc-pgm-src', pgm).textContent = humanizeMedia(sw?.onAir);
     const ref = sw?.reachable && dismissed !== sw.preview ? sw.preview : null;
     pvw.dataset.tally = ref ? 'preview' : '';
-    $('.mc-pvw-src', pvw).textContent = ref ?? '';
+    $('.mc-pvw-src', pvw).textContent = humanizeMedia(ref);
     const stream = ref ? liveStream(ref) : null;
     if (stream !== pvwStream) {
       pvwPlayer?.stop();

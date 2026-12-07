@@ -27,6 +27,7 @@
   <nav class="tabs" role="tablist" aria-label="Views">
     <button type="button" role="tab" id="tab-inputs" aria-controls="view-inputs" aria-selected="true">Inputs</button>
     <button type="button" role="tab" id="tab-pipelines" aria-controls="view-pipelines" aria-selected="false" tabindex="-1">Pipelines</button>
+    <button type="button" role="tab" id="tab-media" aria-controls="view-media" aria-selected="false" tabindex="-1">Media</button>
   </nav>
   <main id="view-inputs" role="tabpanel" aria-labelledby="tab-inputs">
     <section>
@@ -62,6 +63,27 @@
       <p id="pipelines-note" class="muted small" role="status"></p>
       <div id="pipelines" class="grid pipeline-grid"></div>
       <p id="no-pipelines" class="muted" hidden>No pipelines yet — use “New pipeline” to send an input to YouTube, Facebook or any RTMP/SRT destination.</p>
+    </section>
+  </main>
+
+  <main id="view-media" role="tabpanel" aria-labelledby="tab-media" hidden>
+    <section>
+      <div class="section-head">
+        <h2>Media library</h2>
+      </div>
+      <p class="muted small">Stills and looping clips for placeholders, pure-playback events and mid-stream ads. Add a clip to a pipeline under <b>Edit pipeline &rarr; Extra sources</b>; it then appears as a tile in master control.</p>
+      <div data-admin>
+        <div id="media-drop" class="media-drop">
+          <p>Drag video or image files here, or</p>
+          <label class="btn-file">Choose files<input type="file" id="library-file" multiple accept="image/png,image/jpeg,video/mp4,video/quicktime,.mp4,.mov" hidden></label>
+          <p class="muted small">Accepted: PNG/JPEG up to 10 MB; MP4/MOV (H.264, HEVC or ProRes) up to 2 GiB, 1 h and 4096x2160. Clips are converted after upload; a clip can be used once it shows <b>ready</b>.</p>
+        </div>
+        <ul id="upload-list" class="upload-list" aria-label="Uploads"></ul>
+        <button type="button" id="upload-clear" class="secondary small-btn">Clear finished</button>
+      </div>
+      <p id="media-note" class="form-error" role="alert" hidden></p>
+      <ul id="media-grid" class="media-grid" aria-label="Media library"></ul>
+      <p id="media-empty" class="muted" hidden>No media yet.</p>
     </section>
   </main>
 
@@ -255,6 +277,13 @@
           <label>Primary <select name="primary"></select></label>
           <label class="encode-only">Backup <select name="backup"></select></label>
           <label class="encode-only">Placeholder <select name="placeholder"></select></label>
+          <div class="encode-only extras" id="extras">
+            <p class="extras-head">Extra sources <span class="muted small">(tiles in master control, in this order)</span></p>
+            <ul id="extras-choices" class="extras-choices"></ul>
+            <ol id="extras-order" class="extras-order" aria-label="Extra source order"></ol>
+            <p class="muted small">Upload clips on the <a href="#media">Media</a> tab; a clip can be picked once it is ready.</p>
+            <p class="form-error" id="extras-error" hidden></p>
+          </div>
           <div class="encode-only media-picker" id="media-picker">
             <img id="media-thumb" class="media-thumb" alt="Placeholder preview" width="160" height="90" hidden>
             <div class="media-actions">
@@ -262,7 +291,7 @@
               <button type="button" id="media-delete" class="small" hidden>Delete media</button>
               <progress id="media-progress" max="100" value="0" hidden></progress>
             </div>
-            <p class="muted small">PNG or JPEG (up to 10 MB), or an MP4/MOV loop (H.264, HEVC or ProRes, 1 s to 1 h, up to 4096x2160; converted after upload). Empty = built-in slate.</p>
+            <p class="muted small">PNG or JPEG (up to 10 MB), or an MP4/MOV loop (H.264, HEVC or ProRes, 1 s to 1 h, up to 4096x2160; converted after upload). Empty = built-in slate. Manage clips on the <a href="#media">Media</a> tab.</p>
             <p class="muted small" id="media-status" hidden></p>
             <p class="form-error" id="media-error" hidden></p>
           </div>

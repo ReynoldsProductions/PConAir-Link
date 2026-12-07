@@ -127,9 +127,26 @@ after the last request, and refuses new ones beyond `THUMBS_MAX` (default 16, an
   camera first. The picture changes once per keyframe, so a long GOP means a slow tile.
 - Needs the SRT tap (`:9998`) in OME's Server.xml, same as egress and the switcher. Nothing is written to disk.
 
+## Media library
+
+Open the **Media** tab (`#media`). Everyone can see the clips (thumbnail, state, length, and which pipelines use each
+one); admins can also upload and delete.
+
+- **Upload:** drag files onto the drop zone or use **Choose files**; several at once are queued and sent one by one,
+  each with its own progress bar. Accepted: PNG/JPEG up to 10 MB; MP4/MOV (H.264, HEVC or ProRes) up to 2 GiB, 1 h and
+  4096x2160. Errors show the reason (too large, wrong type, or what the probe rejected).
+- **Converting:** a video is re-encoded once after upload (the card shows `converting N%`) into the format the engine
+  plays. It can be used as soon as it shows **ready**. Stills are ready at once.
+- **Delete:** refused while a pipeline uses the clip; the message names the pipelines. Remove it from them first.
+- **Add a clip to a pipeline:** Pipelines -> **Edit** -> Sources -> **Extra sources**: tick the clip (built-ins, other
+  inputs and programs are listed too) and use the arrows to set the order. Saving an on-air pipeline applies live and
+  asks first if the change needs an engine restart.
+- **Cut to it:** master control (`#/mc/<pipeline>`) shows each extra as a tile in that order (hot keys 1-9). Click to
+  preview, then TAKE, or cut directly. Names show without the internal 12-character prefix.
+
 ## Media loops (clips)
 
-Admins upload stills (PNG/JPEG) and loops (MP4/MOV with H.264, HEVC or ProRes) in the pipeline editor. A loop is
+Admins upload stills (PNG/JPEG) and loops (MP4/MOV with H.264, HEVC or ProRes) on the Media tab (or the editor's placeholder picker). A loop is
 converted after upload (state `conforming`, then `ready`); only `ready` loops can be chosen as a source.
 
 | Setting (console env) | Default | Meaning |

@@ -171,3 +171,29 @@ dialog.drawer[open] { display: flex; }
 /* Operators never see admin-only controls (the server refuses them anyway: access.js). */
 body[data-role="operator"] [data-admin] { display: none !important; }
 .hint { color: var(--muted); font-size: 13px; margin: 4px 0 8px; }
+
+/* --- 3H: media library and extra sources --- */
+.media-drop { border: 2px dashed var(--line); border-radius: 10px; padding: 16px; text-align: center; margin: 8px 0; }
+.media-drop.over { border-color: var(--accent); background: rgba(76, 141, 255, .08); }
+.media-drop p { margin: 4px 0; }
+.upload-list { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 4px; }
+.up-row { display: grid; grid-template-columns: minmax(120px, 1fr) 140px minmax(120px, 2fr); gap: 10px; align-items: center; font-size: 13px; }
+.up-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.up-failed .up-msg { color: #ffb4b6; }
+.up-ok .up-msg { color: var(--live); }
+.media-grid { list-style: none; margin: 12px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+.media-card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; display: grid; align-content: start; }
+.media-card-thumb { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: #000; display: block; }
+.media-card-body { padding: 10px 12px 12px; display: grid; gap: 6px; justify-items: start; }
+.media-card-name { word-break: break-all; }
+.media-card progress { width: 100%; }
+.extras { display: grid; gap: 6px; }
+.extras-head { margin: 0; font-size: 13px; color: var(--muted); }
+.extras-choices, .extras-order { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.extras-choices { max-height: 220px; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; padding: 6px; }
+.extra-choice label { display: flex; align-items: center; gap: 8px; }
+.extra-choice.conforming { opacity: .7; }
+.extra-thumb { border-radius: 3px; background: #000; object-fit: cover; }
+.extras-order li { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.extras-order li span { flex: 1; min-width: 0; word-break: break-all; }
+@media (max-width: 720px) { .up-row { grid-template-columns: 1fr; } }

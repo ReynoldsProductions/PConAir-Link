@@ -35,7 +35,10 @@ test('operators and the API key read previews and the narrow summary; list, uplo
         assert.equal((await fetch(`${t.base}/api/media/${name}/thumb`, { headers: h })).status, 200);
         assert.equal((await fetch(`${t.base}/api/media/default-slate`, { headers: h })).status, 200);
         const sum = await fetch(`${t.base}/api/media/summary`, { headers: h });
-        assert.deepEqual((await sum.json()).data.media, [{ name, kind: 'image', state: 'ready' }]);
+        const [row] = (await sum.json()).data.media;
+        assert.deepEqual([row.name, row.kind, row.state, row.usedBy], [name, 'image', 'ready', []]);
+        assert.equal(row.path, undefined);
+        assert.equal(typeof row.size, 'number');
         assert.equal((await fetch(`${t.base}/api/media`, { headers: h })).status, 403);
         assert.equal((await fetch(`${t.base}/api/media/${name}`, { method: 'DELETE', headers: { ...h, 'X-C2C-Request': '1' } })).status, 403);
         assert.equal((await fetch(`${t.base}/api/media`, { method: 'POST', headers: { ...h, 'X-C2C-Request': '1' }, body: png })).status, 403);

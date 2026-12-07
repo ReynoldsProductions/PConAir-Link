@@ -3,13 +3,14 @@
 
 import { createSlotForm } from './pipeline-slot.js';
 import { SLOTS, editWarnings } from './pipeline-format.js';
+import { displayName, extraChoices, extrasFromApi, extrasToApi, extrasProblem, toggleExtra, moveExtra, refLabel, anyConforming } from './media-model.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const option = (value, label) => Object.assign(document.createElement('option'), { value, textContent: label });
 const num = (v) => (v === '' ? undefined : Number(v));
 const BUILTIN = ['bars', 'black'];
 const MAX_UPLOAD = 10 * 1024 * 1024;
-const shortName = (n) => n.replace(/^[0-9a-f]{12}-/, '');
+const shortName = displayName;
 
 function fill(select, options, value) {
   select.replaceChildren(...options.map(([v, l]) => option(v, l)));
@@ -25,6 +26,8 @@ export function createPipelineEditor({ api, getInputs, getPipelines, getCatalog,
   let editing = null; // pipeline view being edited, or null when creating
   let kbpsDirty = false;
   let media = []; // GET /api/media
+  let extras = []; // ordered [{ ref }]: sources.extra (room for per-extra options)
+  let extrasTimer = null;
 
   const sourceOptions = (exclude) => [
     ...getInputs().map((i) => [`input:${i.name}`, `Input: ${i.label || i.name}`]),
@@ -84,6 +87,68 @@ export function createPipelineEditor({ api, getInputs, getPipelines, getCatalog,
     syncKbpsWarn();
   }
 
+  // ---- extra sources ----
+  const takenRoles = () => Object.fromEntries([[f.primary.value, 'primary'], [f.backup.value, 'backup'], [f.placeholder.value, 'placeholder']].filter(([r]) => r));
+  const choices = () => extraChoices({ media, inputs: getInputs(), pipelines: getPipelines(), self: editing?.name, taken: takenRoles() });
+
+  function choiceRow(c) {
+    const li = document.createElement('li');
+    li.className = `extra-choice${c.state === 'conforming' ? ' conforming' : ''}`;
+    li.dataset.ref = c.ref;
+    const label = document.createElement('label');
+    label.className = 'check';
+    const box = Object.assign(document.createElement('input'), { type: 'checkbox', checked: extras.some((e) => e.ref === c.ref) });
+    box.disabled = c.disabled && !box.checked;
+    box.addEventListener('change', () => { extras = toggleExtra(extras, c.ref, box.checked); renderExtras(); });
+    label.append(box);
+    if (c.thumb) {
+      const img = Object.assign(document.createElement('img'), { src: c.thumb, alt: '', width: 64, height: 36, loading: 'lazy' });
+      img.className = 'extra-thumb';
+      img.addEventListener('error', () => { img.hidden = true; });
+      label.append(img);
+    }
+    const text = document.createElement('span');
+    text.textContent = c.label;
+    text.title = c.ref;
+    label.append(text);
+    const note = c.note || c.detail;
+    if (note) label.append(Object.assign(document.createElement('small'), { className: 'muted', textContent: ` ${c.note ? `(${c.note})` : note}` }));
+    li.append(label);
+    return li;
+  }
+
+  function orderRow(e, i, known) {
+    const li = document.createElement('li');
+    li.dataset.ref = e.ref;
+    const name = Object.assign(document.createElement('span'), { textContent: `${i + 1}. ${refLabel(e.ref)}${known.has(e.ref) ? '' : ' (missing)'}` });
+    const btn = (text, aria, fn, disabled) => {
+      const b = Object.assign(document.createElement('button'), { type: 'button', textContent: text, disabled });
+      b.className = 'small-btn secondary';
+      b.setAttribute('aria-label', `${aria} ${refLabel(e.ref)}`);
+      b.addEventListener('click', fn);
+      return b;
+    };
+    li.append(name,
+      btn('↑', 'Move up', () => { extras = moveExtra(extras, e.ref, -1); renderExtras(); }, i === 0),
+      btn('↓', 'Move down', () => { extras = moveExtra(extras, e.ref, 1); renderExtras(); }, i === extras.length - 1),
+      btn('Remove', 'Remove', () => { extras = toggleExtra(extras, e.ref, false); renderExtras(); }, false));
+    return li;
+  }
+
+  function renderExtras() {
+    const list = choices();
+    const known = new Set(list.map((c) => c.ref));
+    $('#extras-choices').replaceChildren(...list.map(choiceRow));
+    $('#extras-order').replaceChildren(...extras.map((e, i) => orderRow(e, i, known)));
+    $('#extras-order').hidden = extras.length === 0;
+    const problem = extrasProblem(extras, { known });
+    const err = $('#extras-error');
+    err.textContent = problem ?? '';
+    err.hidden = !problem;
+    clearTimeout(extrasTimer);
+    if (dialog.open && anyConforming(media)) extrasTimer = setTimeout(async () => { await loadMedia(); renderExtras(); }, 2000);
+  }
+
   // ---- placeholder media ----
   const mediaError = (msg) => { const el = $('#media-error'); el.textContent = msg ?? ''; el.hidden = !msg; };
 
@@ -100,6 +165,7 @@ export function createPipelineEditor({ api, getInputs, getPipelines, getCatalog,
     const imgs = media.filter((m) => m.state === 'ready').map((m) => [`media:${m.name}`, m.kind === 'loop' ? `Loop: ${shortName(m.name)} (${m.width}x${m.height}, ${Math.round(m.duration)} s)` : `Image: ${shortName(m.name)} (${m.width}x${m.height})`]);
     fill(f.placeholder, [['', 'Built-in slate'], ...BUILTIN.map((b) => [b, b]), ...imgs, ...sourceOptions(editing?.name)], selected ?? '');
     syncMedia();
+    if (catalog) renderExtras();
   }
 
   async function loadMedia() {
@@ -200,6 +266,7 @@ export function createPipelineEditor({ api, getInputs, getPipelines, getCatalog,
     fill(f.backup, [['', 'None'], ...srcs], p.sources.backup ?? '');
     await loadMedia();
     mediaError(null);
+    extras = extrasFromApi(p.sources.extra);
     fillPlaceholder(p.sources.placeholder);
 
     const sizes = [...new Set(catalog.formats.map((x) => x.size))];
@@ -225,9 +292,11 @@ export function createPipelineEditor({ api, getInputs, getPipelines, getCatalog,
     syncKbpsWarn();
     showError(null);
     dialog.showModal();
+    renderExtras();
   }
 
   function close() {
+    clearTimeout(extrasTimer);
     slots && SLOTS.forEach((s) => slots[s].scrub());
     dialog.close();
   }
@@ -239,7 +308,7 @@ export function createPipelineEditor({ api, getInputs, getPipelines, getCatalog,
     if (!pt) {
       if (f.backup.value) sources.backup = f.backup.value;
       if (f.placeholder.value) sources.placeholder = f.placeholder.value;
-      sources.extra = editing?.sources?.extra ?? [];
+      sources.extra = extrasToApi(extras);
     }
     const outputs = Object.fromEntries(SLOTS.filter((s) => slots[s].used()).map((s) => [s, slots[s].read()]));
     const main = { id: 'main', video: { codec: f.codec.value, kbps: num(f.kbps.value), gopSeconds: editing?.renditions?.[0]?.video?.gopSeconds }, audio: { kbps: num(f.audioKbps.value) } };
@@ -299,7 +368,8 @@ export function createPipelineEditor({ api, getInputs, getPipelines, getCatalog,
   f.kbps.addEventListener('input', () => { kbpsDirty = true; syncKbpsWarn(); });
   f.codec.addEventListener('change', () => syncCodec());
   f.autoReturn.addEventListener('change', syncMode);
-  f.placeholder.addEventListener('change', syncMedia);
+  f.placeholder.addEventListener('change', () => { syncMedia(); renderExtras(); });
+  [f.primary, f.backup].forEach((el) => el.addEventListener('change', renderExtras));
   $('#media-file').addEventListener('change', (e) => onUpload(e.target.files[0]));
   $('#media-delete').addEventListener('click', onDeleteMedia);
   $('#pd-close').addEventListener('click', close);

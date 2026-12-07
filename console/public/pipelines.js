@@ -12,14 +12,15 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const enc = encodeURIComponent;
 const NOT_YET = 'Not available yet on this console.';
 
-export function createPipelines({ api, showBanner, getInputs }) {
+export function createPipelines({ api, showBanner, getInputs, onTab }) {
   let list = [];
   let catalog = null; // /api/pipelines/formats response
   let timer = null;
   const pending = new Set();
 
   // ---- tabs ----
-  const tabs = [$('#tab-inputs'), $('#tab-pipelines')];
+  const tabs = [$('#tab-inputs'), $('#tab-pipelines'), $('#tab-media')];
+  const HASH = ['', '#pipelines', '#media'];
   function selectTab(tab, focus = false) {
     tabs.forEach((t) => {
       const on = t === tab;
@@ -29,9 +30,11 @@ export function createPipelines({ api, showBanner, getInputs }) {
     });
     if (focus) tab.focus();
     const onPipelines = tab === tabs[1];
-    history.replaceState(null, '', onPipelines ? '#pipelines' : location.pathname + location.search);
+    const hash = HASH[tabs.indexOf(tab)];
+    history.replaceState(null, '', hash || location.pathname + location.search);
     if (onPipelines) startPolling();
     else stopPolling();
+    onTab?.(tab.id);
   }
   tabs.forEach((t, i) => {
     t.addEventListener('click', () => selectTab(t));
@@ -80,7 +83,8 @@ export function createPipelines({ api, showBanner, getInputs }) {
     onSaved: async (msg) => { if (msg) showBanner(msg, 'info'); await refresh(); },
   });
   $('#add-pipeline').addEventListener('click', () => editor.open(null));
-  if (location.hash === '#pipelines') selectTab(tabs[1]);
+  const startTab = HASH.indexOf(location.hash);
+  if (startTab > 0) selectTab(tabs[startTab]);
 
   // ---- cards ----
   const cardFor = (name) => document.querySelector(`#pipelines [data-pipeline="${CSS.escape(name)}"]`);
