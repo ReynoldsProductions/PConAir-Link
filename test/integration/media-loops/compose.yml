@@ -1,0 +1,86 @@
+# Media-loops rig (lane 3A). TEST-ONLY secrets (TESTKEY-*). Run via run.sh.
+#   ome (test Server.xml) + studio-a + the REAL console (uploads, conform) + the REAL switcher image.
+#   The console writes pipelines.json and /media; the switcher reads both. Host ports: 127.0.0.1 only, block 23200-23299.
+name: ${INT_PROJECT:-wt-3a}
+
+x-ffmpeg-image: &ffmpeg linuxserver/ffmpeg@sha256:66fa8e2351fb78f9dad2c59c946be2658edcc529339320da3f2cf788312368af
+
+services:
+  ome:
+    image: ovenmedialabs/ovenmediaengine:v0.21.0
+    environment:
+      OME_API_TOKEN: TESTKEY-OMEAPITOKEN01
+      OME_SRT_PASSPHRASE: TESTKEY-OMEBACKHAUL01
+    volumes:
+      - ../ome/Server.xml:/opt/ovenmediaengine/bin/origin_conf/Server.xml:ro
+      - ${WORK:?run via run.sh}/rec:/recordings
+    ports:
+      - "127.0.0.1:${OME_API_PORT:-23281}:8081"
+    networks: [itest]
+
+  studio-a:
+    image: *ffmpeg
+    entrypoint: ["sh", "/studio.sh"]
+    user: "1000:1000"
+    environment: { LABEL: "STUDIO A", TONE: "440", STREAM: studioa, PASS: TESTKEY-OMEBACKHAUL01, SIZE: "1920x1080", RATE: "30000/1001" }
+    volumes:
+      - ../switcher/studio.sh:/studio.sh:ro
+    depends_on: [ome]
+    networks: [itest]
+
+  console:
+    build:
+      context: ../../../console
+    image: ${INT_PROJECT:-wt-3a}-c2c-console:itest
+    environment:
+      - CONSOLE_PASSWORD=TESTKEY-console-password-01
+      - OME_API_URL=http://ome:8081
+      - OME_ACCESS_TOKEN=TESTKEY-OMEAPITOKEN01
+      - INPUTS=studioa:8897
+      - INPUTS_FILE=/data/inputs.json
+      - STATE_FILE=/data/state.json
+      - PIPELINES_FILE=/data/pipelines.json
+      - USERS_FILE=/data/users.json
+      - AUDIT_FILE=/data/audit/audit.jsonl
+      - SWITCHER_STATUS_URL=http://switcher:8092
+      - MEDIA_DIR=/media
+    volumes:
+      - ${WORK}/data:/data
+      - ${WORK}/media:/media
+    ports:
+      - "127.0.0.1:${CONSOLE_PORT:-23220}:3020"
+    depends_on: [ome]
+    networks: [itest]
+
+  switcher:
+    build:
+      context: ../../..
+      dockerfile: switcher/Dockerfile
+    image: ${INT_PROJECT:-wt-3a}-c2c-switcher:itest
+    environment:
+      - PIPELINES_FILE=/data/pipelines.json
+      - MEDIA_DIR=/media
+      - OME_SRT_PASSPHRASE=TESTKEY-OMEBACKHAUL01
+      - OME_SRT_HOST=ome
+      - SWITCHER_SOURCE_URL_TEMPLATE=srt://ome:9998?streamid=default/app/{stream}
+      - NVIDIA_VISIBLE_DEVICES=${SWITCHER_GPUS:-all}
+    runtime: ${SWITCHER_RUNTIME:-nvidia}
+    volumes:
+      - ${WORK}/data:/data:ro
+      - ${WORK}/state:/state
+      - ${WORK}/media:/media:ro
+    ports:
+      - "127.0.0.1:${SWITCHER_PORT:-23292}:8092"
+    depends_on: [ome]
+    networks: [itest]
+
+  probe:
+    image: *ffmpeg
+    entrypoint: ["sleep", "infinity"]
+    volumes:
+      - ${WORK}/rec:/rec:ro
+    networks: [itest]
+
+networks:
+  itest:
+    driver: bridge

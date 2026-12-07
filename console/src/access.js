@@ -27,6 +27,12 @@ export const ROUTES = Object.freeze([
   { id: 'thumbs.list', methods: GET, re: R('/api/thumbs'), role: 'operator', key: true },
   { id: 'thumbs.image', methods: GET, re: R(`/api/thumbs/(input|pgm|static)/${N}\\.jpg`), role: 'operator', key: true },
 
+  // Media previews for the master-control view (read-only, no paths): thumbnails, the default slate and a narrow
+  // { name, kind, state } list. Listing with sizes/errors, upload and delete stay admin only (below).
+  { id: 'media.image', methods: GET, re: R(`/api/media/${N}/thumb`), role: 'operator', key: true },
+  { id: 'media.slate', methods: GET, re: R('/api/media/default-slate'), role: 'operator', key: true },
+  { id: 'media.summary', methods: GET, re: R('/api/media/summary'), role: 'operator', key: true },
+
   // Operator controls: start/stop, cut, take, record.
   { id: 'shoot', methods: POST, re: R('/api/shoot'), role: 'operator', key: true, action: 'shoot.set', detail: true },
   { id: 'recordings.clear', methods: POST, re: R('/api/recordings/clear'), role: 'operator', key: true, action: 'recordings.clear' },
@@ -51,7 +57,6 @@ export const ROUTES = Object.freeze([
   { id: 'config.input.delete', methods: POST, re: R(`/api/config/inputs/${N}/delete`), role: 'admin', action: 'input.delete', snap: 'input' },
   { id: 'config.input.passphrase', methods: POST, re: R(`/api/config/inputs/${N}/regenerate-passphrase`), role: 'admin', action: 'input.regenerate-passphrase', snap: 'input' },
   { id: 'media.list', methods: GET, re: R('/api/media'), role: 'admin' },
-  { id: 'media.image', methods: GET, re: R(`/api/media/${N}(/thumb)?`), role: 'admin' },
   { id: 'media.upload', methods: POST, re: R('/api/media'), role: 'admin', action: 'media.upload' },
   { id: 'media.delete', methods: ['DELETE'], re: R(`/api/media/${N}`), role: 'admin', action: 'media.delete' },
   { id: 'audit.read', methods: GET, re: R('/api/audit'), role: 'admin' },

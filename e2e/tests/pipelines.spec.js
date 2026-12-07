@@ -138,7 +138,7 @@ test('upload a placeholder image, use it, see inline errors, then delete it', as
   const file = page.locator('#media-file');
 
   await file.setInputFiles({ name: 'not-an-image.png', mimeType: 'image/png', buffer: Buffer.from('<svg/>') });
-  await expect(page.locator('#media-error')).toContainText(/PNG and JPEG/);
+  await expect(page.locator('#media-error')).toContainText(/PNG, JPEG, MP4 and MOV/);
 
   await file.setInputFiles({ name: 'Show Slate.png', mimeType: 'image/png', buffer: PNG_1X1 });
   await expect(select).toHaveValue(/^media:[0-9a-f]{12}-Show-Slate\.png$/);
@@ -159,6 +159,25 @@ test('upload a placeholder image, use it, see inline errors, then delete it', as
   await expect(page.locator('#pipeline-drawer')).toBeHidden();
   await enc.getByRole('button', { name: 'Edit' }).click();
   await select.selectOption(value);
+  await page.locator('#media-delete').click();
+  await expect(select).toHaveValue('');
+  await page.getByRole('button', { name: 'Cancel' }).click();
+});
+
+test('upload a loop: it converts, becomes selectable, and can be deleted', async () => {
+  const enc = page.locator('#pipelines .card[data-pipeline="enc"]');
+  await enc.getByRole('button', { name: 'Edit' }).click();
+  const select = page.locator('#pipeline-form [name="placeholder"]');
+  const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypqt  '), Buffer.alloc(64)]);
+
+  await page.locator('#media-file').setInputFiles({ name: 'Show Loop.mov', mimeType: 'video/quicktime', buffer: mp4 });
+  await expect(select).toHaveValue(/^media:[0-9a-f]{12}-Show-Loop\.mp4$/, { timeout: 20_000 });
+  await expect(select.locator('option:checked')).toContainText(/^Loop: Show-Loop\.mp4 \(1920x1080, 5 s\)/);
+  await expect(page.locator('#media-error')).toBeHidden();
+
+  await page.locator('#media-file').setInputFiles({ name: 'bad.mov', mimeType: 'video/quicktime', buffer: Buffer.from('not a video at all') });
+  await expect(page.locator('#media-error')).toContainText(/PNG, JPEG, MP4 and MOV/);
+
   await page.locator('#media-delete').click();
   await expect(select).toHaveValue('');
   await page.getByRole('button', { name: 'Cancel' }).click();

@@ -107,6 +107,28 @@ after the last request, and refuses new ones beyond `THUMBS_MAX` (default 16, an
   camera first. The picture changes once per keyframe, so a long GOP means a slow tile.
 - Needs the SRT tap (`:9998`) in OME's Server.xml, same as egress and the switcher. Nothing is written to disk.
 
+## Media loops (clips)
+
+Admins upload stills (PNG/JPEG) and loops (MP4/MOV with H.264, HEVC or ProRes) in the pipeline editor. A loop is
+converted after upload (state `conforming`, then `ready`); only `ready` loops can be chosen as a source.
+
+| Setting (console env) | Default | Meaning |
+|---|---|---|
+| `MEDIA_MAX_LOOP_BYTES` | 2147483648 | upload size cap, enforced while streaming |
+| `MEDIA_MAX_LOOP_SECONDS` | 3600 | longest accepted clip |
+| `MEDIA_CONFORM_ENCODER` | `software` | `nvenc` needs an ffmpeg with NVENC and a GPU in the console container (the stock image has neither) |
+| `MEDIA_CONFORM_THREADS` | 0 (auto) | x264 threads; lower it if conforming disturbs a live show |
+
+- Conforming runs ffmpeg inside `c2c-console` (the image already carries ffmpeg for stills), one job at a time, at
+  `nice 10`, so it never blocks the console. Expect roughly 1-3x real time for 1080p on a CPU like the SkullAi
+  i7-5820K; do large uploads between shows because x264 competes with the software encoder for CPU.
+- Disk: while converting, `MEDIA_DIR` holds the source plus the output (source is deleted when done). Leave room
+  for 2x the upload. Work files live in `MEDIA_DIR/.pending/`; poster frames in `MEDIA_DIR/.thumbs/`.
+- A console restart resumes the running job from scratch. A failed conform shows its reason in the editor and in
+  `GET /api/media`; delete it and upload a different encode of the clip (usual cause: a corrupt or odd source).
+- Back up `MEDIA_DIR` (the switcher reads the same folder read-only).
+- End-to-end check: `test/integration/media-loops/run.sh` (project `wt-3a`, ports 23200-23299).
+
 ## Diagnostics
 
 - Did the camera send anything? `sudo tcpdump -i <iface> -nn 'udp port <input-port> and host <camera-ip>'`.

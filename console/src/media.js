@@ -3,26 +3,30 @@
 // bytes (never the client's name or Content-Type), the size cap is enforced while streaming, and
 // ffprobe confirms the file really is a PNG/JPEG within the dimension cap before it is renamed in.
 
-import { open, mkdir, readdir, rename, rm, stat, chmod, readFile } from 'node:fs/promises';
+import { open, mkdir, readdir, rename, rm, stat, chmod, readFile, writeFile } from 'node:fs/promises';
 import { spawn as nodeSpawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HttpError } from './recording.js';
+import { PROBE_ARGS, checkLoopProbe, runConform, DEFAULT_MAX_LOOP_BYTES, DEFAULT_MAX_SECONDS } from './media-loops.js';
 
 export const MAX_BYTES = 10 * 1024 * 1024;
 export const MAX_WIDTH = 4096;
 export const MAX_HEIGHT = 2160;
-export const STORED_NAME_RE = /^[0-9a-f]{12}-[A-Za-z0-9_-]{1,64}\.(png|jpg)$/;
+export const STORED_NAME_RE = /^[0-9a-f]{12}-[A-Za-z0-9_-]{1,64}\.(png|jpg|mp4)$/;
 export const DEFAULT_SLATE_PATH = join(dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'default-slate.png');
 const THUMB_DIR = '.thumbs';
+const PENDING_DIR = '.pending';
+const MP4_ATOMS = new Set(['ftyp', 'moov', 'mdat', 'wide', 'free', 'skip']);
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const JPEG_MAGIC = Buffer.from([0xff, 0xd8, 0xff]);
 const CODEC = { png: 'png', jpg: 'mjpeg' };
 const THUMB_FALLBACK_MAX = 512 * 1024;
 
-// 'png' | 'jpg' | null, from the leading bytes only.
+// 'png' | 'jpg' | 'mp4' (MP4 or MOV) | null, from the leading bytes only.
 export function sniffType(head) {
+  if (head.length >= 8 && MP4_ATOMS.has(head.toString('latin1', 4, 8))) return 'mp4';
   if (head.length >= PNG_MAGIC.length && head.subarray(0, PNG_MAGIC.length).equals(PNG_MAGIC)) return 'png';
   if (head.length >= JPEG_MAGIC.length && head.subarray(0, JPEG_MAGIC.length).equals(JPEG_MAGIC)) return 'jpg';
   return null;
@@ -59,9 +63,30 @@ export function run(spawn, bin, args, timeoutMs = 15_000) {
   });
 }
 
-export function createMediaStore({ dir, spawn = nodeSpawn, ffprobe = 'ffprobe', ffmpeg = 'ffmpeg', maxBytes = MAX_BYTES, maxWidth = MAX_WIDTH, maxHeight = MAX_HEIGHT, clock = () => new Date() } = {}) {
-  const index = new Map(); // stored name -> { name, size, width, height, uploadedAt }
+const TYPE_ERROR = 'only PNG, JPEG, MP4 and MOV files are accepted';
+const noLog = { info() {}, error() {} };
+
+export function createMediaStore({
+  dir, spawn = nodeSpawn, ffprobe = 'ffprobe', ffmpeg = 'ffmpeg', maxBytes = MAX_BYTES, maxWidth = MAX_WIDTH, maxHeight = MAX_HEIGHT,
+  maxLoopBytes = DEFAULT_MAX_LOOP_BYTES, maxLoopSeconds = DEFAULT_MAX_SECONDS, conformEncoder = 'software', conformThreads = 0, nice = true,
+  conformTimeoutMs, clock = () => new Date(), log = noLog,
+} = {}) {
+  // stored name -> entry. Stills are always ready. Loops are { state: conforming | ready | failed, progress, error, ... }.
+  const index = new Map();
   const thumbJobs = new Map();
+  const queue = [];
+  const infos = new Map(); // name -> probe info for loops still to conform
+  let running = null; // { name, abort }
+  let idleWaiters = [];
+  const pendingDir = join(dir, PENDING_DIR);
+  const metaFile = (name) => join(pendingDir, `${name}.json`);
+  const srcFile = (name) => join(pendingDir, `${name}.src`);
+  const outFile = (name) => join(pendingDir, `${name}.out`);
+
+  const patch = (name, fields) => {
+    const cur = index.get(name);
+    if (cur) index.set(name, Object.freeze({ ...cur, ...fields }));
+  };
 
   async function probe(file, type) {
     const { code, stdout } = await run(spawn, ffprobe, ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name,width,height', '-of', 'json', file]);
@@ -75,24 +100,146 @@ export function createMediaStore({ dir, spawn = nodeSpawn, ffprobe = 'ffprobe', 
     }
   }
 
+  // Loop probe: { ok, info } | { ok: false, error }.
+  async function probeLoop(file) {
+    const { code, stdout } = await run(spawn, ffprobe, PROBE_ARGS(file), 30_000);
+    if (code !== 0) return { ok: false, error: 'not a valid MP4/MOV video' };
+    try {
+      return checkLoopProbe(JSON.parse(stdout), { maxWidth, maxHeight, maxSeconds: maxLoopSeconds });
+    } catch {
+      return { ok: false, error: 'not a valid MP4/MOV video' };
+    }
+  }
+
+  async function writeMeta(name) {
+    const e = index.get(name);
+    const tmp = `${metaFile(name)}.tmp`;
+    await writeFile(tmp, JSON.stringify({ name, state: e.state, error: e.error ?? null, size: e.size, uploadedAt: e.uploadedAt, info: infos.get(name) ?? null }), { mode: 0o600 });
+    await rename(tmp, metaFile(name));
+  }
+
+  async function dropPending(name) {
+    await Promise.all([srcFile(name), outFile(name), metaFile(name), `${metaFile(name)}.tmp`].map((f) => rm(f, { force: true })));
+  }
+
+  const loopFields = (info) => ({ kind: 'loop', width: info.width, height: info.height, fps: Number((info.fps[0] / info.fps[1]).toFixed(3)), duration: Number(info.duration.toFixed(3)) });
+  const NO_LOOP_FIELDS = { kind: 'loop', width: null, height: null, fps: null, duration: null };
+
   async function load() {
-    await mkdir(dir, { recursive: true });
+    await mkdir(pendingDir, { recursive: true });
     index.clear();
+    queue.length = 0;
+    infos.clear();
     for (const name of await readdir(dir)) {
       if (!STORED_NAME_RE.test(name)) {
         if (name.startsWith('.upload-')) await rm(join(dir, name), { force: true }); // interrupted upload
         continue;
       }
       const st = await stat(join(dir, name));
+      const uploadedAt = st.mtime.toISOString();
+      if (name.endsWith('.mp4')) {
+        const res = await probeLoop(join(dir, name));
+        index.set(name, Object.freeze({ name, ...(res.ok ? loopFields(res.info) : NO_LOOP_FIELDS), state: 'ready', progress: 100, error: null, size: st.size, uploadedAt }));
+        continue;
+      }
       const dims = await probe(join(dir, name), null);
-      index.set(name, { name, size: st.size, width: dims?.width ?? null, height: dims?.height ?? null, uploadedAt: st.mtime.toISOString() });
+      index.set(name, Object.freeze({ name, kind: 'image', state: 'ready', size: st.size, width: dims?.width ?? null, height: dims?.height ?? null, uploadedAt }));
     }
+    await resumePending();
     return index.size;
   }
 
-  // Streams `source` (async iterable of Buffers) to a temp file, validates, renames in. Throws HttpError.
+  // Jobs interrupted by a restart: conform again from the kept source, or show the failure.
+  async function resumePending() {
+    const metas = [];
+    for (const f of await readdir(pendingDir)) {
+      if (!f.endsWith('.json')) {
+        if (!f.endsWith('.src')) await rm(join(pendingDir, f), { force: true }); // partial output, temp meta
+        continue;
+      }
+      try {
+        const m = JSON.parse(await readFile(join(pendingDir, f), 'utf8'));
+        if (STORED_NAME_RE.test(m.name) && m.name.endsWith('.mp4') && `${m.name}.json` === f && !index.has(m.name)) metas.push(m);
+        else await rm(join(pendingDir, f), { force: true });
+      } catch {
+        await rm(join(pendingDir, f), { force: true });
+      }
+    }
+    metas.sort((a, b) => String(a.uploadedAt).localeCompare(String(b.uploadedAt)));
+    for (const m of metas) {
+      const base = { name: m.name, ...(m.info ? loopFields(m.info) : NO_LOOP_FIELDS), size: m.size, uploadedAt: m.uploadedAt };
+      const srcOk = Boolean(m.info) && await stat(srcFile(m.name)).then(() => true, () => false);
+      if (m.state === 'conforming' && srcOk) {
+        index.set(m.name, Object.freeze({ ...base, state: 'conforming', progress: 0, error: null }));
+        infos.set(m.name, m.info);
+        queue.push(m.name);
+        log.info(`[media] resuming conform of ${m.name}`);
+      } else {
+        const error = m.state === 'failed' ? m.error : 'interrupted by a restart and the source is gone';
+        index.set(m.name, Object.freeze({ ...base, state: 'failed', progress: 0, error }));
+        await rm(srcFile(m.name), { force: true });
+      }
+    }
+    pump();
+  }
+
+  // ---- conform queue: one ffmpeg at a time, never blocks the event loop ----
+  function pump() {
+    if (running) return;
+    if (!queue.length) {
+      const waiting = idleWaiters;
+      idleWaiters = [];
+      waiting.forEach((resolve) => resolve());
+      return;
+    }
+    const name = queue.shift();
+    const ctl = new AbortController();
+    running = { name, abort: () => ctl.abort() };
+    conform(name, ctl.signal)
+      .catch((err) => log.error(`[media] conform ${name}: ${err.message}`))
+      .finally(() => { running = null; pump(); });
+  }
+
+  async function conform(name, signal) {
+    const info = infos.get(name);
+    const started = Date.now();
+    await rm(outFile(name), { force: true });
+    const res = await runConform(info, srcFile(name), outFile(name), {
+      spawn, ffmpeg, encoder: conformEncoder, threads: conformThreads, nice, timeoutMs: conformTimeoutMs, signal,
+      onProgress: (progress) => patch(name, { progress }),
+    });
+    if (res.cancelled || !index.has(name)) {
+      await dropPending(name);
+      return;
+    }
+    let error = res.error;
+    if (res.ok) {
+      try {
+        await chmod(outFile(name), 0o644);
+        await rename(outFile(name), join(dir, name));
+        const st = await stat(join(dir, name));
+        await Promise.all([srcFile(name), metaFile(name)].map((f) => rm(f, { force: true })));
+        infos.delete(name);
+        patch(name, { state: 'ready', progress: 100, error: null, size: st.size });
+        log.info(`[audit] media conformed ${name} in ${((Date.now() - started) / 1000).toFixed(1)}s`);
+        return;
+      } catch (err) {
+        error = `could not store the conformed file: ${err.code ?? 'error'}`;
+      }
+    }
+    await Promise.all([outFile(name), srcFile(name)].map((f) => rm(f, { force: true })));
+    patch(name, { state: 'failed', progress: 0, error });
+    await writeMeta(name);
+    log.error(`[media] conform failed for ${name}: ${error}`);
+  }
+
+  const idle = () => (running || queue.length ? new Promise((resolve) => { idleWaiters.push(resolve); }) : Promise.resolve());
+
+  // ---- upload ----
+  // Streams `source` (async iterable of Buffers) to a temp file, validates, stores. Throws HttpError.
+  // Images are ready at once; loops are queued for conforming and returned with state "conforming".
   async function upload(source, originalName, declaredLength) {
-    if (declaredLength !== undefined && declaredLength > maxBytes) throw new HttpError(413, `file too large (max ${maxBytes} bytes)`);
+    if (declaredLength !== undefined && declaredLength > maxLoopBytes) throw new HttpError(413, `file too large (max ${maxLoopBytes} bytes)`);
     await mkdir(dir, { recursive: true });
     const tmp = join(dir, `.upload-${randomBytes(8).toString('hex')}.tmp`);
     const fh = await open(tmp, 'wx', 0o600);
@@ -104,28 +251,19 @@ export function createMediaStore({ dir, spawn = nodeSpawn, ffprobe = 'ffprobe', 
       let type = null;
       for await (const chunk of source) {
         size += chunk.length;
-        if (size > maxBytes) throw new HttpError(413, `file too large (max ${maxBytes} bytes)`);
         if (!type) {
           head = Buffer.concat([head, chunk]).subarray(0, 8);
           type = sniffType(head);
-          if (!type && head.length >= PNG_MAGIC.length) throw new HttpError(415, 'only PNG and JPEG images are accepted');
+          if (!type && head.length >= PNG_MAGIC.length) throw new HttpError(415, TYPE_ERROR);
         }
+        const cap = !type || type === 'mp4' ? maxLoopBytes : maxBytes;
+        if (size > cap) throw new HttpError(413, `file too large (max ${cap} bytes)`);
         await fh.write(chunk);
       }
       type ??= sniffType(head);
-      if (!size || !type) throw new HttpError(415, 'only PNG and JPEG images are accepted');
+      if (!size || !type) throw new HttpError(415, TYPE_ERROR);
       await closeFh();
-      const dims = await probe(tmp, type);
-      if (!dims) throw new HttpError(422, 'not a valid PNG/JPEG image');
-      if (dims.width < 1 || dims.height < 1 || dims.width > maxWidth || dims.height > maxHeight) {
-        throw new HttpError(422, `image is ${dims.width}x${dims.height}; maximum is ${maxWidth}x${maxHeight}`);
-      }
-      const name = `${randomBytes(6).toString('hex')}-${sanitiseName(originalName)}.${type}`;
-      await chmod(tmp, 0o644);
-      await rename(tmp, join(dir, name));
-      const entry = Object.freeze({ name, size, ...dims, uploadedAt: clock().toISOString() });
-      index.set(name, entry);
-      return entry;
+      return type === 'mp4' ? await acceptLoop(tmp, size, originalName) : await acceptImage(tmp, size, originalName, type);
     } catch (err) {
       await closeFh().catch(() => {});
       await rm(tmp, { force: true });
@@ -133,25 +271,72 @@ export function createMediaStore({ dir, spawn = nodeSpawn, ffprobe = 'ffprobe', 
     }
   }
 
-  const list = () => [...index.values()].sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt));
-  const names = () => [...index.keys()].map((name) => ({ name }));
-  const has = (name) => STORED_NAME_RE.test(name) && index.has(name);
-
-  async function remove(name) {
-    if (!has(name)) throw new HttpError(404, `unknown media: ${name}`);
-    await rm(join(dir, name), { force: true });
-    await rm(join(dir, THUMB_DIR, `${name}.jpg`), { force: true });
-    index.delete(name);
+  async function acceptImage(tmp, size, originalName, type) {
+    const dims = await probe(tmp, type);
+    if (!dims) throw new HttpError(422, 'not a valid PNG/JPEG image');
+    if (dims.width < 1 || dims.height < 1 || dims.width > maxWidth || dims.height > maxHeight) {
+      throw new HttpError(422, `image is ${dims.width}x${dims.height}; maximum is ${maxWidth}x${maxHeight}`);
+    }
+    const name = `${randomBytes(6).toString('hex')}-${sanitiseName(originalName)}.${type}`;
+    await chmod(tmp, 0o644);
+    await rename(tmp, join(dir, name));
+    const entry = Object.freeze({ name, kind: 'image', state: 'ready', size, ...dims, uploadedAt: clock().toISOString() });
+    index.set(name, entry);
+    return entry;
   }
 
-  async function makeThumb(name) {
+  async function acceptLoop(tmp, size, originalName) {
+    const res = await probeLoop(tmp);
+    if (!res.ok) throw new HttpError(422, res.error);
+    const name = `${randomBytes(6).toString('hex')}-${sanitiseName(originalName)}.mp4`;
+    await mkdir(pendingDir, { recursive: true });
+    await rename(tmp, srcFile(name));
+    index.set(name, Object.freeze({ name, ...loopFields(res.info), state: 'conforming', progress: 0, error: null, size, uploadedAt: clock().toISOString() }));
+    infos.set(name, res.info);
+    try {
+      await writeMeta(name);
+    } catch (err) {
+      index.delete(name);
+      infos.delete(name);
+      await dropPending(name);
+      throw err;
+    }
+    await makeThumb(name, res.info).catch(() => null); // poster frame from the source; best effort
+    queue.push(name);
+    pump();
+    return index.get(name);
+  }
+
+  const list = () => [...index.values()].sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt));
+  // Names a pipeline may reference: stills and loops that are ready.
+  const names = () => [...index.values()].filter((e) => e.state === 'ready').map(({ name }) => ({ name }));
+  const exists = (name) => STORED_NAME_RE.test(name) && index.has(name);
+  const has = (name) => exists(name) && index.get(name).state === 'ready';
+
+  async function remove(name) {
+    if (!exists(name)) throw new HttpError(404, `unknown media: ${name}`);
+    index.delete(name); // first, so a running conform sees it was cancelled
+    if (running?.name === name) running.abort();
+    const qi = queue.indexOf(name);
+    if (qi >= 0) queue.splice(qi, 1);
+    infos.delete(name);
+    await rm(join(dir, name), { force: true });
+    await rm(join(dir, THUMB_DIR, `${name}.jpg`), { force: true });
+    if (running?.name !== name) await dropPending(name);
+  }
+
+  async function makeThumb(name, info) {
     const out = join(dir, THUMB_DIR, `${name}.jpg`);
     try {
       return { file: out, buf: await readFile(out) };
     } catch { /* not cached yet */ }
     await mkdir(join(dir, THUMB_DIR), { recursive: true });
     const tmp = `${out}.${randomBytes(4).toString('hex')}.tmp.jpg`;
-    const { code } = await run(spawn, ffmpeg, ['-v', 'error', '-y', '-i', join(dir, name), '-vf', 'scale=320:-2', '-frames:v', '1', '-q:v', '5', tmp]);
+    const isLoop = name.endsWith('.mp4');
+    const input = isLoop && !has(name) ? srcFile(name) : join(dir, name);
+    const duration = info?.duration ?? index.get(name)?.duration ?? 2;
+    const seek = isLoop ? ['-ss', Math.min(1, duration / 2).toFixed(2)] : [];
+    const { code } = await run(spawn, ffmpeg, ['-v', 'error', '-y', '-protocol_whitelist', 'file', ...seek, '-i', input, '-vf', 'scale=320:-2', '-frames:v', '1', '-q:v', '5', tmp], 30_000);
     if (code === 0) {
       await rename(tmp, out);
       return { file: out, buf: await readFile(out) };
@@ -162,10 +347,11 @@ export function createMediaStore({ dir, spawn = nodeSpawn, ffprobe = 'ffprobe', 
 
   // { type, body } for a small JPEG preview; falls back to the image itself when small; null otherwise.
   async function thumb(name) {
-    if (!has(name)) throw new HttpError(404, `unknown media: ${name}`);
+    if (!exists(name)) throw new HttpError(404, `unknown media: ${name}`);
     if (!thumbJobs.has(name)) thumbJobs.set(name, makeThumb(name).finally(() => thumbJobs.delete(name)));
     const made = await thumbJobs.get(name).catch(() => null);
     if (made) return { type: 'image/jpeg', body: made.buf };
+    if (name.endsWith('.mp4')) return null;
     if (index.get(name).size <= THUMB_FALLBACK_MAX) return { type: name.endsWith('.png') ? 'image/png' : 'image/jpeg', body: await readFile(join(dir, name)) };
     return null;
   }
@@ -174,5 +360,5 @@ export function createMediaStore({ dir, spawn = nodeSpawn, ffprobe = 'ffprobe', 
     return { type: 'image/png', body: await readFile(DEFAULT_SLATE_PATH) };
   }
 
-  return Object.freeze({ load, upload, list, names, has, remove, thumb, defaultSlate });
+  return Object.freeze({ load, upload, list, names, has, exists, remove, thumb, defaultSlate, idle });
 }
