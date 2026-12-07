@@ -15,6 +15,7 @@ import { parsePreviewPath, proxyPreview } from './preview.js';
 import { createThrottle } from './throttle.js';
 import { createPipelinesRoutes } from './routes/pipelines.js';
 import { createMediaRoutes } from './routes/media.js';
+import { createThumbsRoutes } from './routes/thumbs.js';
 
 export { checkBasicAuth } from './auth.js';
 
@@ -107,11 +108,12 @@ export function isHttps(req, trustProxy) {
   return Boolean(trustProxy) && String(req.headers['x-forwarded-proto'] ?? '').split(',').pop().trim().toLowerCase() === 'https';
 }
 
-export function createApp({ config, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle(), pipelines, egressClient, switcher, presets, capabilities, media, uploadLimiter, users, audit = NO_AUDIT, authenticator, control = createThrottle({ maxFails: 120, windowMs: 60_000, lockMs: 20_000 }), userThrottle = createThrottle({ maxFails: 20, windowMs: 10 * 60_000, lockMs: 5 * 60_000 }), trust = config.trustProxy ? createTrustMatcher(config.trustedProxies ?? [], { log }) : null }) {
+export function createApp({ config, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle(), pipelines, egressClient, switcher, presets, capabilities, media, uploadLimiter, thumbs, statics, users, audit = NO_AUDIT, authenticator, control = createThrottle({ maxFails: 120, windowMs: 60_000, lockMs: 20_000 }), userThrottle = createThrottle({ maxFails: 20, windowMs: 10 * 60_000, lockMs: 5 * 60_000 }), trust = config.trustProxy ? createTrustMatcher(config.trustedProxies ?? [], { log }) : null }) {
   const viaTrustedProxy = (req) => Boolean(trust?.isTrusted(req.socket?.remoteAddress));
   const authenticate = authenticator ?? createAuthenticator({ config, users });
   const adminRoutes = createAdminRoutes({ users, audit });
   const mediaRoutes = media ? createMediaRoutes({ media, pipelines, limiter: uploadLimiter, log }) : null;
+  const thumbsRoutes = thumbs ? createThumbsRoutes({ thumbs, statics }) : null;
   const pipelineRoutes = pipelines ? createPipelinesRoutes({ config, pipelines, recording, egressClient, switcher, presets, capabilities, log }) : null;
 
   async function recordings(showAll) {
@@ -277,6 +279,11 @@ export function createApp({ config, recording, inputs, state, listRecordings, pu
     const authKind = principal.kind;
     if (adminRoutes.handles(hit.route)) {
       const r = await adminRoutes.handle({ req, url, principal, route: hit.route, match: hit.match, readJson });
+      return json(res, r.status, { success: true, data: r.data, error: null });
+    }
+    if (thumbsRoutes?.matches(pathname)) {
+      const r = await thumbsRoutes.handle({ pathname });
+      if (r.raw) return send(res, r.raw.status, r.raw.body, { 'Content-Type': r.raw.type, ...r.raw.headers });
       return json(res, r.status, { success: true, data: r.data, error: null });
     }
     if (mediaRoutes?.matches(pathname)) {

@@ -96,6 +96,17 @@ Use `docker compose up -d` (not `restart`) after editing `.env` so the container
   Set `C2C_TRUST_PROXY=1` there so the rightmost `X-Forwarded-For` entry (the one your proxy appends) is used instead.
   Leave it unset when clients connect directly, or anyone can forge the header.
 
+## Thumbnails
+
+Source tiles fetch `GET /api/thumbs/input/<name>.jpg` / `/pgm/<name>.jpg` (see PIPELINES_API.md). The console runs
+one small `ffmpeg` per source someone is looking at (about 0.05 of a CPU core each for 1080p59.94), stops it 30 s
+after the last request, and refuses new ones beyond `THUMBS_MAX` (default 16, answer 503).
+
+- Which grabbers are running, and why one is stuck: `GET /api/thumbs` (`state`, `lastError`, `retries`).
+- `204` with `X-Thumb-State: source-missing` means OME has no such stream: check the input's listener and the
+  camera first. The picture changes once per keyframe, so a long GOP means a slow tile.
+- Needs the SRT tap (`:9998`) in OME's Server.xml, same as egress and the switcher. Nothing is written to disk.
+
 ## Diagnostics
 
 - Did the camera send anything? `sudo tcpdump -i <iface> -nn 'udp port <input-port> and host <camera-ip>'`.

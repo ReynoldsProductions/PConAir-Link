@@ -21,6 +21,10 @@ export const ROUTES = Object.freeze([
   { id: 'pipelines.list', methods: GET, re: R('/api/pipelines'), role: 'operator', key: true },
   { id: 'pipelines.formats', methods: GET, re: R('/api/pipelines/formats'), role: 'operator', key: true },
 
+  // Live thumbnails: JPEG bytes, no secrets. Companion may fetch them.
+  { id: 'thumbs.list', methods: GET, re: R('/api/thumbs'), role: 'operator', key: true },
+  { id: 'thumbs.image', methods: GET, re: R(`/api/thumbs/(input|pgm|static)/${N}\\.jpg`), role: 'operator', key: true },
+
   // Operator controls: start/stop, cut, take, record.
   { id: 'shoot', methods: POST, re: R('/api/shoot'), role: 'operator', key: true, action: 'shoot.set', detail: true },
   { id: 'recordings.clear', methods: POST, re: R('/api/recordings/clear'), role: 'operator', key: true, action: 'recordings.clear' },
