@@ -48,6 +48,12 @@ function positive(raw, fallback, name) {
   return n;
 }
 
+function conformEncoder(raw) {
+  const v = (raw || 'software').toLowerCase();
+  if (!['software', 'nvenc'].includes(v)) throw new ConfigError('MEDIA_CONFORM_ENCODER must be software or nvenc');
+  return v;
+}
+
 function trustedProxies(raw) {
   try {
     return parseTrustedList(raw);
@@ -105,6 +111,10 @@ export function loadConfig(env = process.env) {
     ffmpegBin: env.FFMPEG_BIN || 'ffmpeg',
     // 32-byte key (base64 or hex): encrypts stream keys/passphrases inside pipelines.json. Unset = plain (mode 0600).
     secretsKey: secretsKey(env.C2C_SECRETS_KEY),
+    mediaMaxLoopBytes: positive(env.MEDIA_MAX_LOOP_BYTES, 2 * 1024 * 1024 * 1024, 'MEDIA_MAX_LOOP_BYTES'),
+    mediaMaxLoopSeconds: positive(env.MEDIA_MAX_LOOP_SECONDS, 3600, 'MEDIA_MAX_LOOP_SECONDS'),
+    mediaConformEncoder: conformEncoder(env.MEDIA_CONFORM_ENCODER),
+    mediaConformThreads: env.MEDIA_CONFORM_THREADS ? positive(env.MEDIA_CONFORM_THREADS, 0, 'MEDIA_CONFORM_THREADS') : 0,
     usersFile: env.USERS_FILE || '/data/users.json',
     // Set RESET_ADMIN=1 once to re-apply CONSOLE_PASSWORD to the CONSOLE_USER account (lost-password recovery).
     resetAdmin: ['1', 'true'].includes(String(env.RESET_ADMIN ?? '').toLowerCase()),

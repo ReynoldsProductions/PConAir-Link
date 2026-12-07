@@ -50,8 +50,8 @@ export function createMediaRoutes({ media, pipelines, limiter = createUploadLimi
       const length = req.headers['content-length'] === undefined ? undefined : Number(req.headers['content-length']);
       if (length !== undefined && !Number.isFinite(length)) throw new HttpError(400, 'invalid Content-Length');
       const entry = await media.upload(req, url.searchParams.get('name') ?? req.headers['x-filename'] ?? '', length);
-      log.info(`[audit] media uploaded ${entry.name} ${entry.size} bytes ${entry.width}x${entry.height}`);
-      return done(entry, 201);
+      log.info(`[audit] media uploaded ${entry.name} ${entry.kind} ${entry.size} bytes ${entry.width}x${entry.height}`);
+      return done(entry, entry.kind === 'loop' ? 202 : 201);
     } finally {
       release();
     }
@@ -61,8 +61,11 @@ export function createMediaRoutes({ media, pipelines, limiter = createUploadLimi
   async function handle({ req, url, authKind, ip }) {
     const { pathname } = url;
     const { method } = req;
-    if (authKind !== 'basic') throw new HttpError(403, 'media requires an administrator login (API key not allowed)');
+    // Previews are readable by operators and the API key (access.js decides who); everything else is an admin's own login.
+    const preview = method === 'GET' && (pathname === `${PREFIX}/summary` || pathname === `${PREFIX}/${DEFAULT_SLATE}` || /^\/api\/media\/[^/]+\/thumb$/.test(pathname));
+    if (!preview && authKind !== 'basic') throw new HttpError(403, 'media requires an administrator login (API key not allowed)');
     if (method !== 'GET' && req.headers['x-c2c-request'] !== '1') throw new HttpError(403, 'missing X-C2C-Request header');
+    if (method === 'GET' && pathname === `${PREFIX}/summary`) return done({ media: media.list().map(({ name, kind, state }) => ({ name, kind, state })) });
 
     if (method === 'GET' && pathname === PREFIX) return done({ media: media.list(), defaultSlate: { name: DEFAULT_SLATE, url: `${PREFIX}/${DEFAULT_SLATE}` } });
     if (method === 'POST' && pathname === PREFIX) return upload(req, url, ip);
@@ -73,7 +76,7 @@ export function createMediaRoutes({ media, pipelines, limiter = createUploadLimi
     if (method === 'GET' && !m[2] && name === DEFAULT_SLATE) return image(() => media.defaultSlate());
     if (method === 'GET' && m[2]) return image(() => media.thumb(name));
     if (method === 'DELETE' && !m[2]) {
-      if (!media.has(name)) throw new HttpError(404, `unknown media: ${name}`);
+      if (!media.exists(name)) throw new HttpError(404, `unknown media: ${name}`);
       const using = usedBy(name);
       if (using.length) throw Object.assign(new HttpError(409, `media ${name} is used by pipeline(s): ${using.join(', ')}`), { using });
       await media.remove(name);

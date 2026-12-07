@@ -117,7 +117,7 @@ Status codes for the live routes (all with `Cache-Control: no-store`):
 - **503** `THUMBS_MAX` grabbers are already running for other streams; retry after the idle time.
 
 **UI mapping.** `input:<n>` -> `/api/thumbs/input/<n>.jpg`; `pgm:<p>` -> `/api/thumbs/pgm/<p>.jpg`;
-`media:<f>` -> `/api/media/<f>/thumb` (admin only; operator tiles should use the loop poster from lane 3A);
+`media:<f>` -> `/api/media/<f>/thumb` (the poster frame; operators and the API key may read it, lane 3A);
 `bars`, `black` -> `/api/thumbs/static/<name>.jpg`; the placeholder slate -> `/api/thumbs/static/slate.jpg`.
 Poll at about 1 Hz while the tile is visible; polling is what keeps a grabber alive.
 
@@ -133,6 +133,42 @@ and the comparison with OME's own thumbnail publisher: [findings/3C.md](findings
 | `THUMBS_IDLE_SECONDS` | 30 | idle time before a grabber stops |
 | `THUMBS_WIDTH` / `THUMBS_HEIGHT` / `THUMBS_QUALITY` | 320 / 180 / 70 | picture size, JPEG quality 1-100 |
 | `THUMBS_SOURCE_URL_TEMPLATE` | `EGRESS_SOURCE_URL_TEMPLATE`, else the SRT tap | `{stream}` = OME stream name |
+
+## Media library: stills and loops (lanes 2C, 3A)
+
+`/api/media` list, upload and delete are **admin only** (HTTP Basic, never the API key; mutating calls need
+`X-C2C-Request: 1`). Three read-only routes for the master-control view are open to **operators and the API key**:
+`GET /api/media/:name/thumb`, `GET /api/media/default-slate` and `GET /api/media/summary`
+(`{ media: [{ name, kind, state }] }`: no sizes, errors or paths). The upload body is the raw file; the stored name
+is server-generated (`<12 hex>-<stem>.png|jpg|mp4`).
+
+| Method | Path | Result |
+|---|---|---|
+| GET | `/api/media` | `{ media: [Entry], defaultSlate }`, newest first |
+| POST | `/api/media?name=<file name>` | raw body. Still: `201 Entry`. MP4/MOV loop: `202 Entry` with `state: "conforming"` |
+| GET | `/api/media/:name/thumb` | JPEG preview (loops: a poster frame, available from the moment of upload) |
+| DELETE | `/api/media/:name` | 409 (lists pipelines) if a pipeline uses it; deleting a conforming loop cancels the job |
+
+`Entry`: `{ name, kind: "image"|"loop", state: "ready"|"conforming"|"failed", size, width, height, uploadedAt }`;
+loops add `fps`, `duration` (seconds), `progress` (0-100) and `error` (string when `failed`, else null).
+
+**Stills:** PNG/JPEG (magic bytes), at most 10 MB and 4096x2160.
+
+**Loops:** MP4 or MOV, checked with `ffprobe`: a video stream in H.264, HEVC or ProRes, at most 4096x2160,
+1 s to `MEDIA_MAX_LOOP_SECONDS` (3600) long, a readable frame rate; audio is optional. The size cap
+`MEDIA_MAX_LOOP_BYTES` (default 2 GiB) is enforced while streaming. Failures: 413 (size), 415 (not an image/MP4/MOV),
+422 (probe says no, with the reason).
+
+**Conform at upload.** Every loop is transcoded once, in a background job, to what the switcher plays best:
+H.264 High, yuv420p, closed GOP of 2 s, constant frame rate, AAC 48 kHz stereo (a silent track when the source
+has none), MP4 `faststart`. Resolution and frame rate are kept, except a clip bigger than 1080p60 is scaled to fit
+1920x1080 and a frame rate above 60 is halved. Metadata and extra streams are dropped. One job runs at a time
+(the rest queue, oldest first). The conformed file is what `media:<name>` refers to; the original is not kept.
+Only entries with `state: "ready"` can be used as `media:` sources (pipeline validation answers
+`unknown media` otherwise, and the pipelines' `placeholder` and `extra` accept ready loops). A failed job keeps
+only a small record (state `failed` plus `error`) until it is deleted. After a console restart, a job
+that was running starts again from the kept source; if the source is gone it shows as `failed`.
+In the switcher a `media:<name>.mp4` source is a looping file source (`type: file`, `loop: true`).
 
 ## `c2c-egress` status (lane 1B)
 

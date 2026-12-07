@@ -42,6 +42,8 @@ const SAMPLES = {
   'config.input.passphrase': ['POST', '/api/config/inputs/nope/regenerate-passphrase'],
   'media.list': ['GET', '/api/media'],
   'media.image': ['GET', '/api/media/nope/thumb'],
+  'media.slate': ['GET', '/api/media/default-slate'],
+  'media.summary': ['GET', '/api/media/summary'],
   'media.upload': ['POST', '/api/media'],
   'media.delete': ['DELETE', '/api/media/nope'],
   'audit.read': ['GET', '/api/audit'],

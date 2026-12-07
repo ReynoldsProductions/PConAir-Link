@@ -97,7 +97,7 @@ export function createPipelineEditor({ api, getInputs, getPipelines, getCatalog,
   }
 
   function fillPlaceholder(selected) {
-    const imgs = media.map((m) => [`media:${m.name}`, `Image: ${shortName(m.name)} (${m.width}x${m.height})`]);
+    const imgs = media.filter((m) => m.state === 'ready').map((m) => [`media:${m.name}`, m.kind === 'loop' ? `Loop: ${shortName(m.name)} (${m.width}x${m.height}, ${Math.round(m.duration)} s)` : `Image: ${shortName(m.name)} (${m.width}x${m.height})`]);
     fill(f.placeholder, [['', 'Built-in slate'], ...BUILTIN.map((b) => [b, b]), ...imgs, ...sourceOptions(editing?.name)], selected ?? '');
     syncMedia();
   }
@@ -123,7 +123,7 @@ export function createPipelineEditor({ api, getInputs, getPipelines, getCatalog,
       xhr.onload = () => {
         let body = null;
         try { body = JSON.parse(xhr.responseText); } catch { /* plain text */ }
-        if (xhr.status === 201 && body?.data) resolve(body.data);
+        if ((xhr.status === 201 || xhr.status === 202) && body?.data) resolve(body.data);
         else reject(new Error(body?.error ?? `upload failed (HTTP ${xhr.status})`));
       };
       xhr.send(file);
@@ -133,20 +133,41 @@ export function createPipelineEditor({ api, getInputs, getPipelines, getCatalog,
   async function onUpload(file) {
     mediaError(null);
     if (!file) return;
-    if (file.size > MAX_UPLOAD) return mediaError('That file is over 10 MB.');
+    if (file.type.startsWith('image/') && file.size > MAX_UPLOAD) return mediaError('That image is over 10 MB.');
     const bar = $('#media-progress');
     bar.value = 0;
     bar.hidden = false;
     try {
       const entry = await sendFile(file);
       await loadMedia();
-      fillPlaceholder(`media:${entry.name}`);
+      if (entry.state === 'ready') fillPlaceholder(`media:${entry.name}`);
+      else watchConforming(entry.name, f.placeholder.value);
     } catch (err) {
       mediaError(err.message);
     } finally {
       bar.hidden = true;
       $('#media-file').value = '';
     }
+  }
+
+  // Loops are converted after upload: poll until none is conforming, then select the new one (unless the user moved on).
+  let watchTimer = null;
+  function watchConforming(selectName, selectedBefore) {
+    clearInterval(watchTimer);
+    const status = $('#media-status');
+    const tick = async () => {
+      await loadMedia();
+      const busy = media.filter((m) => m.state === 'conforming');
+      const failed = media.find((m) => m.state === 'failed');
+      status.hidden = !busy.length && !failed;
+      status.textContent = busy.length ? `Converting ${busy.map((m) => `${shortName(m.name)} ${m.progress ?? 0}%`).join(', ')} ...` : failed ? `Conversion failed for ${shortName(failed.name)}: ${failed.error}` : '';
+      const keep = f.placeholder.value;
+      const ready = selectName && media.find((m) => m.name === selectName && m.state === 'ready');
+      fillPlaceholder(ready && keep === selectedBefore ? `media:${selectName}` : keep);
+      if (!busy.length) clearInterval(watchTimer);
+    };
+    watchTimer = setInterval(tick, 2000);
+    tick();
   }
 
   async function onDeleteMedia() {

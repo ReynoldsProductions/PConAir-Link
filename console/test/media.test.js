@@ -56,7 +56,7 @@ function fakeSpawn({ calls = [], failFfmpeg = false } = {}) {
 async function tmp() {
   return mkdtemp(join(tmpdir(), 'c2c-media-'));
 }
-const files = async (dir) => (await readdir(dir)).filter((n) => !n.startsWith('.thumbs'));
+const files = async (dir) => (await readdir(dir)).filter((n) => !n.startsWith('.thumbs') && n !== '.pending');
 async function* chunks(buf, size = 1024) {
   for (let i = 0; i < buf.length; i += size) yield buf.subarray(i, i + size);
 }
@@ -132,7 +132,7 @@ test('store: upload validates, names server-side, mode 0644, lists, removes', as
 test('store: rejections leave no files behind', async () => {
   const dir = await tmp();
   try {
-    const m = createMediaStore({ dir, spawn: fakeSpawn(), maxBytes: 5000, log: quiet });
+    const m = createMediaStore({ dir, spawn: fakeSpawn(), maxBytes: 5000, maxLoopBytes: 5000, log: quiet });
     const cases = [
       [chunks(Buffer.from('GIF89a-not-an-allowed-type')), 415],
       [chunks(Buffer.alloc(0)), 415],
