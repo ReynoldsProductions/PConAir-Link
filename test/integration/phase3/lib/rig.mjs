@@ -6,6 +6,7 @@ import { mkdirSync, renameSync, rmSync, writeFileSync, chmodSync, readFileSync }
 import { join } from 'node:path';
 import { PIPELINE, createMonitor, parseBlackdetect } from './pure.mjs';
 
+const FFMPEG_IMAGE = 'linuxserver/ffmpeg@sha256:66fa8e2351fb78f9dad2c59c946be2658edcc529339320da3f2cf788312368af';
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const nowMs = () => Date.now();
 
@@ -191,7 +192,14 @@ export function createRig({ here, root, project, work, ports }) {
   }
 
   function prepareWork() {
-    rmSync(work, { recursive: true, force: true });
+    try {
+      rmSync(work, { recursive: true, force: true });
+    } catch {
+      // OME writes the recordings as root: remove them with the probe image (already pulled), as root
+      spawnSync('docker', ['run', '--rm', '--user', '0', '--entrypoint', 'rm', '-v', `${work}:/w`, FFMPEG_IMAGE, '-rf', '/w/rec', '/w/state', '/w/media', '/w/data'],
+        { encoding: 'utf8' });
+      rmSync(work, { recursive: true, force: true });
+    }
     for (const d of ['data', 'state', 'media', 'rec']) mkdirSync(join(work, d), { recursive: true });
     spawnSync('chmod', ['-R', '777', work]);
   }
