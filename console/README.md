@@ -40,7 +40,10 @@ No npm dependencies (Node built-ins only). hls.js 1.5.20 is vendored in `public/
 | `RECORDINGS_DIR` | no | `/recordings` | OME FILE output, mounted read-only |
 | `TZ` | no | UTC | Local time used in file names |
 
-Relay: `INPUTS_FILE`, `RELAY_PORT_MIN/MAX`, `OME_SRT_HOST` (`ovenmediaengine`), `OME_SRT_PORT` (9999), `STATUS_PORT` (8090).
+Relay: `INPUTS_FILE`, `RELAY_PORT_MIN/MAX`, `OME_SRT_HOST` (`ovenmediaengine`), `OME_SRT_PORT` (9999), `STATUS_PORT` (8090),
+`RELAY_STALL_MS` (5000; 0 = off): a connected camera session that delivers no video for this long is ended so the
+camera can reconnect. Each port takes one camera at a time, and a half-dead link (SRT keepalives still arriving,
+no video, e.g. a camera in a lift) otherwise holds the port for a minute or more while the camera's reconnects are refused.
 
 ## API
 

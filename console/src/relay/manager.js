@@ -4,7 +4,7 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { parseInputsFile } from '../inputs-config.js';
-import { createSupervisor } from './supervisor.js';
+import { createSupervisor, DEFAULT_STALL_MS } from './supervisor.js';
 import { createHttpInputsSource } from './sync-source.js';
 
 export function createManager({ readInputs, target, makeSupervisor = createSupervisor, log = console }) {
@@ -68,7 +68,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       timeoutMs: Number(process.env.SYNC_TIMEOUT_MS || 5000),
     })
     : async () => parseInputsFile(await readFile(file, 'utf8'), range);
-  const manager = createManager({ readInputs, target });
+  // A connected session with no video for this long is ended so the camera can reconnect (0 = off).
+  const stallMs = Number(process.env.RELAY_STALL_MS ?? DEFAULT_STALL_MS);
+  const manager = createManager({ readInputs, target, makeSupervisor: (opts) => createSupervisor({ ...opts, stallMs }) });
   await manager.reconcile();
   setInterval(manager.reconcile, Number(process.env.RECONCILE_MS || 2000));
   const port = Number(process.env.STATUS_PORT || 8090);

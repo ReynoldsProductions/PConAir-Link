@@ -136,3 +136,7 @@ converted after upload (state `conforming`, then `ready`); only `ready` loops ca
 - What stream ID / encryption did it offer? Capture to a pcap and run `python3 -I tools/srt_handshake_sid.py file.pcap`.
 - Make sure the source IP really is the camera. A forgotten VLC/ffplay preview retrying a read can look like a camera.
 - Relay logs: `docker logs c2c-relay` (passphrases are redacted). Relay status: the console card, or `/status` on the relay's port 8090 (internal).
+- Camera dropped and its reconnects are refused ("connection error" on the camera): the relay still holds the old
+  session. The stall watchdog ends a session after `RELAY_STALL_MS` (default 5 s) without video, so the port frees
+  itself about 10 s after the video stops; the log says `no video for N s: ending the session so the camera can
+  reconnect`. The camera then reconnects on its own retry interval (the FX2 took about 14 s).
