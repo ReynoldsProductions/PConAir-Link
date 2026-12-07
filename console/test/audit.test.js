@@ -101,6 +101,19 @@ test('failover watcher: baseline, onair change, failover start/end, unreachable 
   assert.ok(lines.every((l) => l.actor === 'switcher' && l.via === 'system'));
 });
 
+test('failover watcher records source loss and recovery once each', async () => {
+  const lines = [];
+  let status = { ok: true, pipelines: { main: { onAir: 'a', sources: { a: { healthy: true }, b: { healthy: true }, c: {} } } } };
+  const w = createFailoverWatcher({ switcher: { status: async () => status }, audit: { record: async (e) => lines.push(e) }, log: quiet });
+  await w.poll();
+  status = { ok: true, pipelines: { main: { onAir: 'a', sources: { a: { healthy: true }, b: { healthy: false }, c: {} } } } };
+  await w.poll();
+  await w.poll();
+  status = { ok: true, pipelines: { main: { onAir: 'a', sources: { a: { healthy: true }, b: { healthy: true } } } } };
+  await w.poll();
+  assert.deepEqual(lines.map((l) => [l.action, l.target, l.detail.source]), [['source.lost', 'main', 'b'], ['source.recovered', 'main', 'b']]);
+});
+
 test('failover watcher timer: start is idempotent, stop clears', async () => {
   const calls = { set: 0, clear: 0 };
   const w = createFailoverWatcher({ switcher: { status: async () => ({ ok: false }) }, audit: {}, setIntervalImpl: (fn) => { calls.set += 1; fn(); return { unref() {} }; }, clearIntervalImpl: () => { calls.clear += 1; }, log: quiet });

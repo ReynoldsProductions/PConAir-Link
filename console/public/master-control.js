@@ -1,0 +1,361 @@
+// Master control view (#/mc/<pipeline>): PGM + PVW monitors, source tiles with tally, TAKE, emergency cut,
+// failover banner, outputs, recording and an as-run event log. Operators see exactly the same view: nothing
+// here is admin-only. Every dynamic value is written with textContent / attributes.
+
+import { createPreview } from './preview-player.js';
+import {
+  SLOTS, ROLE_CLASS, SLOT_CLASS, onAirRole, controlsBlocked, slotState, safeDest, uptime, fmtDuration,
+} from './pipeline-format.js';
+import {
+  tiles, tally, thumbUrl, liveStream, programStream, bannerNotes, tileForKey, isTypingTarget, eventText, eventLevel,
+} from './mc-model.js';
+
+const POLL_MS = 1000;
+const EVENTS_MS = 3000;
+const THUMB_MS = 1500;
+const ROUTE = /^#\/mc\/([^/]+)$/;
+const $ = (sel, root = document) => root.querySelector(sel);
+const enc = encodeURIComponent;
+
+export function createMasterControl({ api }) {
+  const view = $('#view-mc');
+  let name = null;
+  let p = null; // latest PipelineView
+  let timers = [];
+  let pgmPlayer = null;
+  let pvwPlayer = null;
+  let pvwStream = null;
+  let dismissed = null; // preview ref hidden with Esc (the switcher keeps it until another is chosen)
+  let busy = false;
+  let tileRefs = [];
+
+  const others = () => [...document.querySelectorAll('body > main:not(#view-mc), body > nav.tabs')];
+
+  // ---- actions ----
+  function showError(msg) {
+    const el = $('.mc-error', view);
+    el.textContent = msg ?? '';
+    el.hidden = !msg;
+  }
+
+  async function control(action, body = {}) {
+    if (!name || busy) return;
+    busy = true;
+    showError(null);
+    try {
+      await api(`/api/pipelines/${enc(name)}/${action}`, { method: 'POST', body });
+    } catch (err) {
+      showError(`${action} failed: ${err.message}`);
+    } finally {
+      busy = false;
+      await refresh();
+      loadEvents();
+    }
+  }
+
+  const emergency = () => { dismissed = null; return control('emergency'); };
+  const preview = (tile) => { dismissed = null; return control('preview', { source: tile.ref }); };
+  const take = () => { if (canTake()) return control('take'); return undefined; };
+  const cut = (tile) => { dismissed = null; return control('cut', { to: tile.ref }); };
+
+  async function toggleRecord() {
+    const active = p?.recording?.recording;
+    if (active && !confirm(`Stop recording ${name}?`)) return;
+    try {
+      await api(`/api/pipelines/${enc(name)}/record/${active ? 'stop' : 'start'}`, { method: 'POST', body: {} });
+      showError(null);
+    } catch (err) {
+      showError(`record failed: ${err.message}`);
+    }
+    refresh();
+  }
+
+  const canTake = () => Boolean(p?.switcher?.reachable && p.enabled && p.switcher.preview && dismissed !== p.switcher.preview);
+
+  // ---- rendering ----
+  function renderTiles() {
+    const list = tiles(p);
+    const key = list.map((t) => t.ref).join('|');
+    const ul = $('.mc-tiles', view);
+    if (key !== tileRefs.join('|')) {
+      tileRefs = list.map((t) => t.ref);
+      ul.replaceChildren(...list.map((t, i) => buildTile(t, i)));
+    }
+    const sw = p.switcher;
+    list.forEach((t) => {
+      const li = ul.querySelector(`[data-ref="${CSS.escape(t.ref)}"]`);
+      const state = tally(t, sw);
+      li.dataset.tally = state ?? '';
+      const h = sw?.reachable ? (sw.sources?.[t.ref] ?? (t.ref === 'placeholder' ? sw.sources?.slate : null)) : null;
+      li.dataset.health = !h ? 'unknown' : h.healthy ? 'ok' : 'lost';
+      $('.tile-state', li).textContent = state === 'program' ? 'ON AIR' : state === 'preview' ? 'PREVIEW' : h && !h.healthy ? 'NO SIGNAL' : '';
+    });
+  }
+
+  function buildTile(t, i) {
+    const li = document.createElement('li');
+    li.className = 'mc-tile';
+    li.dataset.ref = t.ref;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'tile-btn';
+    btn.setAttribute('aria-label', `Preview ${t.label}`);
+    const shot = document.createElement('div');
+    shot.className = 'tile-shot';
+    const img = document.createElement('img');
+    img.alt = '';
+    img.hidden = true;
+    const fb = document.createElement('span');
+    fb.className = 'tile-fallback';
+    fb.textContent = t.label.replace(/^(input|media|pgm):/, '');
+    shot.append(img, fb);
+    const meta = document.createElement('div');
+    meta.className = 'tile-meta';
+    const num = document.createElement('span');
+    num.className = 'tile-num';
+    num.textContent = i < 9 ? String(i + 1) : '';
+    const label = document.createElement('span');
+    label.className = 'tile-label';
+    label.textContent = `${t.label.replace(/^(input|media|pgm):/, '')} · ${t.role}`;
+    const st = document.createElement('span');
+    st.className = 'tile-state';
+    meta.append(num, label, st);
+    btn.append(shot, meta);
+    btn.addEventListener('click', () => preview(t));
+    btn.addEventListener('dblclick', () => cut(t));
+    li.append(btn);
+    return li;
+  }
+
+  function loadThumb(imgEl, fallback, url) {
+    const probe = new Image();
+    probe.onload = () => { imgEl.src = probe.src; imgEl.hidden = false; fallback.hidden = true; };
+    probe.onerror = () => { imgEl.hidden = true; fallback.hidden = false; };
+    probe.src = `${url}${url.includes('?') ? '&' : '?'}t=${Date.now()}`;
+  }
+
+  function refreshThumbs() {
+    if (!p || document.hidden) return;
+    tiles(p).forEach((t) => {
+      const url = thumbUrl(t.ref);
+      const li = $(`[data-ref="${CSS.escape(t.ref)}"]`, view);
+      if (url && li) loadThumb($('img', li), $('.tile-fallback', li), url);
+    });
+    refreshPvwImage();
+  }
+
+  function refreshPvwImage() {
+    const ref = p?.switcher?.preview;
+    const img = $('.mc-pvw img', view);
+    const url = ref && !liveStream(ref) ? thumbUrl(ref) : null;
+    if (!url) { img.hidden = true; return; }
+    const probe = new Image();
+    probe.onload = () => { img.src = probe.src; img.hidden = false; };
+    probe.onerror = () => { img.hidden = true; };
+    probe.src = `${url}${url.includes('?') ? '&' : '?'}t=${Date.now()}`;
+  }
+
+  function renderMonitors() {
+    const sw = p.switcher;
+    const pgm = $('.mc-pgm', view);
+    const pvw = $('.mc-pvw', view);
+    pgm.dataset.tally = sw?.reachable && p.enabled ? 'program' : '';
+    $('.mc-pgm-src', pgm).textContent = sw?.onAir ?? '';
+    const ref = sw?.reachable && dismissed !== sw.preview ? sw.preview : null;
+    pvw.dataset.tally = ref ? 'preview' : '';
+    $('.mc-pvw-src', pvw).textContent = ref ?? '';
+    const stream = ref ? liveStream(ref) : null;
+    if (stream !== pvwStream) {
+      pvwPlayer?.stop();
+      pvwPlayer = null;
+      pvwStream = stream;
+      const video = $('video', pvw);
+      video.hidden = !stream;
+      if (stream) {
+        pvwPlayer = createPreview(video, stream);
+        pvwPlayer.play();
+      }
+    }
+    $('.mc-empty', pvw).hidden = Boolean(ref);
+    $('.mc-pvw img', view).classList.toggle('dim', !ref);
+    if (!ref) $('.mc-pvw img', view).hidden = true;
+    else if (!stream) refreshPvwImage();
+  }
+
+  function renderActions() {
+    const blocked = controlsBlocked(p);
+    const sw = p.switcher;
+    view.querySelectorAll('.mc-actions button:not(.mc-rec), .tile-btn').forEach((b) => {
+      b.disabled = Boolean(blocked);
+      b.title = blocked || b.title;
+    });
+    $('.mc-take', view).disabled = Boolean(blocked) || !canTake();
+    const lock = $('.mc-lock', view);
+    lock.textContent = sw?.locked ? 'Unlock' : 'Lock';
+    lock.setAttribute('aria-pressed', String(Boolean(sw?.locked)));
+    const rec = p.recording;
+    const active = rec?.recording ?? null;
+    const btn = $('.mc-rec', view);
+    btn.textContent = active ? `■ Stop REC ${fmtDuration(active.elapsedMs)}` : '● Record';
+    btn.classList.toggle('stop', Boolean(active));
+    btn.disabled = !active && !p.enabled;
+  }
+
+  function renderBanner() {
+    const notes = bannerNotes(p);
+    const el = $('.mc-banner', view);
+    el.hidden = !notes.length;
+    el.dataset.level = notes[0]?.level ?? '';
+    el.replaceChildren(...notes.map((n) => {
+      const s = document.createElement('span');
+      s.className = `mc-note mc-note-${n.level}`;
+      s.textContent = n.text;
+      return s;
+    }));
+    view.dataset.failover = p.switcher?.failoverActive ? '1' : '';
+  }
+
+  function renderSlots() {
+    const ul = $('.mc-slots', view);
+    ul.replaceChildren(...SLOTS.filter((s) => p.outputs?.[s]).map((slot) => {
+      const out = p.outputs[slot];
+      const st = p.status?.slots?.[slot];
+      const state = slotState(p, slot);
+      const li = document.createElement('li');
+      li.dataset.slot = slot;
+      const nm = document.createElement('span');
+      nm.className = 'slot-name';
+      nm.textContent = slot;
+      const pill = document.createElement('span');
+      pill.className = `slot-state pill ${SLOT_CLASS[state] ?? 'slot-warn'}`;
+      pill.textContent = state;
+      const info = document.createElement('span');
+      info.className = 'muted small';
+      info.textContent = `${out.protocol} ${safeDest(out.url)}${state === 'live' ? ` · ${Math.round(st?.kbps ?? 0)} kbps · up ${uptime(st?.since)}` : ''}${st?.lastError ? ` · ${st.lastError}` : ''}`;
+      li.append(nm, pill, info);
+      return li;
+    }));
+  }
+
+  function render() {
+    if (!p) return;
+    const role = onAirRole(p);
+    $('.mc-title', view).textContent = p.label || p.name;
+    const pill = $('.mc-role', view);
+    pill.textContent = role;
+    pill.className = `mc-role onair pill ${ROLE_CLASS[role]}`;
+    $('.mc-conn', view).textContent = p.switcher?.reachable ? '' : 'switcher unreachable';
+    if (!pgmPlayer) {
+      pgmPlayer = createPreview($('.mc-pgm video', view), programStream(name), { onStatus: (s) => { $('.mc-pgm-status', view).textContent = s; } });
+      pgmPlayer.play();
+    }
+    renderBanner();
+    renderTiles();
+    renderMonitors();
+    renderActions();
+    renderSlots();
+  }
+
+  async function refresh() {
+    if (!name) return;
+    try {
+      const { pipelines } = await api('/api/pipelines');
+      p = pipelines.find((x) => x.name === name) ?? null;
+      if (!p) { showError(`Unknown pipeline: ${name}`); return; }
+      if (p.mode !== 'encode') { showError('Passthrough pipelines have no master control.'); return; }
+      render();
+    } catch (err) {
+      showError(`Status update failed: ${err.message}`);
+    }
+  }
+
+  async function loadEvents() {
+    if (!name) return;
+    try {
+      const { events } = await api(`/api/pipelines/${enc(name)}/events?limit=50`);
+      $('.mc-events', view).replaceChildren(...events.map((e) => {
+        const li = document.createElement('li');
+        li.className = `ev ev-${eventLevel(e)}`;
+        const t = document.createElement('time');
+        t.dateTime = e.ts;
+        t.textContent = new Date(e.ts).toLocaleTimeString();
+        const s = document.createElement('span');
+        s.textContent = eventText(e);
+        li.append(t, s);
+        return li;
+      }));
+    } catch {
+      /* the log is informational: keep the last one */
+    }
+  }
+
+  // ---- keyboard ----
+  function onKey(e) {
+    if (!name || e.ctrlKey || e.metaKey || e.altKey || isTypingTarget(e.target)) return;
+    const onButton = ['BUTTON', 'A'].includes(e.target?.tagName);
+    if (e.key === ' ' || e.key === 'Enter') {
+      if (onButton) return; // a focused button keeps its own space/enter behaviour
+      e.preventDefault();
+      take();
+    } else if (e.key === 'Escape') {
+      if (p?.switcher?.preview) dismissed = p.switcher.preview;
+      if (p) render();
+    } else if (p) {
+      const tile = tileForKey(e.key, tiles(p));
+      if (tile && !controlsBlocked(p)) { e.preventDefault(); preview(tile); }
+    }
+  }
+
+  // ---- lifecycle ----
+  function enter(pipeline) {
+    leave();
+    name = pipeline;
+    others().forEach((el) => { el.hidden = true; });
+    view.hidden = false;
+    $('.mc-title', view).textContent = pipeline;
+    refresh().then(refreshThumbs);
+    loadEvents();
+    timers = [setInterval(refresh, POLL_MS), setInterval(loadEvents, EVENTS_MS), setInterval(refreshThumbs, THUMB_MS)];
+  }
+
+  function leave() {
+    timers.forEach(clearInterval);
+    timers = [];
+    pgmPlayer?.stop();
+    pvwPlayer?.stop();
+    pgmPlayer = pvwPlayer = null;
+    pvwStream = null;
+    name = null;
+    p = null;
+    dismissed = null;
+    tileRefs = [];
+    $('.mc-tiles', view).replaceChildren();
+    showError(null);
+  }
+
+  function route() {
+    const m = ROUTE.exec(location.hash);
+    if (m) {
+      const next = decodeURIComponent(m[1]);
+      if (next !== name) enter(next);
+      return;
+    }
+    if (!name) return;
+    leave();
+    view.hidden = true;
+    document.querySelector('nav.tabs').hidden = false;
+    $('#tab-pipelines').click();
+  }
+
+  $('.mc-take', view).addEventListener('click', take);
+  $('.mc-emergency', view).addEventListener('click', emergency); // instant: no confirmation
+  $('.mc-swap', view).addEventListener('click', () => control('swap'));
+  $('.mc-lock', view).addEventListener('click', () => control('lock', { locked: !p?.switcher?.locked }));
+  $('.mc-rec', view).addEventListener('click', toggleRecord);
+  view.addEventListener('click', (e) => { if (e.target.closest('.mc-actions button')) e.target.closest('button').blur(); });
+  document.addEventListener('keydown', onKey);
+  window.addEventListener('hashchange', route);
+  route();
+
+  return { refresh };
+}

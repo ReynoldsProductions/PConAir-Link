@@ -214,11 +214,12 @@ test('pipeline events: operators read a narrow, redacted as-run feed; config cha
     await t.audit.record({ actor: 'op1', role: 'operator', action: 'switcher.cut', target: 'main', detail: { to: 'backup', streamKey: KEY, nested: { a: 1 } } });
     await t.audit.record({ actor: 'switcher', via: 'system', action: 'failover.start', target: 'main', detail: { from: 'input:a', to: 'input:b', role: 'BACKUP' } });
     await t.audit.record({ actor: 'op1', action: 'switcher.cut', target: 'other', detail: { to: 'primary' } });
+    await t.audit.record({ actor: 'switcher', action: 'source.lost', target: 'main', detail: { source: 'input:a' } });
     const r = await json(t.get('/api/pipelines/main/events', as(OP_AUTH)));
     assert.equal(r.status, 200);
     const ev = r.body.data.events;
-    assert.deepEqual(ev.map((e) => e.action), ['failover.start', 'switcher.cut']);
-    assert.deepEqual(ev[1].detail, { to: 'backup' });
+    assert.deepEqual(ev.map((e) => e.action), ['source.lost', 'failover.start', 'switcher.cut']);
+    assert.deepEqual(ev[2].detail, { to: 'backup' });
     assert.ok(!r.text.includes(KEY) && !r.text.includes('pipeline.create') && !r.text.includes('"ip"'));
     assert.equal((await json(t.get('/api/pipelines/main/events?limit=1', as(OP_AUTH)))).body.data.events.length, 1);
     assert.equal((await json(t.get('/api/pipelines/main/events', { Authorization: `Bearer ${API_KEY}` }))).status, 403);
