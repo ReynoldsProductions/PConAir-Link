@@ -20,6 +20,8 @@ export const ROUTES = Object.freeze([
   { id: 'recordings.list', methods: GET, re: R('/api/recordings'), role: 'operator', key: true },
   { id: 'pipelines.list', methods: GET, re: R('/api/pipelines'), role: 'operator', key: true },
   { id: 'pipelines.formats', methods: GET, re: R('/api/pipelines/formats'), role: 'operator', key: true },
+  // As-run feed for the master-control view: a narrow, redacted slice of the audit log for one pipeline.
+  { id: 'pipeline.events', methods: GET, re: R(`/api/pipelines/${N}/events`), role: 'operator' },
 
   // Live thumbnails: JPEG bytes, no secrets. Companion may fetch them.
   { id: 'thumbs.list', methods: GET, re: R('/api/thumbs'), role: 'operator', key: true },
