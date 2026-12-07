@@ -39,6 +39,7 @@ Pipelines are discovered from the console automatically. Each one has a dropdown
 - **Start / Stop / Toggle pipeline**: take the pipeline on or off air. Stop and Toggle have a **Force stop** checkbox (off by default). Without it, the console refuses to stop a pipeline that other on-air pipelines use as a source.
 - **Start / Stop / Toggle output slot**: the primary or secondary output of a pipeline, on its own.
 - **Start / Stop / Toggle program recording**: records the pipeline's program. A failure logs a warning and sets `last_error`.
+- **Pipeline: auto-return to primary on / off / toggle**: On returns to primary by itself once it has recovered and been stable. Off (the default) keeps the backup on air until you cut back by hand; if the backup then fails, failover still picks a healthy source. Takes effect live, with no engine restart. Allowed for the API key.
 
 Feedbacks:
 
@@ -46,10 +47,11 @@ Feedbacks:
 - **Pipeline on-air role colour**: PRIMARY green, BACKUP amber, PLACEHOLDER red, MANUAL blue, OFF grey.
 - **Pipeline output slot state**: live green, retrying amber, error or source-missing red.
 - **Pipeline program recording**: red while recording.
+- **Pipeline auto-return to primary is on**: green while auto-return is on.
 
 Variables (per pipeline, e.g. `pgm_main_…`):
 
-`pgm_<name>_state`, `pgm_<name>_role`, `pgm_<name>_onair` (the on-air source, e.g. `input:cam1`, empty when off), `pgm_<name>_rec` (true/false), `pgm_<name>_rec_take`, `pgm_<name>_out1_state`, `pgm_<name>_out2_state`.
+`pgm_<name>_state`, `pgm_<name>_role`, `pgm_<name>_onair` (the on-air source, e.g. `input:cam1`, empty when off), `pgm_<name>_rec` (true/false), `pgm_<name>_rec_take`, `pgm_<name>_out1_state`, `pgm_<name>_out2_state`, `pgm_<name>_auto_return` (`on` / `off`, `unknown` while the console is unreachable).
 
 Pipeline names are sanitised like input names: every character outside `a-z 0-9 _` becomes `_`. So `main-2` and `main_2` map to the same variable name (`pgm_main_2_…`), so avoid using both.
 

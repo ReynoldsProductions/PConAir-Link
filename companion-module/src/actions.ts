@@ -1,7 +1,7 @@
 import type { CompanionActionDefinitions, DropdownChoice } from '@companion-module/base'
 import type ModuleInstance from './main.js'
 import { C2CError, CUT_TARGETS, OUTPUT_SLOTS, type OutputSlot, type PipelineView } from './api.js'
-import { pipelineLocked, pipelineRecording, pipelineSourceRefs } from './state.js'
+import { pipelineAutoReturn, pipelineLocked, pipelineRecording, pipelineSourceRefs } from './state.js'
 
 const ALL = '__all__'
 
@@ -25,6 +25,7 @@ export type ActionsSchema = {
 	pipeline_cut: { options: { pipeline: string; to: string } }
 	pipeline_swap: { options: { pipeline: string } }
 	pipeline_lock: { options: { pipeline: string; mode: string } }
+	pipeline_auto_return: { options: { pipeline: string; mode: string } }
 	pipeline_emergency: { options: { pipeline: string } }
 	pipeline_preview: { options: { pipeline: string; source: string } }
 	pipeline_take: { options: { pipeline: string } }
@@ -300,6 +301,7 @@ export type SwitcherActionsSchema = Pick<
 	| 'pipeline_cut'
 	| 'pipeline_swap'
 	| 'pipeline_lock'
+	| 'pipeline_auto_return'
 	| 'pipeline_emergency'
 	| 'pipeline_preview'
 	| 'pipeline_take'
@@ -323,6 +325,13 @@ export function lockTarget(mode: string, currentlyLocked: boolean): boolean {
 	if (mode === 'off') return false
 	if (mode === 'toggle') return !currentlyLocked
 	throw new C2CError(`unknown lock mode: ${mode}`, 400)
+}
+
+export function autoReturnTarget(mode: string, currentlyOn: boolean): boolean {
+	if (mode === 'on') return true
+	if (mode === 'off') return false
+	if (mode === 'toggle') return !currentlyOn
+	throw new C2CError(`unknown auto-return mode: ${mode}`, 400)
 }
 
 // Switcher controls for encode pipelines. New ids only; the console checks the pipeline is on air.
@@ -376,6 +385,30 @@ export function switcherActions(self: ModuleInstance): CompanionActionDefinition
 				self.run('lock pipeline', async () => {
 					const locked = lockTarget(options.mode, pipelineLocked(self.pipeline(options.pipeline)))
 					await self.client().pipelineLock(options.pipeline, locked)
+				}),
+		},
+		pipeline_auto_return: {
+			name: 'Pipeline: auto-return to primary on / off / toggle',
+			description:
+				'On: return to primary automatically once it has recovered. Off: the backup stays on air until you cut back. Applied live.',
+			options: [
+				pipeField,
+				{
+					id: 'mode',
+					type: 'dropdown',
+					label: 'Auto-return',
+					choices: [
+						{ id: 'on', label: 'On' },
+						{ id: 'off', label: 'Off (manual)' },
+						{ id: 'toggle', label: 'Toggle' },
+					],
+					default: 'toggle',
+				},
+			],
+			callback: async ({ options }) =>
+				self.run('auto-return', async () => {
+					const enabled = autoReturnTarget(options.mode, pipelineAutoReturn(self.pipeline(options.pipeline)))
+					await self.client().pipelineAutoReturn(options.pipeline, enabled)
 				}),
 		},
 		pipeline_preview: {

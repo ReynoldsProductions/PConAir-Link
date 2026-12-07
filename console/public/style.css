@@ -170,3 +170,4 @@ dialog.drawer[open] { display: flex; }
 
 /* Operators never see admin-only controls (the server refuses them anyway: access.js). */
 body[data-role="operator"] [data-admin] { display: none !important; }
+.hint { color: var(--muted); font-size: 13px; margin: 4px 0 8px; }

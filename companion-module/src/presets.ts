@@ -143,6 +143,15 @@ export function UpdatePresets(self: ModuleInstance): void {
 			steps: [{ down: [{ actionId: 'pipeline_lock', options: { pipeline: p, mode: 'toggle' } }], up: [] }],
 			feedbacks: [{ feedbackId: 'pipeline_locked', options: { pipeline: p }, style: { bgcolor: BLUE, color: WHITE } }],
 		}
+		presets[`pipe_autoreturn_${p}`] = {
+			type: 'simple',
+			name: `${p}: auto-return to primary toggle`,
+			style: { text: `${p}\nAUTO\nRETURN`, size: '14', color: WHITE, bgcolor: BLACK },
+			steps: [{ down: [{ actionId: 'pipeline_auto_return', options: { pipeline: p, mode: 'toggle' } }], up: [] }],
+			feedbacks: [
+				{ feedbackId: 'pipeline_auto_return', options: { pipeline: p }, style: { bgcolor: GREEN, color: WHITE } },
+			],
+		}
 		presets[`pipe_emergency_${p}`] = {
 			type: 'simple',
 			name: `${p}: EMERGENCY cut to placeholder`,
@@ -227,6 +236,7 @@ export function UpdatePresets(self: ModuleInstance): void {
 					`pipe_cut_placeholder_${p}`,
 					`pipe_swap_${p}`,
 					`pipe_lock_${p}`,
+					`pipe_autoreturn_${p}`,
 					`pipe_emergency_${p}`,
 				],
 			})),
@@ -245,6 +255,7 @@ export function UpdatePresets(self: ModuleInstance): void {
 						`pipe_take_${p}`,
 						`pipe_emergency_${p}`,
 						`pipe_lock_${p}`,
+						`pipe_autoreturn_${p}`,
 						`pipe_swap_${p}`,
 						...refs.map((_, i) => `pipe_hot_${p}_${i}`),
 					],

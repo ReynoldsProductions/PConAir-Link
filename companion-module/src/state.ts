@@ -16,6 +16,7 @@ export const PER_PIPELINE_VARIABLES: ReadonlyArray<[suffix: string, name: string
 	['rec_take', 'program recording take (T###)'],
 	['out1_state', 'primary output state'],
 	['out2_state', 'secondary output state'],
+	['auto_return', 'auto-return to primary: on / off'],
 ]
 
 export const PER_INPUT_VARIABLES: ReadonlyArray<[suffix: string, name: string]> = [
@@ -139,6 +140,9 @@ export const pipelineFailoverActive = (p: PipelineView | undefined): boolean =>
 export const pipelineLocked = (p: PipelineView | undefined): boolean =>
 	Boolean(p?.switcher?.reachable && p.switcher.locked)
 
+// Auto-return to primary is on only when the pipeline's failover.autoReturn is "after-stable" (default: manual).
+export const pipelineAutoReturn = (p: PipelineView | undefined): boolean => p?.failover?.autoReturn === 'after-stable'
+
 export const pipelineSlotState = (p: PipelineView, slot: (typeof OUTPUT_SLOTS)[number]): string =>
 	p.status.slots?.[slot]?.state ?? 'off'
 
@@ -186,6 +190,7 @@ function pipelineValues(p: PipelineView): VariableValues {
 		[pipelineVarId(p.name, 'rec_take')]: rec ? formatTake(rec.take) : '',
 		[pipelineVarId(p.name, 'out1_state')]: pipelineSlotState(p, 'primary'),
 		[pipelineVarId(p.name, 'out2_state')]: pipelineSlotState(p, 'secondary'),
+		[pipelineVarId(p.name, 'auto_return')]: pipelineAutoReturn(p) ? 'on' : 'off',
 	}
 }
 
@@ -206,6 +211,7 @@ export function pipelineDisconnectedValues(pipelineNames: readonly string[]): Va
 			[pipelineVarId(n, 'rec_take')]: '',
 			[pipelineVarId(n, 'out1_state')]: 'unknown',
 			[pipelineVarId(n, 'out2_state')]: 'unknown',
+			[pipelineVarId(n, 'auto_return')]: 'unknown',
 		})),
 	)
 }

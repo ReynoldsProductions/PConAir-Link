@@ -61,7 +61,7 @@ export function createPipelineEditor({ api, getInputs, getPipelines, getCatalog,
   function syncMode() {
     const pt = passthrough();
     form.querySelectorAll('.encode-only').forEach((el) => { el.hidden = pt; });
-    $('.stable-row', form).hidden = pt || f.autoReturn.value !== 'after-stable';
+    $('.stable-row', form).hidden = pt || !f.autoReturn.checked;
     const locked = Boolean(editing?.enabled);
     [f.mode, f.size, f.fps].forEach((el) => { el.disabled = locked; });
     $('.mode-note', form).hidden = !locked;
@@ -212,7 +212,7 @@ export function createPipelineEditor({ api, getInputs, getPipelines, getCatalog,
     f.audioKbps.value = r.audio?.kbps ?? 192;
     fill(f.encoder, catalog.encoders.map((e) => [e, e]), p.encoder);
     f.lossTimeoutMs.value = p.failover?.lossTimeoutMs ?? 1000;
-    f.autoReturn.value = p.failover?.autoReturn ?? 'manual';
+    f.autoReturn.checked = p.failover?.autoReturn === 'after-stable';
     f.stableSeconds.value = p.failover?.stableSeconds ?? 10;
     f.startupGraceSeconds.value = p.failover?.startupGraceSeconds ?? 15;
     f.clip.value = p.recording?.clip ?? '';
@@ -248,7 +248,7 @@ export function createPipelineEditor({ api, getInputs, getPipelines, getCatalog,
       encoder: f.encoder.value,
       format: pt ? null : { size: f.size.value, fps: f.fps.value },
       renditions: pt ? [{ id: 'main' }] : [main, ...(editing?.renditions ?? []).slice(1)],
-      failover: pt ? {} : { lossTimeoutMs: num(f.lossTimeoutMs.value), autoReturn: f.autoReturn.value, stableSeconds: num(f.stableSeconds.value), startupGraceSeconds: num(f.startupGraceSeconds.value) },
+      failover: pt ? {} : { lossTimeoutMs: num(f.lossTimeoutMs.value), autoReturn: f.autoReturn.checked ? 'after-stable' : 'manual', stableSeconds: num(f.stableSeconds.value), startupGraceSeconds: num(f.startupGraceSeconds.value) },
     };
     return editing ? body : { ...body, name: f.name.value.trim().toLowerCase(), enabled: false };
   }

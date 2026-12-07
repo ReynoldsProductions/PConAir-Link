@@ -3,6 +3,7 @@ import type ModuleInstance from './main.js'
 import { inputChoices, sourceChoices, ALL } from './actions.js'
 import {
 	pipelineFailoverActive,
+	pipelineAutoReturn,
 	pipelineLocked,
 	pipelineRecording,
 	pipelineRole,
@@ -20,6 +21,7 @@ export type FeedbacksSchema = {
 	pipeline_recording: { type: 'boolean'; options: { pipeline: string } }
 	pipeline_failover: { type: 'boolean'; options: { pipeline: string } }
 	pipeline_locked: { type: 'boolean'; options: { pipeline: string } }
+	pipeline_auto_return: { type: 'boolean'; options: { pipeline: string } }
 	pipeline_source_tally: { type: 'boolean'; options: { pipeline: string; source: string; state: string } }
 }
 
@@ -194,6 +196,14 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 			options: [pipeField],
 			defaultStyle: { bgcolor: BLUE, color: WHITE },
 			callback: ({ options }) => pipelineLocked(self.pipeline(options.pipeline)),
+		},
+		pipeline_auto_return: {
+			type: 'boolean',
+			name: 'Pipeline auto-return to primary is on',
+			description: 'True while the pipeline returns to primary automatically after it recovers.',
+			options: [pipeField],
+			defaultStyle: { bgcolor: GREEN, color: WHITE },
+			callback: ({ options }) => pipelineAutoReturn(self.pipeline(options.pipeline)),
 		},
 		pipeline_source_tally: sourceTallyDefinition(self, pipeField),
 	}

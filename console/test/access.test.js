@@ -32,6 +32,7 @@ const SAMPLES = {
   'pipeline.output': ['POST', '/api/pipelines/nope/outputs/primary/start'],
   'pipeline.record': ['POST', '/api/pipelines/nope/record/stop'],
   'pipeline.control': ['POST', '/api/pipelines/nope/cut', { to: 'backup' }],
+  'pipeline.auto-return': ['POST', '/api/pipelines/nope/auto-return', { enabled: true }],
   'pipeline.create': ['POST', '/api/pipelines', {}],
   'pipeline.plan': ['POST', '/api/pipelines/nope/plan', {}],
   'pipeline.update': ['PUT', '/api/pipelines/nope', {}],
