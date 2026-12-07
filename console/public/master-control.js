@@ -12,7 +12,7 @@ import {
 
 const POLL_MS = 1000;
 const EVENTS_MS = 3000;
-const THUMB_MS = 1500;
+const THUMB_MS = 1000;
 const ROUTE = /^#\/mc\/([^/]+)$/;
 const $ = (sel, root = document) => root.querySelector(sel);
 const enc = encodeURIComponent;
@@ -141,11 +141,13 @@ export function createMasterControl({ api }) {
   }
 
   function refreshThumbs() {
-    if (!p || document.hidden) return;
+    if (!p || document.hidden || view.hidden) return;
     tiles(p).forEach((t) => {
       const url = thumbUrl(t.ref);
       const li = $(`[data-ref="${CSS.escape(t.ref)}"]`, view);
-      if (url && li) loadThumb($('img', li), $('.tile-fallback', li), url);
+      const r = li?.getBoundingClientRect();
+      const visible = r && r.bottom > 0 && r.top < window.innerHeight; // 3C: polling keeps a grabber alive, so only visible tiles
+      if (url && visible) loadThumb($('img', li), $('.tile-fallback', li), url);
     });
     refreshPvwImage();
   }

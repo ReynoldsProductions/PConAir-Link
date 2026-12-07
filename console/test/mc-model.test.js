@@ -27,7 +27,9 @@ test('thumbnail and live-stream mapping', () => {
   assert.equal(thumbUrl('input:cam 1'), '/api/thumbs/input/cam%201.jpg');
   assert.equal(thumbUrl('pgm:main'), '/api/thumbs/pgm/main.jpg');
   assert.equal(thumbUrl('media:loop.mp4'), '/api/media/loop.mp4/thumb');
-  assert.equal(thumbUrl('bars'), null);
+  assert.equal(thumbUrl('bars'), '/api/thumbs/static/bars.jpg');
+  assert.equal(thumbUrl('placeholder'), '/api/thumbs/static/slate.jpg');
+  assert.equal(thumbUrl('other'), null);
   assert.equal(thumbUrl(undefined), null);
   assert.equal(liveStream('input:a'), 'a');
   assert.equal(liveStream('pgm:x'), 'pgm-x');

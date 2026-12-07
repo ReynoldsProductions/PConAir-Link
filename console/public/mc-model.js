@@ -34,6 +34,8 @@ export function tally(tile, sw) {
 
 // Where a still image of this source comes from, or null (draw a labelled tile instead).
 export function thumbUrl(ref) {
+  if (ref === 'bars' || ref === 'black' || ref === 'slate') return `/api/thumbs/static/${ref}.jpg`;
+  if (ref === 'placeholder') return '/api/thumbs/static/slate.jpg';
   const m = /^(input|pgm|media):(.+)$/.exec(ref ?? '');
   if (!m) return null;
   if (m[1] === 'media') return `/api/media/${enc(m[2])}/thumb`;
