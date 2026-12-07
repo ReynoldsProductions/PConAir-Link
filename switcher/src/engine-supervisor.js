@@ -199,10 +199,10 @@ export function createEngineSupervisor({
       return new Promise((resolve) => { stopWaiters.push(resolve); });
     },
     /** Ask the engine to cut. Resolves { ok, body } or { ok:false, error } (never rejects). */
-    async cut(to, id) {
+    async cut(to, id, seq) {
       if (!child || !st.connected) return { ok: false, error: 'engine not connected' };
       try {
-        const res = await client.request(socketPath, 'POST', '/cut', { to, id });
+        const res = await client.request(socketPath, 'POST', '/cut', seq === undefined ? { to, id } : { to, id, seq });
         return res.status === 200 ? { ok: true, body: res.body } : { ok: false, error: res.body?.error ?? `engine status ${res.status}` };
       } catch (err) {
         return { ok: false, error: err.message };

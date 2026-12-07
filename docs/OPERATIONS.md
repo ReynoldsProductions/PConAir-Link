@@ -116,6 +116,21 @@ the API key can change it live during a show (`POST /api/pipelines/<name>/auto-r
 no engine restart. With auto-return off, a failing backup still fails over to any healthy source, including a recovered
 primary. Master control shows "Backup held - auto-return off" while the program is on backup in manual mode.
 
+Auto-return only undoes an automatic failover. A deliberate operator cut away from the primary (to the backup, by
+cut, TAKE or swap) holds the return: the program stays where the operator put it, however long the primary has been
+healthy, until the operator cuts back to primary or the source on air fails (a failover then clears the hold and the
+normal rules apply again). Before this rule an operator cut to the backup was reverted within milliseconds when the
+primary had already been stable for longer than the stable time.
+
+## Engine/controller desync
+
+The controller sends engine cuts one at a time, in order, each with a rising sequence number; the engine drops a cut
+that is older than one it already applied, so the last requested cut always wins. As a safety net the controller
+compares the on-air source in each engine heartbeat with its own: if they differ for more than one second (and no cut
+is in flight) it logs a warning, raises an `engine-desync` alert and re-sends a cut to the source it believes is on
+air. A "cut" click in master control on the source the controller already shows on air is sent to the engine anyway
+(idempotent), so an operator can always force the program to agree.
+
 ## Thumbnails
 
 Source tiles fetch `GET /api/thumbs/input/<name>.jpg` / `/pgm/<name>.jpg` (see PIPELINES_API.md). The console runs

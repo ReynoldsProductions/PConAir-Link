@@ -42,6 +42,7 @@ export const quietLog = () => {
 export function fakeSupervisor() {
   const calls = { cuts: [], started: null, stopped: 0, restarts: [], engine: [], trace: [] };
   let refuse = null; // (method, arg) -> error string | null
+  let cutDelay = null; // (to, id, seq) -> Promise | null: hold an engine cut open (race tests)
   let delay = null; // (method, arg) -> Promise | null: hold a call open (ordering tests)
   const engineCall = async (method, arg) => {
     calls.engine.push([method, arg]);
@@ -60,7 +61,7 @@ export function fakeSupervisor() {
       return {
         start: (cfg, secrets) => { calls.started = { cfg, secrets }; st = { ...st, state: 'starting' }; },
         stop: async () => { calls.stopped += 1; st = { ...st, state: 'stopped', connected: false }; },
-        cut: async (to, id) => { calls.cuts.push({ to, id }); return st.connected ? { ok: true, body: { runningTimeNs: 1 } } : { ok: false, error: 'engine not connected' }; },
+        cut: async (to, id, seq) => { calls.cuts.push({ to, id, seq }); await cutDelay?.(to, id, seq); return st.connected ? { ok: true, body: { runningTimeNs: 1 } } : { ok: false, error: 'engine not connected' }; },
         restartSource: async (s) => { calls.restarts.push(s); return { ok: true }; },
         putSource: (spec) => engineCall('put', spec),
         deleteSource: (name) => engineCall('delete', name),
@@ -80,6 +81,7 @@ export function fakeSupervisor() {
     set: (changes) => { st = { ...st, ...changes }; },
     refuse: (fn) => { refuse = fn; },
     delay: (fn) => { delay = fn; },
+    delayCuts: (fn) => { cutDelay = fn; },
     calls,
   };
   return sup;

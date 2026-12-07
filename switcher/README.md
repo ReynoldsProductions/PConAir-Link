@@ -235,7 +235,7 @@ problem). `configFromPipeline(pipelineJsonEntry)` maps a `pipelines.json` entry 
 | `backup` | none | optional; equal to `placeholder` means no backup; must differ from `primary` |
 | `extra` | `[]` | master-control sources; must not repeat a role |
 | `lossTimeoutMs` | 1000 | integer 300..10000 |
-| `autoReturn` | `manual` | `manual` or `after-stable` |
+| `autoReturn` | `manual` | `manual` or `after-stable`. `after-stable` returns from an automatic failover only: an operator cut to the backup sets `holdReturn` until the operator cuts back to primary or any other cut (e.g. a failover) happens |
 | `stableSeconds` | 10 | integer 1..3600 |
 | `startupGraceMs` | 0 | integer 0..120000. `configFromPipeline` / the controller map `failover.startupGraceSeconds` (default **15 s**) |
 
@@ -264,7 +264,7 @@ Malformed events throw `TypeError`. `actor` defaults to `'operator'`; automatic 
 | type | fields |
 |---|---|
 | `cut` | `at, from, to, fromRole, toRole, reason, actor, pipeline?`. The as-run record. `reason` is `primary-lost`, `backup-lost`, `auto-return`, `manual`, `take` or `emergency`; the engine switches to `to` |
-| `alert` | `level (info/warn/error), code, message, at, source?, ...`. Codes: `source-lost`, `source-recovered`, `failover-backup`, `failover-primary`, `failover-placeholder`, `auto-return`, `onair-lost-no-failover` (locked/manual), `cut-rejected`, `take-rejected`, `preview-rejected`, `swap-rejected` |
+| `alert` | `level (info/warn/error), code, message, at, source?, ...`. Codes: `source-lost`, `source-recovered`, `failover-backup`, `failover-primary`, `failover-placeholder`, `auto-return`, `onair-lost-no-failover` (locked/manual), `engine-desync` (runner: engine heartbeat on-air differs from the controller's for > 1 s; cut re-sent), `cut-rejected`, `take-rejected`, `preview-rejected`, `swap-rejected` |
 | `schedule` | `at` (ms) or `null`. Keep one timer; replace it with this and send `tick` when it fires. Frames do not re-emit it |
 | `roles` | `at, primary, backup, actor, reason ('swap'/'configure')`. As-run entry for role edits |
 | `lock` | `at, locked, actor` |

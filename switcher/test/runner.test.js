@@ -46,9 +46,10 @@ test('fresh start: primary on air, engine started with initial + output + secret
   assert.equal(ctx.persisted.length, 1);
 });
 
-test('primary stops delivering frames -> cut to backup at lossTimeout, engine told', () => {
+test('primary stops delivering frames -> cut to backup at lossTimeout, engine told', async () => {
   const ctx = setup();
   ctx.sup.connect();
+  await new Promise((r) => setImmediate(r));
   run(ctx, 2000, [A, B]);
   assert.equal(ctx.runner.status().state, 'on-air');
   ctx.sup.calls.cuts.length = 0;
@@ -296,9 +297,10 @@ test('updateFailover: configure on air, invalid config reported, same config ign
   assert.match(ctx.runner.status().error, /lossTimeoutMs/);
 });
 
-test('engine lifecycle: reconnect restores (grace, no cut) and re-syncs the on-air source; exit alerts', () => {
+test('engine lifecycle: reconnect restores (grace, no cut) and re-syncs the on-air source; exit alerts', async () => {
   const ctx = setup();
   ctx.sup.connect();
+  await new Promise((r) => setImmediate(r));
   run(ctx, 300, [A, B]);
   ctx.sup.exit(2);
   assert.ok(ctx.runner.status().alerts.some((a) => a.code === 'engine-exit'));

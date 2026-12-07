@@ -26,6 +26,9 @@ import { planReconfig } from './spec.js';
 export const HB_GRACE_MS = 0;
 export const HB_ALERT_MS = 600;
 export const MAX_ALERTS = 20;
+// The engine's reported on-air source may differ from the controller's for this long (cut in flight, heartbeat
+// older than the cut) before the controller re-sends its cut and raises `engine-desync`.
+export const DESYNC_MS = 1000;
 const ROLE_WORDS = new Set(['primary', 'backup', 'placeholder']);
 
 export class CommandError extends Error {
@@ -68,6 +71,11 @@ export function createRunner({
   let hb = null;
   let lastKey = null;
   let cutSeq = 0;
+  let cutChain = Promise.resolve(); // engine cuts are sent one at a time, in order: the last requested one wins
+  let cutsInFlight = 0;
+  let lastCutDoneAt = -Infinity;
+  let mismatchSince = null;
+  let desyncAlerted = false;
   let lastCut = null;
   let stopping = false;
   let error = null;
@@ -87,10 +95,24 @@ export function createRunner({
     else log.info(line);
   }
 
+  /** Send one cut to the engine, after every earlier cut has been answered (never two in flight). */
+  function sendCut(to, id, seq) {
+    const run = () => sup.cut(to, id, seq);
+    const idle = cutsInFlight === 0;
+    cutsInFlight += 1;
+    const done = (idle ? Promise.resolve(run()) : cutChain.then(run, run)).catch((err) => ({ ok: false, error: String(err?.message ?? err) })).then((res) => {
+      cutsInFlight -= 1;
+      lastCutDoneAt = monotonic();
+      return res;
+    });
+    cutChain = done;
+    return done;
+  }
+
   function engineCut(effect) {
     cutSeq += 1;
     const id = `${name}-${Date.now().toString(36)}-${cutSeq}`;
-    const done = sup.cut(effect.to, id).then((res) => {
+    const done = sendCut(effect.to, id, cutSeq).then((res) => {
       if (lastCut?.id === id) lastCut = { ...lastCut, engine: res.ok ? { runningTimeNs: res.body?.runningTimeNs ?? null } : { error: res.error } };
       if (!res.ok) log.warn(`${tag} engine cut to ${effect.to} not applied now (${res.error}); it is applied when the engine (re)starts`);
     });
@@ -184,6 +206,7 @@ export function createRunner({
       pushAlert({ level: 'info', code: 'engine-heartbeat-recovered', message: 'engine heartbeat back', pipeline: name });
     }
     hb = ev;
+    reconcileOnAir(recv, ev.program?.onAir);
     const frames = [];
     for (const [source, s] of Object.entries(ev.sources ?? {})) {
       if (!fo.sources[source]) continue;
@@ -206,6 +229,29 @@ export function createRunner({
       pendingTick = false;
       dispatch({ type: 'tick', now: failoverNow() });
     }
+  }
+
+  /**
+   * Safety net for any way the engine and the controller can disagree about what is on air: when the engine's
+   * heartbeat reports another source than the controller's `fo.onAir` for DESYNC_MS (and no cut is in flight, and
+   * the heartbeat is newer than the last answered cut), re-send a cut to `fo.onAir` and raise `engine-desync`.
+   */
+  function reconcileOnAir(recv, engineOnAir) {
+    if (typeof engineOnAir !== 'string' || engineOnAir === fo.onAir || cutsInFlight > 0 || recv <= lastCutDoneAt || !sup.status().connected) {
+      mismatchSince = null;
+      desyncAlerted = false;
+      return;
+    }
+    mismatchSince ??= recv;
+    if (recv - mismatchSince < DESYNC_MS) return;
+    if (!desyncAlerted) {
+      desyncAlerted = true;
+      pushAlert({ level: 'warn', code: 'engine-desync', message: `engine program is on ${engineOnAir} but the controller has ${fo.onAir} on air: re-sending the cut`, pipeline: name, source: fo.onAir });
+    }
+    log.warn(`${tag} engine-desync: engine on ${engineOnAir}, controller on ${fo.onAir}; re-sending the cut`);
+    mismatchSince = recv; // look again in DESYNC_MS
+    cutSeq += 1;
+    sendCut(fo.onAir, `${name}-reconcile-${Date.now().toString(36)}-${cutSeq}`, cutSeq);
   }
 
   function onEngineEvent(ev) {
@@ -245,7 +291,10 @@ export function createRunner({
       fo = r.state;
       frozen = false; // a fresh engine starts unfrozen; restore() clears any stall hold
       apply(r.effects);
-      sup.cut(fo.onAir, `${name}-sync-${Date.now().toString(36)}`);
+      mismatchSince = null;
+      desyncAlerted = false;
+      cutSeq += 1;
+      sendCut(fo.onAir, `${name}-sync-${Date.now().toString(36)}`, cutSeq);
     } else if (ev.type === 'exit' && !stopping) {
       pushAlert({ level: 'error', code: 'engine-exit', message: `engine exited (${ev.signal ?? `code ${ev.code}`}); restarting on ${fo.onAir}`, pipeline: name });
     }
@@ -316,7 +365,16 @@ export function createRunner({
     if (type === 'cut') {
       const to = resolveSource(body.to, 'to');
       if (!fo.sources[to]) throw new CommandError(409, `${to} is not a source of pipeline ${name}`);
+      const wasOnAir = fo.onAir === to;
       rejectFrom(dispatch({ type: 'cut', to, actor, now }), ['cut-rejected']);
+      if (wasOnAir) {
+        // The controller thinks `to` is already on air, so failover.js emitted no cut. Tell the engine anyway
+        // (idempotent: a no-op when it agrees) so a desync self-heals on the operator's next click.
+        cutSeq += 1;
+        const id = `${name}-${Date.now().toString(36)}-${cutSeq}`;
+        log.info(`${tag} cut to ${to} requested while already on air: re-sending it to the engine`);
+        sendCut(to, id, cutSeq);
+      }
     } else if (type === 'preview') {
       const source = resolveSource(body.source, 'source');
       rejectFrom(dispatch({ type: 'preview', source, actor, now }), ['preview-rejected']);
