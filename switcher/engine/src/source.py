@@ -14,14 +14,15 @@ import time
 from gi.repository import GLib, Gst
 
 from gstutil import share_cuda_context
-from pipelines import FrameHistory, audio_chain, audio_decoder, codec_of_caps, is_still, source_head, still_description, video_chain
+from pipelines import (FrameHistory, FrameRate, audio_chain, audio_decoder, caps_fps, codec_of_caps, connect_verdict,
+                       is_still, source_head, still_description, video_chain)
 from retimer import Retimer
 
 log = logging.getLogger("source")
 
 BACKOFF_MS = (250, 500, 1000)   # cap 1 s: OME tap rejects missing streams at once (findings 0.1)
 STALL_RESTART_MS = 3000          # live source that delivered frames and then went silent
-CONNECT_RESTART_MS = 10000       # caller that never got a frame
+# caller that never got a frame: pipelines.connect_verdict (3 s without data, 10 s without a decoded frame)
 COPY_FLAGS = (Gst.BufferCopyFlags.FLAGS | Gst.BufferCopyFlags.TIMESTAMPS
               | Gst.BufferCopyFlags.META | Gst.BufferCopyFlags.MEMORY)
 
@@ -51,10 +52,13 @@ class Source:
         self.audio_buffers = 0
         self.frame_times = collections.deque(maxlen=240)
         self.history = FrameHistory()
+        self.rate = FrameRate()
         self.caps_str = None
         self.codec = None
         self.last_error = None
         self.lead_ms = {}   # kind -> [min, max] of (out_pts - now) in ms since last status read
+        self.diag = {}      # per-connection pipeline counters (see _new_diag)
+        self.last_in_ms = None  # last buffer into a decoder chain (connect watchdog)
         self._linked = set()
         self._lock = threading.Lock()
         self._retry_id = None
@@ -98,6 +102,10 @@ class Source:
             self.retimer = Retimer(late_ns=self.program.late_ns, early_ns=self.program.early_ns)
             self.started_ms = mono_ms()
             self.last_frame_ms = None
+            self.diag = _new_diag()
+            self.last_in_ms = None
+            self.rate.reset()
+            self.caps_str = None
         self._set_state("connecting")
         if pipeline.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
             self._schedule_restart("set_state PLAYING failed")
@@ -143,6 +151,7 @@ class Source:
             return
         pipeline.add(chain)
         self._connect_sinks(chain, gen)
+        chain.get_static_pad("sink").add_probe(Gst.PadProbeType.BUFFER, self._count_in, kind)
         # Link before the chain leaves NULL, without a caps check: NVDEC elements only answer caps queries
         # once they have a CUDA context; negotiation happens when data flows.
         ret = pad.link_full(chain.get_static_pad("sink"), Gst.PadLinkCheck.NOTHING)
@@ -233,18 +242,35 @@ class Source:
             if age > STALL_RESTART_MS:
                 self._schedule_restart(f"stalled {int(age)} ms")
         elif self.state == "connecting" and self.live_source and "mode=listener" not in self.cfg.get("uri", ""):
-            if now - self.started_ms > CONNECT_RESTART_MS:
-                self._schedule_restart("connect timeout")
+            reason = connect_verdict(now, self.started_ms, self.last_in_ms)
+            if reason is not None:
+                self._schedule_restart(reason)
 
     # ------------------------------------------------------------------ streaming threads
+    def _count_in(self, _pad, info, kind):
+        self.last_in_ms = mono_ms()
+        diag = self.diag
+        diag[f"in_{kind}"] = diag.get(f"in_{kind}", 0) + 1
+        if info.get_buffer().has_flags(Gst.BufferFlags.DISCONT):
+            diag[f"discont_{kind}"] = diag.get(f"discont_{kind}", 0) + 1
+        return Gst.PadProbeReturn.OK
+
     def _on_sample(self, sink, kind, gen):
         sample = sink.emit("pull-sample")
         if sample is None or gen != self.generation:
             return Gst.FlowReturn.OK
         buf = sample.get_buffer()
         segment = sample.get_segment()
+        diag = self.diag
+        diag[f"out_{kind}"] = diag.get(f"out_{kind}", 0) + 1
+        if buf.has_flags(Gst.BufferFlags.CORRUPTED):
+            diag[f"corrupt_{kind}"] = diag.get(f"corrupt_{kind}", 0) + 1
         rt = segment.to_running_time(Gst.Format.TIME, buf.pts)
         if rt is None or rt == Gst.CLOCK_TIME_NONE or rt < 0:
+            diag[f"rtdrop_{kind}"] = diag.get(f"rtdrop_{kind}", 0) + 1
+            if diag[f"rtdrop_{kind}"] in (1, 10, 100, 1000):
+                log.warning("source %s: %s buffer without running time (pts %s, segment start %s, base %s), dropped "
+                            "(%d so far)", self.sid, kind, buf.pts, segment.start, segment.base, diag[f"rtdrop_{kind}"])
             return Gst.FlowReturn.OK
         retimer = self.retimer
         if retimer is None:
@@ -263,6 +289,8 @@ class Source:
             caps_str = caps.to_string()
             if caps_str != self.caps_str:
                 self.caps_str = caps_str
+                with self._lock:
+                    self.rate.set_nominal(caps_fps(caps_str))
                 appsrc.set_property("caps", caps)
                 self.program.on_video_caps(self.sid, caps)
             self._on_frame()
@@ -277,6 +305,7 @@ class Source:
             self.frames += 1
             self.frame_times.append(now)
             self.history.add(now)
+            self.rate.add(now)
             first = self.last_frame_ms is None
             self.last_frame_ms = now
         if first:
@@ -301,7 +330,9 @@ class Source:
         with self._lock:
             last = self.last_frame_ms
             times = self.history.drain(last)
-        return {"state": self.state, "lastFrameMonoMs": None if last is None else int(last), "frameTimes": times}
+            fps, nominal = self.rate.measure(mono_ms()) if self.state == "live" else (None, None)
+        return {"state": self.state, "lastFrameMonoMs": None if last is None else int(last), "frameTimes": times,
+                "fps": fps, "fpsNominal": nominal}
 
     def fps(self) -> float:
         now = mono_ms()
@@ -336,4 +367,27 @@ class Source:
             "retimeBackMs": 0 if r is None else r.back_total_ns // 1_000_000,
             "caps": self.caps_str,
             "leadMs": self._take_lead(),
+            "diag": dict(self.diag),
+            "srt": self._srt_stats(),
         }
+
+    def _srt_stats(self):
+        pipeline = self.pipeline
+        src = pipeline.get_by_name("src") if pipeline is not None and self.live_source else None
+        if src is None:
+            return None
+        stats = src.get_property("stats")
+        if stats is None:
+            return None
+        keep = ("bytes-received-total", "packets-received", "packets-received-lost", "packets-received-dropped",
+                "bytes-received", "link-bandwidth", "rtt-ms", "receive-rate-mbps")
+        out = {}
+        for i in range(stats.n_fields()):
+            key = stats.nth_field_name(i)
+            if key in keep:
+                out[key] = stats.get_value(key)
+        return out
+
+
+def _new_diag() -> dict:
+    return {}

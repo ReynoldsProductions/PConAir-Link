@@ -4,12 +4,17 @@
 // Health clock (findings 0.2b gap 1): the engine's 100 ms heartbeat carries every source's frame times on
 // the engine's monotonic clock. They are mapped onto the controller's clock and replayed into failover.js in
 // time order, so loss is judged from when frames really arrived in the engine. The state machine's clock is
-// capped at "last heartbeat + HB_GRACE_MS": if heartbeats stall (busy engine, blocked pipe) time stops for
-// failover instead of every source looking lost, and an `engine-heartbeat-gap` alert is raised instead.
+// capped at the engine time of the last heartbeat ("known until"): if heartbeats stall (busy engine, blocked
+// pipe) time stops for failover instead of every source looking lost, and an `engine-heartbeat-gap` alert is
+// raised instead. HB_GRACE_MS was 250 until lane 3S: running the clock past the facts turned a 0.9 s upstream
+// stall into a 1.0 s "loss" whenever the heartbeat carrying the resumed frames was still on its way
+// (findings 3S, bug 2). It costs at most one heartbeat (100 ms) of detection time.
+// Each heartbeat also carries every source's frame rate (fps over the last second, nominal fps), replayed as
+// `rate` events for the degraded-source check (bug 1).
 
 import { ConfigError, init, reduce, restore, serialize, validateConfig, view } from './failover.js';
 
-export const HB_GRACE_MS = 250;
+export const HB_GRACE_MS = 0;
 export const HB_ALERT_MS = 600;
 export const MAX_ALERTS = 20;
 const ROLE_WORDS = new Set(['primary', 'backup', 'placeholder']);
@@ -144,6 +149,12 @@ export function createRunner({
     }
     frames.sort((a, b) => a.now - b.now);
     for (const f of frames) dispatch({ type: 'frame', source: f.source, now: f.now });
+    const rateAt = ev.nowMonoMs + offset;
+    for (const [source, s] of Object.entries(ev.sources ?? {})) {
+      if (fo.sources[source] && (s.fps !== undefined || s.fpsNominal !== undefined)) {
+        dispatch({ type: 'rate', source, now: rateAt, fps: s.fps ?? null, nominal: s.fpsNominal ?? null });
+      }
+    }
     if (pendingTick) {
       pendingTick = false;
       dispatch({ type: 'tick', now: failoverNow() });
@@ -312,6 +323,8 @@ export function createRunner({
         status: s.status,
         lastFrameAgeMs: Number.isFinite(last) && offset !== null ? Math.max(0, Math.round(now - (last + offset))) : null,
         role: s.role,
+        ...(s.degraded ? { degraded: true } : {}),
+        ...(Number.isFinite(h?.fps) ? { fps: h.fps } : {}),
         state: h?.state ?? engineSources[ref]?.state ?? 'unknown',
         ...(engineSources[ref]?.fastPath !== undefined ? { fastPath: engineSources[ref].fastPath } : {}),
       };

@@ -10,6 +10,7 @@ import {
   BUILTIN_SOURCES, ContractError, DEFAULT_RENDITION, parseSourceRef, programStreamName, validatePipelineName,
 } from '../../console/src/pipelines/contract.js';
 import { AUDIO, GOP_SECONDS, SIZES, defaultVideoKbps, validateFormat } from '../../console/src/formats.js';
+import { pipelineHealthDefaults } from './failover-config.js';
 
 export const DEFAULT_PLACEHOLDER = 'slate';
 // No automatic failover for this long after an engine (re)start: sources are "connecting", not lost.
@@ -124,6 +125,7 @@ export function buildSpec(pipeline, opts = {}) {
       autoReturn: f.autoReturn,
       stableSeconds: f.stableSeconds,
       startupGraceMs: Number.isFinite(f.startupGraceSeconds) ? f.startupGraceSeconds * 1000 : DEFAULT_STARTUP_GRACE_SECONDS * 1000,
+      ...pipelineHealthDefaults(f),
     },
     engine: {
       pipeline: name,

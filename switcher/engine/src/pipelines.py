@@ -7,6 +7,7 @@ Live and file sources are built in two steps: a *head* (receive + demux) and, on
 stream, a *chain* chosen from that stream's caps (H.264 or HEVC video, any audio). That is the caps-based
 decoder choice (findings 0.2b, gap 5).
 """
+import collections
 from fractions import Fraction
 
 AUDIO_CAPS = "audio/x-raw,format=S16LE,rate=48000,channels=2,layout=interleaved"
@@ -57,6 +58,15 @@ def video_decoder(codec, gpu):
     raise ValueError(f"unsupported video codec {codec!r}")
 
 
+# Source appsinks never take part in preroll (async=false). Their chains are added from pad-added while the
+# source pipeline may still be committing its state change; with async sinks the pipeline only reaches PLAYING
+# once *both* appsinks have prerolled. A tap session that starts mid-GOP (OME after an ingest disruption) gives
+# the video sink nothing until the next IDR (up to a GOP), while the prerolled audio sink blocks: its queue
+# fills in ~1.5 s, tsdemux blocks, the IDR never arrives -> deadlock, "caps but no frames" until the connect
+# timeout, repeatedly (findings 3S, bug 3).
+APPSINK = "emit-signals=true async=false"
+
+
 def video_chain(codec, gpu, sync):
     """Bin description from a demuxer video pad to the 'vsink' appsink (ghost sink pad added by the caller).
 
@@ -64,7 +74,7 @@ def video_chain(codec, gpu, sync):
     conv = "cudaconvert" if gpu else "videoconvert"
     return (f"queue max-size-time=1000000000 max-size-buffers=0 max-size-bytes=0 ! {video_decoder(codec, gpu)} ! "
             f"{conv} ! {video_tail(gpu)} ! "
-            f"appsink name=vsink emit-signals=true sync={'true' if sync else 'false'} max-buffers=5 drop=true")
+            f"appsink name=vsink {APPSINK} sync={'true' if sync else 'false'} max-buffers=5 drop=true")
 
 
 AUDIO_DECODERS = {"audio/mpeg": "aacparse ! avdec_aac"}
@@ -78,7 +88,7 @@ def audio_decoder(caps_name):
 def audio_chain(sync, decoder="aacparse ! avdec_aac"):
     """Bin description from a demuxer audio pad to the 'asink' appsink."""
     return (f"queue max-size-time=1000000000 max-size-buffers=0 max-size-bytes=0 ! {decoder} ! audioconvert ! "
-            f"audioresample ! {AUDIO_CAPS} ! appsink name=asink emit-signals=true "
+            f"audioresample ! {AUDIO_CAPS} ! appsink name=asink {APPSINK} "
             f"sync={'true' if sync else 'false'} max-buffers=50 drop=true")
 
 
@@ -103,7 +113,7 @@ def _freeze_tail(fmt, gpu):
     fps = parse_fps(fmt["fps"])
     upload = f" ! cudaupload ! {video_tail(gpu)}" if gpu else ""   # caps ! caps is a parse error
     return (f" ! imagefreeze is-live=true ! video/x-raw,framerate={fps.numerator}/{fps.denominator}{upload} ! "
-            "appsink name=vsink emit-signals=true sync=false max-buffers=5 drop=true")
+            f"appsink name=vsink {APPSINK} sync=false max-buffers=5 drop=true")
 
 
 def still_description(cfg, gpu, fmt):
@@ -229,6 +239,80 @@ def letterbox(src_w, src_h, dst_w, dst_h, par=Fraction(1)):
     w = int(round(disp_w * scale)) & ~1
     h = int(round(src_h * scale)) & ~1
     return ((dst_w - w) // 2, (dst_h - h) // 2, w, h)
+
+
+CONNECT_NO_INPUT_MS = 3000     # connected caller, nothing reached the decoders: the tap gives us nothing
+CONNECT_NO_FRAME_MS = 10000    # data reaches the decoders but no frame decodes (waits for an IDR: one GOP)
+
+
+def connect_verdict(now_ms, started_ms, last_input_ms):
+    """Watchdog for a caller source that has not delivered a decoded frame yet (findings 3S, bug 3).
+
+    Returns a restart reason or None. A fresh tap session needs up to one GOP before the first decoded frame
+    when OME starts it mid-GOP, so data that keeps arriving gets CONNECT_NO_FRAME_MS; no data at all for
+    CONNECT_NO_INPUT_MS (since the start or the last input) means the session is dead."""
+    if now_ms - started_ms >= CONNECT_NO_FRAME_MS:
+        return "connect timeout: no decoded frame"
+    quiet_since = started_ms if last_input_ms is None else max(started_ms, last_input_ms)
+    if now_ms - quiet_since >= CONNECT_NO_INPUT_MS:
+        return "connect timeout: no data"
+    return None
+
+
+def caps_fps(caps_str):
+    """'..., framerate=(fraction)60000/1001' -> Fraction(60000, 1001); None when absent or 0 (variable rate)."""
+    if not caps_str or "framerate=" not in caps_str:
+        return None
+    text = caps_str.split("framerate=", 1)[1].split(",", 1)[0].strip()
+    if text.startswith("(fraction)"):
+        text = text[len("(fraction)"):]
+    num, _, den = text.partition("/")
+    try:
+        fps = Fraction(int(num), int(den or 1))
+    except (ValueError, ZeroDivisionError):
+        return None
+    return fps if fps > 0 else None
+
+
+class FrameRate:
+    """Frame rate of one source connection, for the controller's degraded-source check (findings 3S, bug 1).
+
+    measure() returns (fps, nominal): fps = frames in the last `window_ms`, or None until the connection has
+    delivered frames for a whole window (a fresh connection is never "slow"); nominal = the source's own
+    frame rate from its caps, or None when the stream does not signal one (then there is no degraded check).
+    Not thread-safe: the caller holds its lock.
+    """
+
+    def __init__(self, window_ms=1000.0):
+        self._window = window_ms
+        self._times = collections.deque()
+        self._first = None
+        self._nominal = None
+
+    def reset(self):
+        self._times.clear()
+        self._first = None
+        self._nominal = None
+
+    def set_nominal(self, fps):
+        self._nominal = None if fps is None else float(fps)
+
+    def add(self, now_ms):
+        if self._first is None:
+            self._first = now_ms
+        self._times.append(now_ms)
+        self._trim(now_ms)
+
+    def _trim(self, now_ms):
+        while self._times and now_ms - self._times[0] > self._window:
+            self._times.popleft()
+
+    def measure(self, now_ms):
+        nominal = None if self._nominal is None else round(self._nominal, 3)
+        if self._first is None or now_ms - self._first < self._window:
+            return None, nominal
+        self._trim(now_ms)
+        return float(len(self._times)), nominal
 
 
 class FrameHistory:

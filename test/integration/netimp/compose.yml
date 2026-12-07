@@ -1,0 +1,88 @@
+# Network-impairment rig for c2c-switcher (lane 3S). TEST-ONLY secrets (TESTKEY-*). Run via run.sh.
+#
+#   ome        : OvenMediaEngine v0.21.0 with the repo's test Server.xml (identical to deploy/ below the marker).
+#   studio-a/b : synthetic 1080p59.94 NVENC studios (8 Mbit/s CBR) -> OME SRT :9999, latency LAT_MS.
+#   netem      : tc/netem sidecar in studio-a's network namespace (impairs the primary's uplink, both ways).
+#   switcher   : the image under test (src/ and engine/src/ bind-mounted from this checkout).
+#   tapmon     : independent OME tap client of both studio streams (same GStreamer/libsrt as the engine).
+# Host ports (127.0.0.1 only, lane block 23100-23199): switcher API 23192, OME REST API 23181.
+name: ${INT_PROJECT:-wt-3s}
+
+services:
+  ome:
+    image: ovenmedialabs/ovenmediaengine:v0.21.0
+    environment:
+      OME_API_TOKEN: TESTKEY-OMEAPITOKEN01
+      OME_SRT_PASSPHRASE: TESTKEY-OMEBACKHAUL01
+    volumes:
+      - ../ome/Server.xml:/opt/ovenmediaengine/bin/origin_conf/Server.xml:ro
+      - ${WORK:?run via run.sh}/rec:/recordings
+    ports:
+      - "127.0.0.1:${OME_API_PORT:-23181}:8081"
+    networks: [itest]
+
+  studio-a:
+    image: ${STUDIO_IMAGE:-c2c-encoder:legacy}
+    build: ../../../encoder
+    entrypoint: ["sh", "/studio.sh"]
+    environment: { STREAM: studioa, PASS: TESTKEY-OMEBACKHAUL01, LAT_MS: "${LAT_MS:-200}", KBPS: "${STUDIO_KBPS:-8000}", PATTERN: testsrc2, TONE: "440" }
+    gpus: all
+    volumes: ["./studio.sh:/studio.sh:ro"]
+    depends_on: [ome]
+    networks: [itest]
+
+  studio-b:
+    image: ${STUDIO_IMAGE:-c2c-encoder:legacy}
+    entrypoint: ["sh", "/studio.sh"]
+    environment: { STREAM: studiob, PASS: TESTKEY-OMEBACKHAUL01, LAT_MS: "${LAT_MS:-200}", KBPS: "${STUDIO_KBPS:-8000}", PATTERN: testsrc, TONE: "880" }
+    gpus: all
+    volumes: ["./studio.sh:/studio.sh:ro"]
+    depends_on: [ome]
+    networks: [itest]
+
+  netem:
+    build:
+      context: .
+      dockerfile: Dockerfile.netem
+    image: ${INT_PROJECT:-wt-3s}-netem:itest
+    network_mode: "service:studio-a"
+    cap_add: [NET_ADMIN]
+    depends_on: [studio-a]
+
+  switcher:
+    build:
+      context: ../../..
+      dockerfile: switcher/Dockerfile
+    image: ${INT_PROJECT:-wt-3s}-c2c-switcher:itest
+    environment:
+      - PIPELINES_FILE=/data/pipelines.json
+      - OME_SRT_PASSPHRASE=TESTKEY-OMEBACKHAUL01
+      - OME_SRT_HOST=ome
+      - SWITCHER_SOURCE_URL_TEMPLATE=srt://ome:9998?streamid=default/app/{stream}
+      - NVIDIA_VISIBLE_DEVICES=${SWITCHER_GPUS:-all}
+    runtime: ${SWITCHER_RUNTIME:-nvidia}
+    volumes:
+      - ${WORK:?run via run.sh}/data:/data:ro
+      - ${WORK:?run via run.sh}/state:/state
+      - ${WORK:?run via run.sh}/mon:/mon
+      - .:/netimp:ro
+      - ../../../switcher/src:/app/switcher/src:ro
+      - ../../../switcher/engine/src:/app/switcher/engine/src:ro
+    ports:
+      - "127.0.0.1:${SWITCHER_PORT:-23192}:8092"
+    depends_on: [ome]
+    networks: [itest]
+
+  tapmon:
+    image: ${INT_PROJECT:-wt-3s}-c2c-switcher:itest
+    user: "1000:1000"
+    entrypoint: ["python3", "/netimp/tapmon.py", "/mon/tap.log", "srt://ome:9998?mode=caller", "default/app/{stream}", "studioa", "studiob"]
+    volumes:
+      - ${WORK:?run via run.sh}/mon:/mon
+      - .:/netimp:ro
+    depends_on: [ome, switcher]
+    networks: [itest]
+
+networks:
+  itest:
+    driver: bridge

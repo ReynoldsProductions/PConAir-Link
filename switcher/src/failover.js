@@ -56,8 +56,13 @@ function assertEvent(event) {
 
 // ---------------------------------------------------------------- health
 
-function markLost(d, name, now, lostAt, effects, why) {
-  d.sources[name] = { ...d.sources[name], status: 'lost', healthySince: null, lostAt };
+// Two sources whose last frames are this close together stopped "together" (shared stall, findings 3S bug 2).
+export const SHARED_STALL_WINDOW_MS = 500;
+// A degraded source recovers at this many percentage points above degradedFpsPercent (hysteresis), max 95 %.
+export const DEGRADED_RECOVER_MARGIN = 25;
+
+function markLost(d, name, now, lostAt, effects, why, cause = 'timeout') {
+  d.sources[name] = { ...d.sources[name], status: 'lost', healthySince: null, lostAt, cause };
   const role = roleOf(d.config, name);
   alert(effects, d, now, 'warn', 'source-lost', `${name} lost (${why})`, { source: name, role });
   if (name === d.onAir && (d.locked || d.manual)) {
@@ -69,6 +74,12 @@ function markLost(d, name, now, lostAt, effects, why) {
 
 function markUp(d, name, now, effects) {
   const prev = d.sources[name];
+  if (prev.degraded) {
+    // Frames still arrive, but too few: stays lost until `rate` says it recovered. Keep its frame clock for
+    // the shared-stall check.
+    d.sources[name] = { ...prev, lastFrameAt: Math.max(prev.lastFrameAt ?? now, now) };
+    return;
+  }
   if (prev.status === 'up') {
     d.sources[name] = { ...prev, lastFrameAt: Math.max(prev.lastFrameAt, now) };
     return;
@@ -107,6 +118,7 @@ const isStable = (d, name, now) =>
 function doCut(d, to, reason, actor, now, effects) {
   const from = d.onAir;
   d.holdReturn = false;
+  if (from !== to) d.stallHold = null;
   if (from === to) return false;
   d.onAir = to;
   effects.push({
@@ -153,11 +165,47 @@ function failoverAlert(d, to, now, effects) {
   else alert(effects, d, now, 'warn', `failover-${role.toLowerCase()}`, `${name} on ${role.toLowerCase()}`, { source: to });
 }
 
+/**
+ * Shared stall (findings 3S, bug 2): the on-air source went silent (timeout, not a reported disconnect) and at
+ * least one other source stopped within SHARED_STALL_WINDOW_MS of it and is silent too. That is the signature of
+ * an upstream stall (OME, network), so the cut to the placeholder waits until lostAt + sharedStallHoldMs.
+ * Returns { until, peers } while the hold applies, else null.
+ */
+function sharedStall(d, now) {
+  const hold = d.config.sharedStallHoldMs;
+  const s = d.sources[d.onAir];
+  if (!hold || !s || s.status !== 'lost' || s.cause !== 'timeout' || !Number.isFinite(s.lastFrameAt)) return null;
+  const until = s.lostAt + hold;
+  if (now >= until) return null;
+  // Once held, the hold lasts for this loss: when the stall ends, a peer's first frame may arrive before the
+  // on-air source's own.
+  if (d.stallHold === until) return { until, peers: [] };
+  const peers = Object.entries(d.sources)
+    .filter(([n, p]) => n !== d.onAir && isTracked(d, n) && p.status !== 'connecting' && Number.isFinite(p.lastFrameAt)
+      && Math.abs(p.lastFrameAt - s.lastFrameAt) <= SHARED_STALL_WINDOW_MS && now - p.lastFrameAt > SHARED_STALL_WINDOW_MS)
+    .map(([n]) => n);
+  return peers.length ? { until, peers } : null;
+}
+
 function evaluate(d, now, effects) {
   if (d.locked || d.manual || inGrace(d, now)) return;
+  if (isUp(d, d.onAir) && d.stallHold != null) {
+    alert(effects, d, now, 'info', 'shared-stall-recovered', `${d.onAir} is back; no cut was needed`, { source: d.onAir });
+    d.stallHold = null;
+  }
   if (!isUp(d, d.onAir)) {
     const reason = `${roleOf(d.config, d.onAir).toLowerCase()}-lost`;
     const to = failoverTarget(d);
+    const stall = to === d.config.placeholder ? sharedStall(d, now) : null;
+    if (stall) {
+      if (d.stallHold !== stall.until) {
+        alert(effects, d, now, 'warn', 'shared-stall-hold',
+          `${d.onAir} and ${stall.peers.join(', ')} stopped together (upstream stall?): placeholder held for up to ${d.config.sharedStallHoldMs} ms`,
+          { source: d.onAir, peers: stall.peers, until: stall.until });
+      }
+      d.stallHold = stall.until;
+      return;
+    }
     doCut(d, to, reason, 'auto', now, effects);
     failoverAlert(d, to, now, effects);
     return;
@@ -175,6 +223,7 @@ function evaluate(d, now, effects) {
 function nextCheckAt(d, now) {
   const times = [];
   if (inGrace(d, now)) times.push(d.graceUntil);
+  if (d.stallHold != null && d.stallHold > now) times.push(d.stallHold);
   for (const [name, s] of Object.entries(d.sources)) {
     if (isTracked(d, name) && s.status === 'up') times.push(s.lastFrameAt + d.config.lossTimeoutMs);
   }
@@ -216,7 +265,50 @@ function onSignal(d, event, effects) {
 function onSourceDown(d, event, effects) {
   const s = d.sources[event.source];
   if (!s || !isTracked(d, event.source) || s.status !== 'up') return;
-  markLost(d, event.source, event.now, event.now, effects, 'reported down');
+  markLost(d, event.source, event.now, event.now, effects, 'reported down', 'down');
+}
+
+const fmtFps = (v) => (Math.round(v * 10) / 10).toString();
+
+function recoverDegraded(d, name, now, effects, why) {
+  const s = d.sources[name];
+  d.sources[name] = { status: 'up', lastFrameAt: s.lastFrameAt ?? now, healthySince: now, lostAt: null };
+  alert(effects, d, now, 'info', 'source-recovered', `${name} recovered (${why})`, { source: name, role: roleOf(d.config, name) });
+}
+
+/**
+ * Frame-rate report for one source: { source, now, fps, nominal } (fps over the last second, nominal = the
+ * source's own frame rate; either null while unknown). Below degradedFpsPercent for degradedMs -> lost
+ * ("degraded"); recovers at degradedFpsPercent + DEGRADED_RECOVER_MARGIN (max 95 %).
+ */
+function onRate(d, event, effects) {
+  const { source: name, now, fps, nominal } = event;
+  const s = d.sources[name];
+  if (!s || !isTracked(d, name)) return;
+  const pct = d.config.degradedFpsPercent;
+  if (!pct) {
+    if (s.degraded) recoverDegraded(d, name, now, effects, 'degraded detection off');
+    else if (s.lowSince != null) d.sources[name] = { ...s, lowSince: null };
+    return;
+  }
+  if (!Number.isFinite(fps) || !Number.isFinite(nominal) || nominal <= 0) return;
+  const percent = (fps / nominal) * 100;
+  if (s.degraded) {
+    if (percent >= Math.min(95, pct + DEGRADED_RECOVER_MARGIN)) recoverDegraded(d, name, now, effects, `frame rate back: ${fmtFps(fps)} fps`);
+    return;
+  }
+  if (percent >= pct || s.status !== 'up') {
+    if (s.lowSince != null) d.sources[name] = { ...s, lowSince: null };
+    return;
+  }
+  const lowSince = s.lowSince ?? now;
+  if (now - lowSince < d.config.degradedMs) {
+    if (s.lowSince == null) d.sources[name] = { ...s, lowSince };
+    return;
+  }
+  d.sources[name] = { ...s, lowSince: null, degraded: true };
+  markLost(d, name, now, now, effects,
+    `degraded: ${fmtFps(fps)} of ${fmtFps(nominal)} fps for ${d.config.degradedMs} ms`, 'degraded');
 }
 
 function onCut(d, event, effects) {
@@ -295,6 +387,7 @@ const HANDLERS = {
   frame: onSignal,
   sourceUp: onSignal,
   sourceDown: onSourceDown,
+  rate: onRate,
   tick: () => {},
   cut: onCut,
   emergency: onEmergency,
@@ -317,7 +410,7 @@ function build(config, now, onAir) {
   const sources = Object.fromEntries(configSources(config).map((n) => [n, startSource(config, n, now)]));
   return {
     version: STATE_VERSION, config, onAir, preview: null, manual: false, locked: false, holdReturn: false,
-    sources, scheduledAt: null, updatedAt: now, graceUntil: graceEnd(config, now),
+    sources, scheduledAt: null, updatedAt: now, graceUntil: graceEnd(config, now), stallHold: null,
   };
 }
 
@@ -396,7 +489,7 @@ export function restore(data, now) {
   const d = {
     version: STATE_VERSION, config, onAir: data.onAir, preview: sources[data.preview] ? data.preview : null,
     manual: data.manual, locked: data.locked, holdReturn: data.holdReturn, sources, scheduledAt: null, updatedAt: now,
-    graceUntil: graceEnd(config, now),
+    graceUntil: graceEnd(config, now), stallHold: null,
   };
   return settle(d, now, []);
 }
@@ -413,6 +506,7 @@ export function view(state) {
     locked: state.locked,
     autoPaused: state.manual,
     graceUntil: state.graceUntil ?? null,
+    stallHoldUntil: state.stallHold ?? null,
     failoverActive: !state.manual && !state.holdReturn && role !== ROLES.PRIMARY,
     primary: config.primary,
     backup: config.backup,
@@ -420,6 +514,7 @@ export function view(state) {
     extra: [...config.extra],
     sources: Object.fromEntries(Object.entries(state.sources).map(([name, s]) => [name, {
       role: roleOf(config, name), status: s.status, healthy: s.status === 'up', healthySince: s.healthySince,
+      ...(s.degraded ? { degraded: true } : {}),
     }])),
   };
 }
