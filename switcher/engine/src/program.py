@@ -7,6 +7,13 @@ cadence when the on-air source goes silent.
 Cuts are applied *inside* the aggregators (their `samples-selected` signal fires just before each output
 buffer is mixed), so video switches exactly on an output frame and audio switches at the same running time
 with a one-block ramp (cutplan.py; findings 0.2b gap 2).
+
+Sources are added and removed while PLAYING (lane 3B): each source is an appsrc pair linked to request pads of
+the compositor and the audiomixer (add_source / remove_source). The on-air source can't be removed.
+
+A silent source's last frame stays on its pad for `repeatWindowMs` (the controller sends lossTimeoutMs + a
+margin, so the picture freezes while failover decides) or forever with holdLastFrame or while the controller
+freezes the program during a shared-stall hold (set_settings).
 """
 import logging
 import threading
@@ -17,16 +24,19 @@ from gi.repository import Gst, GstVideo
 
 from cutplan import FULL, HALF, CutPlan
 from gstutil import share_cuda_context
-from pipelines import frame_duration_ns, letterbox, parse_fps, program_description
+from pipelines import appsrc_props, frame_duration_ns, letterbox, parse_fps, program_description, repeat_ns
 
 log = logging.getLogger("program")
 AAC_PRIMING_NS = 1024 * 1_000_000_000 // 48000
 CUT_WAIT_S = 0.25          # how long cut() waits for the video aggregator before applying directly
-NO_HOLD_REPEAT_FRAMES = 2  # without hold-last-frame: show black after this many missing frames
+
+
+class OnAirError(ValueError):
+    """The source is on air (or the current cut still involves it): it can't be removed now."""
 
 
 class Program:
-    def __init__(self, cfg: dict, source_ids: list, emit, on_ts) -> None:
+    def __init__(self, cfg: dict, emit, on_ts) -> None:
         self.cfg = cfg
         self.emit = emit
         self.on_ts = on_ts
@@ -38,9 +48,13 @@ class Program:
         self.latency_ns = latency_ms * 1_000_000
         self.late_ns = int(cfg.get("retimeLateMs", 5)) * 1_000_000
         self.early_ns = 2_000_000_000
-        self.source_ids = list(source_ids)
         self.on_air = None
         self.hold_last_frame = bool(cfg.get("holdLastFrame", False))
+        self.freeze = False
+        window = cfg.get("repeatWindowMs")
+        self.repeat_window_ms = None if window is None else int(window)
+        self._repeat = self._repeat_value()
+        self._zorder = 0
         self._lock = threading.Lock()
         self._plan = None
         self.cuts = 0
@@ -51,7 +65,7 @@ class Program:
         self.out_pts_gaps = 0
         self.out_started_mono = None
         self.pipeline = Gst.parse_launch(program_description(
-            cfg["encoder"], self.fmt, cfg.get("video", {}), cfg.get("audio", {}), self.source_ids, latency_ms))
+            cfg["encoder"], self.fmt, cfg.get("video", {}), cfg.get("audio", {}), latency_ms))
         self.pipeline.set_name("program")
         self.pipeline.use_clock(Gst.SystemClock.obtain())
         share_cuda_context(self.pipeline)
@@ -60,16 +74,6 @@ class Program:
         self._appsrc = {}
         self._vpad = {}
         self._apad = {}
-        repeat = Gst.CLOCK_TIME_NONE if self.hold_last_frame else NO_HOLD_REPEAT_FRAMES * self.frame_ns
-        for index, sid in enumerate(self.source_ids, start=1):
-            self._appsrc[("v", sid)] = self.pipeline.get_by_name(f"v_{sid}")
-            self._appsrc[("a", sid)] = self.pipeline.get_by_name(f"a_{sid}")
-            self._vpad[sid] = self.vmix.get_static_pad(f"sink_{index}")
-            self._apad[sid] = self.amix.get_static_pad(f"sink_{index}")
-            self._vpad[sid].set_property("zorder", index)
-            self._vpad[sid].set_property("alpha", 0.0)
-            self._vpad[sid].set_property("max-last-buffer-repeat", repeat)
-            self._apad[sid].set_property("mute", True)
         base = self.vmix.get_static_pad("sink_0")
         base.set_property("zorder", 0)
         if self.gpu:  # cudacompositor has no background property: stretch the 64x64 black base layer
@@ -85,6 +89,94 @@ class Program:
         bus = self.pipeline.get_bus()
         bus.add_signal_watch()
         bus.connect("message", self._on_message)
+
+    # ------------------------------------------------------------------ sources (main thread)
+    def _make_appsrc(self, kind: str, sid: str):
+        src = Gst.ElementFactory.make("appsrc", f"{kind}_{sid}")
+        for prop, value in appsrc_props(kind, self.latency_ns).items():
+            Gst.util_set_object_arg(src, prop, value)
+        return src
+
+    def add_source(self, sid: str) -> None:
+        """Add an appsrc pair + compositor/audiomixer request pads for `sid` (before start or while PLAYING)."""
+        with self._lock:
+            if sid in self._vpad:
+                raise ValueError(f"{sid} exists")
+        vsrc, asrc = self._make_appsrc("v", sid), self._make_appsrc("a", sid)
+        self.pipeline.add(vsrc)
+        self.pipeline.add(asrc)
+        vpad = self.vmix.request_pad_simple("sink_%u")
+        apad = self.amix.request_pad_simple("sink_%u")
+        self._zorder += 1
+        vpad.set_property("zorder", self._zorder)
+        vpad.set_property("alpha", 0.0)
+        vpad.set_property("max-last-buffer-repeat", self._repeat)
+        apad.set_property("mute", True)
+        if vsrc.get_static_pad("src").link(vpad) != Gst.PadLinkReturn.OK or \
+                asrc.get_static_pad("src").link(apad) != Gst.PadLinkReturn.OK:
+            self._drop(vsrc, asrc, vpad, apad)
+            raise RuntimeError(f"cannot link {sid} into the program")
+        with self._lock:
+            self._appsrc = {**self._appsrc, ("v", sid): vsrc, ("a", sid): asrc}
+            self._vpad = {**self._vpad, sid: vpad}
+            self._apad = {**self._apad, sid: apad}
+        vsrc.sync_state_with_parent()
+        asrc.sync_state_with_parent()
+
+    def remove_source(self, sid: str) -> None:
+        """Release `sid`'s pads and appsrcs. Refused (OnAirError) while it is on air or part of a running cut."""
+        with self._lock:
+            if sid not in self._vpad:
+                raise KeyError(sid)
+            plan = self._plan
+            if sid == self.on_air or (plan is not None and not plan.done and sid in (plan.to, plan.prev)):
+                raise OnAirError(f"{sid} is on air")
+            vpad, apad = self._vpad[sid], self._apad[sid]
+            vsrc, asrc = self._appsrc[("v", sid)], self._appsrc[("a", sid)]
+            self._vpad = {k: v for k, v in self._vpad.items() if k != sid}
+            self._apad = {k: v for k, v in self._apad.items() if k != sid}
+            self._appsrc = {k: v for k, v in self._appsrc.items() if k[1] != sid}
+        self._drop(vsrc, asrc, vpad, apad)
+
+    def in_cut(self, sid: str) -> bool:
+        """True while a cut away from / to `sid` is still ramping (its audio lands one program latency later)."""
+        with self._lock:
+            plan = self._plan
+            return plan is not None and not plan.done and sid in (plan.to, plan.prev)
+
+    def _drop(self, vsrc, asrc, vpad, apad) -> None:
+        for src, pad, mixer in ((vsrc, vpad, self.vmix), (asrc, apad, self.amix)):
+            src.set_state(Gst.State.NULL)
+            src.get_static_pad("src").unlink(pad)
+            mixer.release_request_pad(pad)
+            self.pipeline.remove(src)
+
+    def sources(self) -> list:
+        with self._lock:
+            return list(self._vpad)
+
+    # ------------------------------------------------------------------ settings (any thread)
+    def _repeat_value(self) -> int:
+        return repeat_ns(self.hold_last_frame, self.freeze, self.repeat_window_ms, self.frame_ns, Gst.CLOCK_TIME_NONE)
+
+    def set_settings(self, hold_last_frame=None, freeze=None, repeat_window_ms=None) -> dict:
+        """Change how long a silent source's last frame is held (live). Returns the current settings."""
+        with self._lock:
+            if hold_last_frame is not None:
+                self.hold_last_frame = bool(hold_last_frame)
+            if freeze is not None:
+                self.freeze = bool(freeze)
+            if repeat_window_ms is not None:
+                self.repeat_window_ms = int(repeat_window_ms)
+            self._repeat = self._repeat_value()
+            for pad in self._vpad.values():
+                pad.set_property("max-last-buffer-repeat", self._repeat)
+            return self.settings()
+
+    def settings(self) -> dict:
+        unlimited = self._repeat == Gst.CLOCK_TIME_NONE
+        return {"holdLastFrame": self.hold_last_frame, "freeze": self.freeze, "repeatWindowMs": self.repeat_window_ms,
+                "repeatMs": None if unlimited else self._repeat // 1_000_000}
 
     # ------------------------------------------------------------------ lifecycle
     def start(self) -> None:
@@ -113,14 +205,17 @@ class Program:
         return clock.get_time() - self.pipeline.get_base_time()
 
     def appsrc(self, kind: str, sid: str):
-        return self._appsrc[(kind, sid)]
+        """The source's appsrc, or None once it was removed (late callbacks of a dying source)."""
+        return self._appsrc.get((kind, sid))
 
     def on_video_caps(self, sid: str, caps) -> None:
         info = GstVideo.VideoInfo.new_from_caps(caps)
         w, h = info.width, info.height
         par = Fraction(info.par_n, info.par_d) if info.par_d else Fraction(1)
         x, y, pw, ph = letterbox(w, h, self.width, self.height, par)
-        pad = self._vpad[sid]
+        pad = self._vpad.get(sid)
+        if pad is None:
+            return
         for prop, value in (("xpos", x), ("ypos", y), ("width", pw), ("height", ph)):
             pad.set_property(prop, value)
         fast = (w, h) == (self.width, self.height) and par == 1
@@ -129,20 +224,22 @@ class Program:
     # ------------------------------------------------------------------ switching
     def _apply_video(self, sid) -> None:
         # Raise the new layer before dropping the old ones (never a black frame in between).
-        if sid is not None:
+        if sid is not None and sid in self._vpad:
             self._vpad[sid].set_property("alpha", 1.0)
-        for other in self.source_ids:
+        for other, pad in self._vpad.items():
             if other != sid:
-                self._vpad[other].set_property("alpha", 0.0)
+                pad.set_property("alpha", 0.0)
 
     def _apply_audio(self, plan, step) -> None:
         if step == HALF:
-            self._apad[plan.to].set_property("volume", 0.5)
-            self._apad[plan.to].set_property("mute", False)
-            self._apad[plan.prev].set_property("volume", 0.5)
+            to, prev = self._apad.get(plan.to), self._apad.get(plan.prev)
+            if to is not None:
+                to.set_property("volume", 0.5)
+                to.set_property("mute", False)
+            if prev is not None:
+                prev.set_property("volume", 0.5)
             return
-        for sid in self.source_ids:
-            pad = self._apad[sid]
+        for sid, pad in self._apad.items():
             pad.set_property("volume", 1.0)
             pad.set_property("mute", sid != plan.to)
 

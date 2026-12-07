@@ -227,6 +227,16 @@ has reported, so loss detection may take up to one heartbeat (100 ms) longer tha
 Per source, `/status` adds `degraded: true` while degraded and `fps` (last second); per pipeline
 `stallHoldUntil` is not exposed (alerts carry it).
 
+**Live reconfiguration** (lane 3B, switcher README "Live reconfiguration"). An edit of a running encode pipeline
+applies without an engine restart when only sources (`extra`, `placeholder`), role assignments, `failover.*` or
+`switcher.holdLastFrame` changed; `format`, `encoder`, the main rendition's `video`/`audio` restart the engine on the
+same on-air source (2–3 s program gap). The on-air source is never removed while on air: it stays (MANUAL) and is
+listed in `pendingRemoval` until it is cut away. A change refused by the capacity budget is not applied (the pipeline
+keeps running). Per pipeline: `reconfig: { at, mode: "live" | "restart" | "not-applied", restartRequired, reasons,
+added, removed, updated, deferred, settings, error }` (null until the first edit), `pendingRemoval: [ref]`,
+`frozen` (program held on its last frame during a shared-stall hold). A silent on-air source now freezes for
+`lossTimeoutMs + 500 ms` (the failover decision window) instead of showing black after two frames.
+
 Additive fields (lane 2A; consumers may ignore them): per pipeline `graceUntil`, `graceRemainingMs`, `error` (string or null: why it is
 `error`/refused, or a program-publish problem), `autoPaused`, `warnings` (e.g. missing media, extra renditions
 not yet encoded), `roles: { primary, backup, placeholder, extra }` (current, after any swap), `program:

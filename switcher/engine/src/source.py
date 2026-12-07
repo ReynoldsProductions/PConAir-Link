@@ -62,8 +62,20 @@ class Source:
         self._linked = set()
         self._lock = threading.Lock()
         self._retry_id = None
+        self._apply_cfg(cfg)
+
+    def _apply_cfg(self, cfg: dict) -> None:
+        self.cfg = cfg
         self.live_source = cfg.get("type") == "srt"
         self.sync = cfg.get("type") == "file"   # files are paced by their own clock; live sources by arrival
+
+    def reconfigure(self, cfg: dict) -> None:
+        """New spec for the same source name (main thread): rebuild the sub-pipeline with it. The program pad,
+        and with it the program, are untouched (lane 3B)."""
+        self._cancel_retry()
+        self._apply_cfg(cfg)
+        self.failures = 0
+        self._schedule_restart("reconfigured", immediate=True)
 
     # ------------------------------------------------------------------ lifecycle (GLib main thread)
     def _describe(self) -> str:
@@ -273,7 +285,8 @@ class Source:
                             "(%d so far)", self.sid, kind, buf.pts, segment.start, segment.base, diag[f"rtdrop_{kind}"])
             return Gst.FlowReturn.OK
         retimer = self.retimer
-        if retimer is None:
+        appsrc = self.program.appsrc(kind, self.sid)
+        if retimer is None or appsrc is None:   # appsrc None: the source is being removed
             return Gst.FlowReturn.OK
         now = self.program.now()
         out_pts = retimer.map(kind, rt, now)
@@ -283,7 +296,6 @@ class Source:
         out = buf.copy_region(COPY_FLAGS, 0, buf.get_size())
         out.pts = out_pts
         out.dts = Gst.CLOCK_TIME_NONE
-        appsrc = self.program.appsrc(kind, self.sid)
         if kind == "v":
             caps = sample.get_caps()
             caps_str = caps.to_string()

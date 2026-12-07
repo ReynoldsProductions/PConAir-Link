@@ -5,6 +5,9 @@ GET  /status                    program + per-source + output status
 GET  /events                    NDJSON stream (heartbeat, cut, source, caps, output, fatal, keepalive)
 POST /cut      {"to": "<source name>" | null, "id"?: "<idempotency key>"}
 POST /sources/<name>/restart    operator "reconnect"
+PUT  /sources/<name>            source spec: add on air (201) or replace its spec (200)       (lane 3B)
+DELETE /sources/<name>          remove on air (200); 409 while it is on air
+POST /settings {"freeze"?, "holdLastFrame"?, "repeatWindowMs"?}   last-frame hold of silent sources
 POST /restart  {"source": "<source name>"}   (spike form, kept for the rig)
 
 The socket is created mode 0600 inside the controller's private run directory; there is no other auth.
@@ -20,6 +23,14 @@ from urllib.parse import unquote
 
 log = logging.getLogger("control")
 MAX_BODY = 4096
+
+
+def _source_path(path):
+    """'/sources/<name>' -> name (url-decoded), else None."""
+    parts = path.strip("/").split("/")
+    if len(parts) == 2 and parts[0] == "sources" and parts[1]:
+        return unquote(parts[1])
+    return None
 
 
 def _handler(engine):
@@ -73,12 +84,40 @@ def _handler(engine):
                 elif self.path == "/restart":
                     engine.restart_source(body["source"])
                     self._send(202, {"ok": True})
+                elif self.path == "/settings":
+                    self._send(200, {"ok": True, "settings": engine.set_settings(body)})
                 else:
                     self._send(404, {"error": "not found"})
-            except KeyError as err:
-                self._send(404, {"error": f"unknown source {err}"})
-            except (ValueError, json.JSONDecodeError) as err:
-                self._send(400, {"error": str(err)})
+            except Exception as err:  # noqa: BLE001 - mapped to a status code
+                self._error(err)
+
+        def do_PUT(self):
+            try:
+                name = _source_path(self.path)
+                if name is None:
+                    self._send(404, {"error": "not found"})
+                    return
+                body = self._body()
+                if body.get("name") != name:
+                    raise ValueError("source name in the body must match the path")
+                result = engine.put_source(body)
+                self._send(201 if result == "added" else 200, {"ok": True, "result": result})
+            except Exception as err:  # noqa: BLE001
+                self._error(err)
+
+        def do_DELETE(self):
+            try:
+                name = _source_path(self.path)
+                if name is None:
+                    self._send(404, {"error": "not found"})
+                    return
+                engine.remove_source(name)
+                self._send(200, {"ok": True})
+            except Exception as err:  # noqa: BLE001
+                self._error(err)
+
+        def _error(self, err):
+            self._send(*error_response(err))
 
         def _stream_events(self):
             q = queue.Queue(maxsize=2000)
@@ -109,6 +148,20 @@ def _handler(engine):
                 engine.events.unsubscribe(sub)
 
     return Handler
+
+
+def error_response(err):
+    """Exception from an engine call -> (status, body). Messages never carry source specs (stream ids)."""
+    if isinstance(err, KeyError):
+        return 404, {"error": f"unknown source {err}"}
+    if getattr(err, "conflict", False) or type(err).__name__ == "OnAirError":
+        return 409, {"error": str(err)}
+    if isinstance(err, (ValueError, json.JSONDecodeError)):
+        return 400, {"error": str(err)}
+    if isinstance(err, TimeoutError):
+        return 503, {"error": str(err) or "timeout"}
+    log.error("control call failed: %s", err)
+    return 500, {"error": type(err).__name__}
 
 
 class UnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):

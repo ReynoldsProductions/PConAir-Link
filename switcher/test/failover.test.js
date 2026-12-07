@@ -342,7 +342,7 @@ test('editing roles on air never cuts: replacing the on-air primary leaves it on
 
 test('editing roles on air: operator TAKE of the new primary re-enables auto-failover', () => {
   const { state, effects } = play(boot(), [
-    E.configure({ ...CFG, primary: 'input:new' }, 100), E.cut('input:new', 200), E.down('input:new', 300),
+    E.configure({ ...CFG, primary: 'input:new' }, 100), E.frame('input:new', 150), E.cut('input:new', 200), E.down('input:new', 300),
   ]);
   assert.equal(state.onAir, B);
   assert.deepEqual(cuts(effects).map((c) => c[2]), ['manual', 'primary-lost']);

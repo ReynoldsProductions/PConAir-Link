@@ -40,7 +40,18 @@ export const quietLog = () => {
 
 /** Fake engine supervisor: records calls, lets the test push engine events. */
 export function fakeSupervisor() {
-  const calls = { cuts: [], started: null, stopped: 0, restarts: [] };
+  const calls = { cuts: [], started: null, stopped: 0, restarts: [], engine: [], trace: [] };
+  let refuse = null; // (method, arg) -> error string | null
+  let delay = null; // (method, arg) -> Promise | null: hold a call open (ordering tests)
+  const engineCall = async (method, arg) => {
+    calls.engine.push([method, arg]);
+    calls.trace.push(`${method}:start`);
+    if (!st.connected) return { ok: false, error: 'engine not connected' };
+    await delay?.(method, arg);
+    calls.trace.push(`${method}:end`);
+    const err = refuse?.(method, arg);
+    return err ? { ok: false, status: 409, error: err } : { ok: true, status: 200, body: {} };
+  };
   let handlers = null;
   let st = { state: 'stopped', pid: null, restarts: 0, lastExit: null, lastError: null, connected: false };
   const sup = {
@@ -51,6 +62,9 @@ export function fakeSupervisor() {
         stop: async () => { calls.stopped += 1; st = { ...st, state: 'stopped', connected: false }; },
         cut: async (to, id) => { calls.cuts.push({ to, id }); return st.connected ? { ok: true, body: { runningTimeNs: 1 } } : { ok: false, error: 'engine not connected' }; },
         restartSource: async (s) => { calls.restarts.push(s); return { ok: true }; },
+        putSource: (spec) => engineCall('put', spec),
+        deleteSource: (name) => engineCall('delete', name),
+        settings: (body) => engineCall('settings', body),
         status: () => ({ ...st }),
       };
     },
@@ -64,6 +78,8 @@ export function fakeSupervisor() {
     },
     event: (ev) => handlers.onEvent(ev),
     set: (changes) => { st = { ...st, ...changes }; },
+    refuse: (fn) => { refuse = fn; },
+    delay: (fn) => { delay = fn; },
     calls,
   };
   return sup;

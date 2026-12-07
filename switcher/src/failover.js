@@ -35,6 +35,10 @@ const configSources = (c) => [c.primary, ...(c.backup ? [c.backup] : []), c.plac
 const freshSource = (now) => ({ status: 'up', lastFrameAt: now, healthySince: now, lostAt: null });
 // During the start-up grace period a source that has not delivered a frame yet is "connecting", not lost.
 const connectingSource = () => ({ status: 'connecting', lastFrameAt: null, healthySince: null, lostAt: null });
+// A source added on air (lane 3B) connects on its own deadline; the pipeline's start-up grace is not reset.
+export const NEW_SOURCE_GRACE_MS = 10_000;
+const addedSource = (config, now) => ({ ...connectingSource(), connectUntil: now + Math.max(config.startupGraceMs, NEW_SOURCE_GRACE_MS) });
+const connectDeadline = (d, s) => s.connectUntil ?? d.graceUntil;
 const inGrace = (d, now) => d.graceUntil !== null && now < d.graceUntil;
 const isTracked = (d, name) => name !== d.config.placeholder;
 const ctx = (d) => (d.config.name ? { pipeline: d.config.name } : {});
@@ -97,8 +101,10 @@ function expire(d, now, effects) {
     const s = d.sources[name];
     if (!isTracked(d, name)) continue;
     if (s.status === 'connecting') {
-      if (!inGrace(d, now)) {
-        markLost(d, name, now, d.graceUntil ?? now, effects, `no frames within the ${d.config.startupGraceMs} ms start-up grace`);
+      const deadline = connectDeadline(d, s);
+      if (deadline === null || now >= deadline) {
+        const why = s.connectUntil != null ? 'no frames since it was added' : `no frames within the ${d.config.startupGraceMs} ms start-up grace`;
+        markLost(d, name, now, deadline ?? now, effects, why);
       }
       continue;
     }
@@ -121,6 +127,12 @@ function doCut(d, to, reason, actor, now, effects) {
   if (from !== to) d.stallHold = null;
   if (from === to) return false;
   d.onAir = to;
+  // A source tracked only because it was on air when a configure removed it is forgotten once off air.
+  if (!configSources(d.config).includes(from)) {
+    const { [from]: _gone, ...rest } = d.sources;
+    d.sources = rest;
+    if (d.preview === from) d.preview = null;
+  }
   effects.push({
     type: 'cut', at: now, from, to, fromRole: roleOf(d.config, from), toRole: roleOf(d.config, to),
     reason, actor, ...ctx(d),
@@ -226,6 +238,7 @@ function nextCheckAt(d, now) {
   if (d.stallHold != null && d.stallHold > now) times.push(d.stallHold);
   for (const [name, s] of Object.entries(d.sources)) {
     if (isTracked(d, name) && s.status === 'up') times.push(s.lastFrameAt + d.config.lossTimeoutMs);
+    if (isTracked(d, name) && s.status === 'connecting' && s.connectUntil != null) times.push(s.connectUntil);
   }
   if (!d.locked && !d.manual && !d.holdReturn && d.config.autoReturn === 'after-stable') {
     const { primary, backup } = d.config;
@@ -369,7 +382,9 @@ function onConfigure(d, event, effects) {
   const before = roleOf(d.config, d.onAir);
   const keep = new Set([...configSources(next), d.onAir]);
   const sources = {};
-  for (const name of keep) sources[name] = d.sources[name] ?? freshSource(event.now);
+  for (const name of keep) {
+    sources[name] = d.sources[name] ?? (name === next.placeholder ? freshSource(event.now) : addedSource(next, event.now));
+  }
   d.config = next;
   d.sources = sources;
   if (d.preview && !keep.has(d.preview)) d.preview = null;
