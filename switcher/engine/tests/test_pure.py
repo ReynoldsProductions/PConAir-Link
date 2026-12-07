@@ -113,7 +113,7 @@ class DescriptionTest(unittest.TestCase):
         self.assertNotIn("TESTKEY", d)
 
     def test_hevc_program(self):
-        d = program_description("nvenc", FMT, {"codec": "hevc"}, {}, ["s1"], 150)
+        d = program_description("nvenc", FMT, {"codec": "hevc"}, {}, 150)
         self.assertIn("nvh265enc", d)
         self.assertIn("h265parse", d)
         self.assertIn("x265enc", video_encoder("software", FMT, {"codec": "hevc"}))
@@ -141,16 +141,12 @@ class DescriptionTest(unittest.TestCase):
         self.assertIn("bitrate=9000", nv)
         self.assertIn("bitrate=9000", sw)
 
-    def test_program_has_base_layer_and_pads(self):
-        d = program_description("nvenc", FMT, {}, {}, ["s1", "s2"], 150)
+    def test_program_has_base_layer(self):
+        d = program_description("nvenc", FMT, {}, {}, 150)
         self.assertIn("cudacompositor name=vmix", d)
         self.assertIn("vmix.sink_0", d)
-        self.assertIn("appsrc name=v_s2", d)
-        self.assertIn("amix.sink_2", d)
-        self.assertIn("min-latency=150000000", d)
-        self.assertIn("max-buffers=120", d)
         self.assertIn("avenc_aac bitrate=192000", d)
-        cpu = program_description("software", FMT, {}, {}, ["s1"], 100)
+        cpu = program_description("software", FMT, {}, {}, 100)
         self.assertIn("compositor name=vmix", cpu)
         self.assertNotIn("cuda", cpu)
 

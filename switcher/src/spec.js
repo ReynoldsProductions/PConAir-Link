@@ -20,6 +20,13 @@ export const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'bmp', 'gif', 'webp']);
 export const LOOP_EXT = Object.freeze({ mp4: 'mp4', mov: 'mp4', m4v: 'mp4', ts: 'ts', mts: 'ts' });
 const ENCODERS = new Set(['auto', 'nvenc', 'software']);
 
+export const DEFAULT_LOSS_TIMEOUT_MS = 1000;
+// Freeze margin past lossTimeoutMs: covers the heartbeat (100 ms) and the controller's cut / hold round trip.
+export const REPEAT_MARGIN_MS = 500;
+// Engine config keys a running engine applies live (lane 3B); any other engine change restarts the engine.
+export const LIVE_ENGINE_KEYS = Object.freeze(['sources', 'holdLastFrame', 'repeatWindowMs']);
+const RESTART_KEYS = Object.freeze(['format', 'video', 'audio', 'latencyMs', 'stream', 'pipeline']);
+
 export class SpecError extends Error {}
 
 /** Split the tap template into what srtsrc needs: a caller URI plus the stream id property. */
@@ -134,6 +141,8 @@ export function buildSpec(pipeline, opts = {}) {
       audio: { kbps: audioKbps },
       latencyMs: opts.latencyMs ?? 150,
       holdLastFrame: pipeline.switcher?.holdLastFrame ?? opts.holdLastFrame ?? false,
+      // the on-air pad keeps its last frame this long: a silent source freezes while failover decides
+      repeatWindowMs: (Number.isInteger(f.lossTimeoutMs) ? f.lossTimeoutMs : DEFAULT_LOSS_TIMEOUT_MS) + REPEAT_MARGIN_MS,
       sources,
       stream: programStreamName(name),
     },
@@ -155,3 +164,40 @@ export function programOutput(stream, { host = 'ovenmediaengine', port = 9999, a
 }
 
 export { ContractError };
+
+const restartPart = (spec, encoder) => Object.fromEntries([
+  ['encoder', encoder],
+  ...Object.entries(spec.engine).filter(([k]) => !LIVE_ENGINE_KEYS.includes(k)),
+]);
+
+/** Everything that needs an engine restart when it changes (sources and live settings excluded). */
+export function restartSig(spec, encoder) {
+  const part = restartPart(spec, encoder);
+  return JSON.stringify(Object.keys(part).sort().map((k) => [k, part[k]]));
+}
+
+/**
+ * What a pipelines.json edit means for a running engine (pure). Returns
+ * { restartRequired, reasons, added: [engine source], removed: [name], updated: [engine source], settings, changed }:
+ * restartRequired with the changed restart keys (format, encoder, video, audio, latencyMs, ...), otherwise the
+ * source diff by name and the engine settings to apply live. `changed` = the engine must be told something.
+ * Role reassignments change no engine source: they are failover.js configure only.
+ */
+export function planReconfig(oldSpec, oldEncoder, newSpec, newEncoder) {
+  const before = restartPart(oldSpec, oldEncoder);
+  const after = restartPart(newSpec, newEncoder);
+  const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])];
+  const order = (k) => (k === 'encoder' ? -1 : RESTART_KEYS.indexOf(k));
+  const reasons = keys.filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k])).sort((a, b) => order(a) - order(b));
+  const oldByName = new Map(oldSpec.engine.sources.map((s) => [s.name, s]));
+  const newByName = new Map(newSpec.engine.sources.map((s) => [s.name, s]));
+  const added = newSpec.engine.sources.filter((s) => !oldByName.has(s.name));
+  const removed = oldSpec.engine.sources.filter((s) => !newByName.has(s.name)).map((s) => s.name);
+  const updated = newSpec.engine.sources.filter((s) => oldByName.has(s.name) && JSON.stringify(oldByName.get(s.name)) !== JSON.stringify(s));
+  const settings = {};
+  for (const k of ['holdLastFrame', 'repeatWindowMs']) {
+    if (oldSpec.engine[k] !== newSpec.engine[k]) settings[k] = newSpec.engine[k];
+  }
+  const changed = added.length + removed.length + updated.length + Object.keys(settings).length > 0;
+  return { restartRequired: reasons.length > 0, reasons, added, removed, updated, settings, changed };
+}

@@ -1,10 +1,14 @@
 // Switcher manager: reads pipelines.json (read-only, polled by mtime like c2c-egress), runs one runner
 // (failover state machine + engine) per enabled encode pipeline that passes admission control, reconciles on
 // change, and answers status / commands. A bad or missing file never stops a running program.
+// Edits to a running pipeline (lane 3B): when only sources, roles or live engine settings changed (restartSig
+// equal) the runner reconfigures the running engine; anything else (format, encoder, video, audio, latency)
+// restarts the engine on the same on-air source. Status `reconfig` says which happened and why. A change that
+// the capacity budget refuses is not applied: the show keeps running on its current config.
 
 import { admit, chooseEncoder, pipelineCost } from './capacity.js';
 import { CommandError } from './runner.js';
-import { buildSpec } from './spec.js';
+import { buildSpec, planReconfig, restartSig } from './spec.js';
 import { validateConfig } from './failover.js';
 
 const MAX_ERROR = 300;
@@ -15,8 +19,10 @@ const OFF_VIEW = Object.freeze({
 
 export function createSwitcherManager({
   readPipelines, store, getCapabilities, getBudget, makeRunner, specOptions = {}, log = console,
+  wallClock = () => new Date(),
 }) {
-  const runners = new Map(); // name -> { runner, sig }
+  const runners = new Map(); // name -> { runner, sig, spec, encoder }
+  const reconfigs = new Map(); // name -> last reconfig info (live / restart / not applied)
   const stopping = new Map(); // name -> runner (being stopped)
   let entries = new Map(); // name -> { mode, enabled }
   let refused = new Map(); // name -> error
@@ -62,18 +68,20 @@ export function createSwitcherManager({
         continue;
       }
       const cost = pipelineCost(spec, choice.encoder, budget.software);
-      wanted.push({ name: spec.name, spec, encoder: choice.encoder, cost, sig: JSON.stringify([spec.engine, choice.encoder]) });
+      wanted.push({ name: spec.name, spec, encoder: choice.encoder, cost, sig: restartSig(spec, choice.encoder) });
     }
     // Running pipelines are admitted first: adding a pipeline never evicts a live show.
     wanted.sort((a, b) => Number(runners.has(b.name)) - Number(runners.has(a.name)) || a.name.localeCompare(b.name));
     const { results } = admit(wanted, budget);
     const admitted = [];
+    const overBudget = new Map();
     for (const w of wanted) {
       const r = results.get(w.name);
       if (r.admitted) admitted.push(w);
+      else if (runners.has(w.name)) overBudget.set(w.name, clip(r.error));
       else nextRefused.set(w.name, clip(r.error));
     }
-    return { nextEntries, nextRefused, nextChoices, admitted, costs: new Map(wanted.map((w) => [w.name, w.cost])) };
+    return { nextEntries, nextRefused, nextChoices, admitted, overBudget, costs: new Map(wanted.map((w) => [w.name, w.cost])) };
   }
 
   async function doReconcile() {
@@ -96,19 +104,27 @@ export function createSwitcherManager({
     costs = p.costs;
     const want = new Map(p.admitted.map((w) => [w.name, w]));
     const stops = [];
-    for (const [name, { runner, sig }] of runners) {
+    for (const [name, entry] of runners) {
+      const { runner, sig } = entry;
       const next = want.get(name);
+      if (!next && p.overBudget.has(name)) {
+        keepOverBudget(name, p.overBudget.get(name));
+        continue;
+      }
       if (next && next.sig === sig) {
-        runner.updateFailover(next.spec.failover);
+        applyLive(name, entry, next);
         continue;
       }
       runners.delete(name);
       if (next) {
-        log.info(`[switcher] ${name}: engine settings changed, restarting its engine (on-air source kept)`);
+        const { reasons } = planReconfig(entry.spec, entry.encoder, next.spec, next.encoder);
+        reconfigs.set(name, { at: wallClock().toISOString(), mode: 'restart', restartRequired: true, reasons, error: null });
+        log.info(`[switcher] ${name}: engine settings changed, restarting its engine (${reasons.join(', ')} changed; on-air source kept)`);
         store.put(name, runner.snapshot());
       } else {
         log.info(`[switcher] stopping ${name}`);
         store.remove(name);
+        reconfigs.delete(name);
       }
       stops.push(stopRunner(name, runner));
     }
@@ -118,12 +134,32 @@ export function createSwitcherManager({
       log.info(`[switcher] starting ${name} (${w.encoder}, ${w.spec.engine.format.width}x${w.spec.engine.format.height}@${w.spec.engine.format.fps}, ${w.spec.engine.sources.length} sources)`);
       w.spec.warnings.forEach((m) => log.warn(`[switcher] ${name}: ${m}`));
       const runner = makeRunner({ spec: w.spec, encoder: w.encoder, snapshot: store.get(name) });
-      runners.set(name, { runner, sig: w.sig });
+      runners.set(name, { runner, sig: w.sig, spec: w.spec, encoder: w.encoder });
       runner.start();
     }
     for (const name of [...entries.keys()]) {
       if (!want.has(name) && !runners.has(name) && store.get(name)) store.remove(name);
     }
+  }
+
+  function applyLive(name, entry, next) {
+    let info;
+    try {
+      info = entry.runner.reconfigure(next.spec);
+    } catch (err) {
+      log.error(`[switcher] ${name}: live reconfiguration failed: ${clip(err.message)}`);
+      return;
+    }
+    runners.set(name, { ...entry, spec: next.spec });
+    if (info) reconfigs.set(name, info);
+    else if (reconfigs.get(name)?.mode === 'not-applied') reconfigs.delete(name);
+  }
+
+  function keepOverBudget(name, why) {
+    const error = `change not applied: ${why}`;
+    if (reconfigs.get(name)?.error === error) return;
+    log.warn(`[switcher] ${name}: ${error}; it keeps running on its current configuration`);
+    reconfigs.set(name, { at: wallClock().toISOString(), mode: 'not-applied', restartRequired: false, reasons: [], error });
   }
 
   function reconcile() {
@@ -135,7 +171,10 @@ export function createSwitcherManager({
     const running = runners.get(name)?.runner ?? stopping.get(name);
     if (running) {
       const cost = costs.get(name);
-      return { ...running.status(), ...(stopping.has(name) && !runners.has(name) ? { state: 'stopping' } : {}), ...(cost ? { cost: roundCost(cost) } : {}) };
+      return {
+        ...running.status(), ...(stopping.has(name) && !runners.has(name) ? { state: 'stopping' } : {}), ...(cost ? { cost: roundCost(cost) } : {}),
+        reconfig: reconfigs.get(name) ?? null,
+      };
     }
     const e = entries.get(name);
     if (e?.mode === 'passthrough') {

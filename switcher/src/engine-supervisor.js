@@ -166,7 +166,7 @@ export function createEngineSupervisor({
     }
   }
 
-  return Object.freeze({
+  const api = Object.freeze({
     socketPath,
     configPath,
     /** cfg: { get(): engine config without control } (re-read on every (re)start for the current on-air). */
@@ -217,6 +217,23 @@ export function createEngineSupervisor({
         return { ok: false, error: err.message };
       }
     },
+    // Live reconfiguration (lane 3B). Each resolves { ok, status?, body?, error? } and never rejects.
+    putSource: (spec) => call('PUT', `/sources/${encodeURIComponent(spec.name)}`, spec),
+    deleteSource: (source) => call('DELETE', `/sources/${encodeURIComponent(source)}`),
+    settings: (body) => call('POST', '/settings', body),
     status: () => ({ ...st }),
   });
+
+  async function call(method, path, body) {
+    if (!child || !st.connected) return { ok: false, error: 'engine not connected' };
+    try {
+      const res = await client.request(socketPath, method, path, body);
+      if (res.status >= 200 && res.status < 300) return { ok: true, status: res.status, body: res.body };
+      return { ok: false, status: res.status, error: res.body?.error ?? `engine status ${res.status}` };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  }
+
+  return api;
 }

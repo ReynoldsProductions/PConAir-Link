@@ -176,13 +176,15 @@ def _encoded_caps(codec):
     return "video/x-h264,profile=high ! h264parse config-interval=-1"
 
 
-def program_description(encoder, fmt, video, audio, source_ids, latency_ms):
-    """The permanent program pipeline: base layer + one appsrc pair per source -> switch -> encode -> TS."""
+def program_description(encoder, fmt, video, audio, latency_ms):
+    """The permanent program pipeline: base layer -> switch -> encode -> TS.
+
+    Sources are not part of the description: each gets an appsrc pair on request pads of the compositor and the
+    audiomixer (`appsrc_props`), added before start or while PLAYING and released on removal (lane 3B)."""
     gpu = encoder == "nvenc"
     fps = parse_fps(fmt["fps"])
     rate = f"{fps.numerator}/{fps.denominator}"
     w, h = int(fmt["width"]), int(fmt["height"])
-    lat_ns = int(latency_ms) * 1_000_000
     mixer = "cudacompositor" if gpu else "compositor"
     out_caps = "video/x-raw(memory:CUDAMemory),format=NV12" if gpu else "video/x-raw,format=I420"
     base_upload = " ! cudaupload" if gpu else ""
@@ -205,12 +207,130 @@ def program_description(encoder, fmt, video, audio, source_ids, latency_ms):
         f"framerate={rate}{base_upload} ! vmix.sink_0",
         f"audiotestsrc is-live=true wave=silence samplesperbuffer=480 ! {AUDIO_CAPS} ! amix.sink_0",
     ]
-    for index, sid in enumerate(source_ids, start=1):
-        parts.append(f"appsrc name=v_{sid} is-live=true format=time do-timestamp=false min-latency={lat_ns} "
-                     f"leaky-type=downstream max-bytes=0 max-buffers=120 ! vmix.sink_{index}")
-        parts.append(f"appsrc name=a_{sid} is-live=true format=time do-timestamp=false min-latency={lat_ns} "
-                     f"leaky-type=downstream max-bytes=0 max-time=2000000000 caps={AUDIO_CAPS} ! amix.sink_{index}")
+    del latency_ms   # the sources' appsrcs carry the latency (appsrc_props)
     return " ".join(parts)
+
+
+def appsrc_props(kind, latency_ns):
+    """Properties (as gst string values) of one source's appsrc into the program: 'v' video, 'a' audio.
+
+    Live, leaky (drop the oldest) and carrying the program latency, so adding one while PLAYING does not change the
+    pipeline latency. Video caps are set from the first decoded frame; audio is always AUDIO_CAPS."""
+    common = {"is-live": "true", "format": "time", "do-timestamp": "false", "min-latency": str(int(latency_ns)),
+              "leaky-type": "downstream", "max-bytes": "0"}
+    if kind == "v":
+        return {**common, "max-buffers": "120"}
+    if kind == "a":
+        return {**common, "max-time": "2000000000", "caps": AUDIO_CAPS}
+    raise ValueError(f"appsrc kind must be 'v' or 'a', got {kind!r}")
+
+
+MIN_REPEAT_FRAMES = 2
+
+
+def repeat_ns(hold_last_frame, freeze, window_ms, frame_ns, unlimited):
+    """max-last-buffer-repeat of the compositor pads: how long a silent source's last frame stays on screen.
+
+    hold_last_frame (pipeline setting) or freeze (controller, during a shared-stall hold): `unlimited`.
+    Otherwise `window_ms` (the controller sends lossTimeoutMs + a margin: the picture freezes while failover
+    decides instead of going black), never below two frames; no window = two frames (black after that)."""
+    if hold_last_frame or freeze:
+        return unlimited
+    floor = MIN_REPEAT_FRAMES * int(frame_ns)
+    if window_ms is None:
+        return floor
+    return max(floor, int(window_ms) * 1_000_000)
+
+
+class SourceIds:
+    """Source name <-> GStreamer id (s1, s2, ...). Ids are never reused, so a removed source's late callbacks
+    can never reach a new one. Lookups return copies / are safe to call from any thread (copy-on-write)."""
+
+    def __init__(self):
+        self._next = 1
+        self._by_name = {}
+        self._by_sid = {}
+
+    def add(self, name):
+        if name in self._by_name:
+            raise ValueError(f"source {name!r} exists")
+        sid = f"s{self._next}"
+        self._next += 1
+        self._by_name = {**self._by_name, name: sid}
+        self._by_sid = {**self._by_sid, sid: name}
+        return sid
+
+    def remove(self, name):
+        sid = self._by_name[name]
+        self._by_name = {k: v for k, v in self._by_name.items() if k != name}
+        self._by_sid = {k: v for k, v in self._by_sid.items() if k != sid}
+        return sid
+
+    def sid(self, name):
+        return self._by_name.get(name)
+
+    def name(self, sid):
+        return self._by_sid.get(sid)
+
+    def names(self):
+        return list(self._by_name)
+
+    def by_sid(self):
+        return dict(self._by_sid)
+
+
+MAX_SOURCE_NAME = 200
+SOURCE_TYPES = ("srt", "file", "image", "builtin")
+
+
+def _is_str(value):
+    return isinstance(value, str) and value != ""
+
+
+def validate_source(spec):
+    """An engine source spec from the controller (spec.js engineSource). Returns it or raises ValueError."""
+    if not isinstance(spec, dict):
+        raise ValueError("source must be an object")
+    name = spec.get("name")
+    if not _is_str(name) or len(name) > MAX_SOURCE_NAME:
+        raise ValueError(f"source name must be a non-empty string of at most {MAX_SOURCE_NAME} characters")
+    kind = spec.get("type")
+    if kind not in SOURCE_TYPES:
+        raise ValueError(f"source type must be one of {', '.join(SOURCE_TYPES)}")
+    if kind == "srt":
+        if not _is_str(spec.get("uri")) or not spec["uri"].startswith("srt://"):
+            raise ValueError("srt source needs an srt:// uri")
+        if "latencyMs" in spec and (not isinstance(spec["latencyMs"], int) or isinstance(spec["latencyMs"], bool)):
+            raise ValueError("latencyMs must be an integer")
+    elif kind in ("file", "image"):
+        if not _is_str(spec.get("path")):
+            raise ValueError(f"{kind} source needs a path")
+        if kind == "file" and spec.get("container", "mp4") not in ("mp4", "ts"):
+            raise ValueError("file container must be mp4 or ts")
+    elif spec.get("pattern") not in BUILTIN_PATTERNS:
+        raise ValueError(f"built-in pattern must be one of {', '.join(BUILTIN_PATTERNS)}")
+    return spec
+
+
+MAX_REPEAT_WINDOW_MS = 600_000
+
+
+def validate_settings(body):
+    """POST /settings body: {freeze?, holdLastFrame?: bool, repeatWindowMs?: int 0..600000}, at least one."""
+    if not isinstance(body, dict) or not body:
+        raise ValueError("settings must be a non-empty object")
+    out = {}
+    for key, value in body.items():
+        if key in ("freeze", "holdLastFrame"):
+            if not isinstance(value, bool):
+                raise ValueError(f"{key} must be true or false")
+        elif key == "repeatWindowMs":
+            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= MAX_REPEAT_WINDOW_MS:
+                raise ValueError(f"repeatWindowMs must be an integer 0..{MAX_REPEAT_WINDOW_MS}")
+        else:
+            raise ValueError(f"unknown setting {key!r}")
+        out[key] = value
+    return out
 
 
 def output_description(cfg):

@@ -26,10 +26,18 @@ function setup({ caps = PASCAL, env = {} } = {}) {
     log,
     makeRunner: ({ spec, encoder, snapshot }) => {
       const r = {
-        spec, encoder, restoredFrom: snapshot, started: 0, stopped: 0, updates: [], commands: [],
+        spec, encoder, restoredFrom: snapshot, started: 0, stopped: 0, updates: [], commands: [], reconfigs: [],
         start() { r.started += 1; },
         async stop() { r.stopped += 1; },
         updateFailover(f) { r.updates.push(f); },
+        reconfigure(next) {
+          const same = JSON.stringify(next) === JSON.stringify(r.spec);
+          r.spec = next;
+          if (same) return null;
+          r.reconfigs.push(next);
+          r.updates.push(next.failover);
+          return { mode: 'live', restartRequired: false, reasons: [], added: [], removed: [], updated: [], deferred: [] };
+        },
         command(type, body) {
           if (body.to === 'boom') throw new CommandError(409, 'rejected');
           r.commands.push({ type, body });
@@ -90,7 +98,7 @@ test('a running pipeline is never evicted by a new one (admitted first)', async 
   assert.equal(s.aaa.state, 'error');
 });
 
-test('reconcile: failover-only change configures; engine change restarts with snapshot; disable stops', async () => {
+test('reconcile: failover / source changes reconfigure live; engine change restarts with snapshot; disable stops', async () => {
   const c = setup();
   c.set(file(PIPELINE));
   await c.manager.reconcile();
@@ -100,14 +108,41 @@ test('reconcile: failover-only change configures; engine change restarts with sn
   assert.equal(c.made[0].updates.at(-1).lossTimeoutMs, 2000);
   c.set(file({ ...PIPELINE, sources: { ...PIPELINE.sources, extra: ['bars'] } }));
   await c.manager.reconcile();
+  assert.equal(c.made.length, 1, 'adding an extra source does not restart the engine');
+  assert.deepEqual(c.made[0].reconfigs.at(-1).engine.sources.map((x) => x.name), ['input:studioa', 'input:studiob', 'slate', 'bars']);
+  assert.equal(c.manager.status().pipelines.main.reconfig.mode, 'live');
+  c.set(file({ ...PIPELINE, sources: { ...PIPELINE.sources, extra: ['bars'] }, format: { size: '720p', fps: '60000/1001' } }));
+  await c.manager.reconcile();
   assert.equal(c.made.length, 2);
   assert.equal(c.made[0].stopped, 1);
   assert.deepEqual(c.made[1].restoredFrom, { failover: { onAir: 'x' }, fileSig: 'sig' });
+  const rc = c.manager.status().pipelines.main.reconfig;
+  assert.deepEqual([rc.mode, rc.restartRequired, rc.reasons], ['restart', true, ['format']]);
+  assert.ok(c.log.lines.some((l) => /restarting its engine \(format changed/.test(l)));
   c.set(file({ ...PIPELINE, enabled: false }));
   await c.manager.reconcile();
   assert.equal(c.made[1].stopped, 1);
   assert.equal(c.store.get('main'), null);
   assert.equal(c.manager.status().pipelines.main.state, 'stopped');
+});
+
+test('a live change over the capacity budget is not applied: the show keeps running on the old config', async () => {
+  const c = setup({ env: { MAX_LIVE_SOURCES: '2' } });
+  c.set(file(PIPELINE));
+  await c.manager.reconcile();
+  c.set(file({ ...PIPELINE, sources: { ...PIPELINE.sources, extra: ['input:studioc'] } }));
+  await c.manager.reconcile();
+  await c.manager.reconcile();
+  assert.equal(c.made.length, 1);
+  assert.equal(c.made[0].stopped, 0);
+  assert.equal(c.made[0].reconfigs.length, 0);
+  const s = c.manager.status().pipelines.main;
+  assert.equal(s.state, 'on-air');
+  assert.match(s.reconfig.error, /not applied: capacity: at most 2 live sources/);
+  assert.equal(c.log.lines.filter((l) => /not applied/.test(l)).length, 1, 'logged once');
+  c.set(file(PIPELINE));
+  await c.manager.reconcile();
+  assert.equal(c.manager.status().pipelines.main.reconfig, null, 'back within budget: nothing pending');
 });
 
 test('a bad or missing file keeps running pipelines and reports the error once', async () => {

@@ -7,6 +7,9 @@ control and persistence; it spawns this process, talks to it over a Unix socket 
 health from the 100 ms `heartbeat` events, which carry each source's frame times on the engine's monotonic
 clock (findings 0.2b gap 1). Crash-only: a program-pipeline error exits non-zero and the controller restarts
 the engine on the same on-air source.
+
+Sources can be added, updated and removed while the program runs (PUT / DELETE /sources/<name>, lane 3B); the
+program keeps its cadence and output timestamps. The on-air source can't be removed (409).
 """
 import argparse
 import json
@@ -26,12 +29,15 @@ from gi.repository import GLib, Gst  # noqa: E402
 
 from control import serve  # noqa: E402
 from output import Output  # noqa: E402
-from program import Program  # noqa: E402
+from pipelines import SourceIds, validate_settings, validate_source  # noqa: E402
+from program import OnAirError, Program  # noqa: E402
 from source import Source, mono_ms  # noqa: E402
 
 log = logging.getLogger("engine")
 HEARTBEAT_MS = 100
 CUT_ID_CACHE = 64
+MAIN_CALL_TIMEOUT_S = 5.0
+CUT_SETTLE_S = 1.0   # remove_source waits this long for a cut involving the source to finish
 
 
 class EventBus:
@@ -81,16 +87,15 @@ class Engine:
         names = [s["name"] for s in cfg["sources"]]
         if len(set(names)) != len(names):
             raise ValueError("source names must be unique")
-        self.ids = {name: f"s{i}" for i, name in enumerate(names, start=1)}
-        self.names = {sid: name for name, sid in self.ids.items()}
+        self.ids = SourceIds()
+        self._sid_names = {}   # every sid ever used -> name (late events of removed sources keep their name)
         out_cfgs = ([cfg["output"]] if cfg.get("output") else []) + list(cfg.get("outputs", []))
         self.outputs = [Output(o.get("name", "program"), o, self.events.emit) for o in out_cfgs]
-        self.program = Program(cfg, list(self.ids.values()), self._emit_program, self._fan_out)
-        gpu = cfg["encoder"] == "nvenc"
-        self.sources = {
-            name: Source(self.ids[name], s, self.program, gpu, cfg["format"], self._emit_source)
-            for name, s in ((s["name"], s) for s in cfg["sources"])
-        }
+        self.program = Program(cfg, self._emit_program, self._fan_out)
+        self.gpu = cfg["encoder"] == "nvenc"
+        self.sources = {}      # copy-on-write: heartbeat / status threads iterate a snapshot
+        for spec in cfg["sources"]:
+            self._add(spec, start=False)
         self._cut_ids = OrderedDict()
         self._cut_lock = threading.Lock()
         self._stop = threading.Event()
@@ -99,14 +104,17 @@ class Engine:
         self.exit_code = 0
 
     # ids inside GStreamer are s1..sN; everything outside speaks source names
+    def _name(self, sid):
+        return self._sid_names.get(sid)
+
     def _emit_source(self, event: dict) -> None:
-        self.events.emit({**event, "source": self.names.get(event.get("source"), event.get("source"))})
+        self.events.emit({**event, "source": self._sid_names.get(event.get("source"), event.get("source"))})
 
     def _emit_program(self, event: dict) -> None:
         mapped = dict(event)
         for key in ("from", "to", "source"):
-            if mapped.get(key) in self.names:
-                mapped[key] = self.names[mapped[key]]
+            if mapped.get(key) in self._sid_names:
+                mapped[key] = self._sid_names[mapped[key]]
         self.events.emit(mapped)
         if event.get("type") == "fatal":
             GLib.idle_add(self._fatal, event.get("detail"))
@@ -124,7 +132,7 @@ class Engine:
     def run(self) -> int:
         self.program.start()
         initial = self.cfg.get("initial")
-        if initial in self.ids:
+        if self.ids.sid(initial) is not None:
             threading.Thread(target=self.cut, args=(initial, None), daemon=True, name="initial-cut").start()
         for out in self.outputs:
             out.start()
@@ -177,21 +185,23 @@ class Engine:
             "nowMonoMs": int(mono_ms()),
             "program": {"state": prog["state"], "frames": prog["frames"], "lastFrameAgeMs": prog["lastFrameAgeMs"],
                         "ptsGaps": prog["ptsGaps"], "fps": prog["fps"],
-                        "onAir": self.names.get(prog["onAir"])},
+                        "onAir": self._name(prog["onAir"])},
             "outputs": {o.oid: o.state for o in self.outputs},
             "sources": {name: src.heartbeat() for name, src in self.sources.items()},
+            "frozen": self.program.freeze,
         }
 
     # ------------------------------------------------------------------ control API (any thread)
     def cut(self, name, cut_id=None) -> dict:
-        if name is not None and name not in self.ids:
-            raise KeyError(name)
         with self._cut_lock:
             if cut_id is not None and cut_id in self._cut_ids:
                 return self._cut_ids[cut_id]
-            event = self.program.cut(None if name is None else self.ids[name])
+            sid = None if name is None else self.ids.sid(name)
+            if name is not None and sid is None:
+                raise KeyError(name)
+            event = self.program.cut(sid)
             result = {
-                "id": cut_id, "from": self.names.get(event["from"]), "to": self.names.get(event["to"]),
+                "id": cut_id, "from": self._name(event["from"]), "to": self._name(event["to"]),
                 "runningTimeNs": event.get("runningTimeNs"), "wallMs": int(time.time() * 1000),
                 "monoMs": int(mono_ms()), "forced": event.get("forced", False), "noop": event.get("noop", False),
             }
@@ -205,12 +215,98 @@ class Engine:
         src = self.sources[name]
         GLib.idle_add(lambda: (src.restart("operator"), False)[1])
 
+    # ------------------------------------------------------------------ live sources (lane 3B)
+    def _on_main(self, fn, timeout: float = MAIN_CALL_TIMEOUT_S):
+        """Run fn on the GLib main thread (source lifecycles live there) and return its result."""
+        done = threading.Event()
+        box = {}
+
+        def run():
+            try:
+                box["result"] = fn()
+            except Exception as err:  # noqa: BLE001 - re-raised in the caller's thread
+                box["error"] = err
+            done.set()
+            return False
+
+        GLib.idle_add(run)
+        if not done.wait(timeout):
+            raise TimeoutError("engine main loop busy")
+        if "error" in box:
+            raise box["error"]
+        return box.get("result")
+
+    def _add(self, spec: dict, start: bool = True) -> None:
+        name = spec["name"]
+        sid = self.ids.add(name)
+        self._sid_names = {**self._sid_names, sid: name}
+        try:
+            self.program.add_source(sid)
+        except Exception:
+            self.ids.remove(name)
+            raise
+        src = Source(sid, spec, self.program, self.gpu, self.cfg["format"], self._emit_source)
+        self.sources = {**self.sources, name: src}
+        if start:
+            src.start()
+
+    def put_source(self, spec: dict) -> str:
+        """Add a source, or give an existing one a new spec (its sub-pipeline restarts). 'added' | 'updated'."""
+        spec = validate_source(spec)
+
+        def run():
+            src = self.sources.get(spec["name"])
+            if src is None:
+                self._add(spec)
+                log.info("source %s added on air (%s)", self.ids.sid(spec["name"]), spec["type"])
+                return "added"
+            if src.cfg != spec:
+                src.reconfigure(spec)
+                log.info("source %s updated on air (%s)", src.sid, spec["type"])
+            return "updated"
+
+        result = self._on_main(run)
+        self.events.emit({"type": "sources", "action": result, "source": spec["name"]})
+        return result
+
+    def remove_source(self, name: str) -> None:
+        """Remove a source on air. KeyError if unknown, OnAirError (409) if it is on air."""
+        sid = self.ids.sid(name)
+        deadline = time.monotonic() + CUT_SETTLE_S
+        # just cut away from it: let that cut's audio ramp finish (one program latency) instead of refusing
+        while sid is not None and self.program.in_cut(sid) and time.monotonic() < deadline:
+            time.sleep(0.01)
+
+        def run():
+            sid = self.ids.sid(name)
+            if sid is None:
+                raise KeyError(name)
+            with self._cut_lock:   # no cut to it can start while it goes
+                if self.program.on_air == sid:
+                    raise OnAirError(f"{name} is on air: cut away first")
+                self.program.remove_source(sid)
+                self.ids.remove(name)
+            src = self.sources[name]
+            self.sources = {k: v for k, v in self.sources.items() if k != name}
+            src.stop()
+            log.info("source %s removed on air", sid)
+
+        self._on_main(run)
+        self.events.emit({"type": "sources", "action": "removed", "source": name})
+
+    def set_settings(self, body: dict) -> dict:
+        body = validate_settings(body)
+        result = self.program.set_settings(hold_last_frame=body.get("holdLastFrame"), freeze=body.get("freeze"),
+                                           repeat_window_ms=body.get("repeatWindowMs"))
+        self.events.emit({"type": "settings", **result})
+        return result
+
     def status(self) -> dict:
         prog = self.program.status()
-        prog = {**prog, "onAir": self.names.get(prog["onAir"])}
+        prog = {**prog, "onAir": self._name(prog["onAir"])}
         last_cut = self.program.last_cut
         if last_cut:
-            last_cut = {**last_cut, "from": self.names.get(last_cut["from"]), "to": self.names.get(last_cut["to"])}
+            last_cut = {**last_cut, "from": self._name(last_cut["from"]), "to": self._name(last_cut["to"])}
         return {
             "pipeline": self.cfg.get("pipeline"),
             "uptimeS": round(time.monotonic() - self.started, 1),
@@ -218,6 +314,7 @@ class Engine:
             "encoder": self.cfg["encoder"],
             "format": self.cfg["format"],
             "holdLastFrame": self.program.hold_last_frame,
+            "settings": self.program.settings(),
             "program": {**prog, "lastCut": last_cut},
             "sources": {name: src.status() for name, src in self.sources.items()},
             "outputs": {out.oid: out.status() for out in self.outputs},
@@ -226,7 +323,7 @@ class Engine:
     def health(self) -> dict:
         prog = self.program.status()
         ok = prog["state"] == "playing" and prog["lastFrameAgeMs"] is not None and prog["lastFrameAgeMs"] < 1000
-        return {"ok": ok, "program": {**prog, "onAir": self.names.get(prog["onAir"])}}
+        return {"ok": ok, "program": {**prog, "onAir": self._name(prog["onAir"])}}
 
 
 def load_config(path: str, encoder_override) -> dict:

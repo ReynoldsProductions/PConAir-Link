@@ -12,7 +12,16 @@
 // Each heartbeat also carries every source's frame rate (fps over the last second, nominal fps), replayed as
 // `rate` events for the degraded-source check (bug 1).
 
+// Live reconfiguration (lane 3B): reconfigure(spec) applies a pipelines.json edit without restarting the engine
+// when only sources, roles or live settings changed (spec.planReconfig): failover.js gets a `configure` (never
+// cuts, keeps every source's health and the start-up grace), the engine gets PUT/DELETE /sources and
+// POST /settings. The on-air source is never removed from the engine: it stays on air (MANUAL) and is deleted
+// once anything cuts away from it ("pendingRemoval").
+// Shared-stall freeze (3S follow-up): while failover.js holds the placeholder cut (stallHold), the engine is told
+// to freeze the program on its last frame (POST /settings {freeze}); released when the hold ends.
+
 import { ConfigError, init, reduce, restore, serialize, validateConfig, view } from './failover.js';
+import { planReconfig } from './spec.js';
 
 export const HB_GRACE_MS = 0;
 export const HB_ALERT_MS = 600;
@@ -34,13 +43,18 @@ function persistKey(s) {
 }
 
 export function createRunner({
-  spec, encoder, gpu = null, output, secrets = [], snapshot = null, makeSupervisor, monotonic,
+  spec: initialSpec, encoder, gpu = null, output, secrets = [], snapshot = null, makeSupervisor, monotonic,
   timers = { setTimeout, clearTimeout, setInterval, clearInterval }, log = console, onPersist = () => {},
   wallClock = () => new Date(),
 }) {
+  let spec = initialSpec;
   const name = spec.name;
   const tag = `[switcher ${name}]`;
-  const engineNames = new Set(spec.engine.sources.map((s) => s.name));
+  const retained = new Map(); // on-air source removed from the file: name -> engine spec, deleted once off air
+  let frozen = false;
+  let reconfigInfo = null;
+  const engineSourceList = () => [...spec.engine.sources, ...retained.values()];
+  const engineHas = (n) => engineSourceList().some((s) => s.name === n);
   let fileSig = fileSigOf(spec.failover);
   let fo;
   let timer = null;
@@ -75,11 +89,35 @@ export function createRunner({
   function engineCut(effect) {
     cutSeq += 1;
     const id = `${name}-${Date.now().toString(36)}-${cutSeq}`;
-    sup.cut(effect.to, id).then((res) => {
+    const done = sup.cut(effect.to, id).then((res) => {
       if (lastCut?.id === id) lastCut = { ...lastCut, engine: res.ok ? { runningTimeNs: res.body?.runningTimeNs ?? null } : { error: res.error } };
       if (!res.ok) log.warn(`${tag} engine cut to ${effect.to} not applied now (${res.error}); it is applied when the engine (re)starts`);
     });
+    if (retained.has(effect.from)) {
+      // cut away from a source removed while on air: now it can go (after the cut has landed)
+      retained.delete(effect.from);
+      done.then(() => engineOp(`remove ${effect.from}`, () => sup.deleteSource(effect.from)));
+      log.info(`${tag} ${effect.from} is off air: removing it from the engine (pending removal)`);
+    }
     return id;
+  }
+
+  /** One engine reconfiguration call; failures (other than "not connected": the next start has the spec) alert. */
+  async function engineOp(what, fn) {
+    const res = await fn();
+    if (res.ok || res.error === 'engine not connected') return res;
+    const message = `${what}: ${res.error}`.slice(0, 200);
+    pushAlert({ level: 'error', code: 'reconfig-failed', message: `live reconfiguration failed (${message})`, pipeline: name });
+    if (reconfigInfo) reconfigInfo = { ...reconfigInfo, error: reconfigInfo.error ? `${reconfigInfo.error}; ${message}` : message };
+    return res;
+  }
+
+  function syncFreeze() {
+    const want = fo.stallHold != null;
+    if (want === frozen) return;
+    frozen = want;
+    log.info(`${tag} ${want ? 'freezing the program on its last frame (shared-stall hold)' : 'program freeze released'}`);
+    engineOp(`freeze ${want}`, () => sup.settings({ freeze: want }));
   }
 
   function apply(effects) {
@@ -111,6 +149,7 @@ export function createRunner({
     fo = r.state;
     apply(r.effects);
     persist();
+    syncFreeze();
     return r.effects;
   }
 
@@ -196,6 +235,7 @@ export function createRunner({
       hbRecvAt = monotonic();
       const r = restore(serialize(fo), failoverNow());
       fo = r.state;
+      frozen = false; // a fresh engine starts unfrozen; restore() clears any stall hold
       apply(r.effects);
       sup.cut(fo.onAir, `${name}-sync-${Date.now().toString(36)}`);
     } else if (ev.type === 'exit' && !stopping) {
@@ -232,7 +272,7 @@ export function createRunner({
     }
     if (!fo) ({ state: fo, effects } = init(spec.failover, { now }));
     apply(effects);
-    if (!engineNames.has(fo.onAir)) dispatch({ type: 'cut', to: fo.config.placeholder, now, actor: 'system' });
+    if (!engineHas(fo.onAir)) dispatch({ type: 'cut', to: fo.config.placeholder, now, actor: 'system' });
     persist();
   }
 
@@ -284,6 +324,54 @@ export function createRunner({
     } else {
       throw new CommandError(404, `unknown command ${type}`);
     }
+  }
+
+  /**
+   * Apply a pipelines.json edit live (no engine restart). Returns the reconfig info, or null when nothing
+   * changed. Throws when the edit needs a restart (the manager decides that with restartSig before calling).
+   */
+  function reconfigure(next) {
+    const plan = planReconfig(spec, encoder, next, encoder);
+    if (plan.restartRequired) throw new Error(`reconfigure: ${plan.reasons.join(', ')} changed, the engine needs a restart`);
+    const failoverChanged = fileSigOf(next.failover) !== fileSig;
+    if (!plan.changed && !failoverChanged && JSON.stringify(next.warnings) === JSON.stringify(spec.warnings)) return null;
+    const ops = [];
+    const deferred = [];
+    const restored = new Set();
+    for (const s of plan.added) {
+      if (!retained.has(s.name)) {
+        ops.push([`add ${s.name}`, () => sup.putSource(s)]);
+        continue;
+      }
+      const kept = retained.get(s.name);
+      retained.delete(s.name);
+      restored.add(s.name);
+      if (JSON.stringify(kept) !== JSON.stringify(s)) ops.push([`update ${s.name}`, () => sup.putSource(s)]);
+    }
+    for (const s of plan.updated) ops.push([`update ${s.name}`, () => sup.putSource(s)]);
+    const prev = new Map(spec.engine.sources.map((s) => [s.name, s]));
+    for (const n of plan.removed) {
+      if (n === fo.onAir) {
+        retained.set(n, prev.get(n));
+        deferred.push(n);
+        log.warn(`${tag} ${n} was removed from the pipeline while on air: it stays on air until it is cut away`);
+      } else {
+        ops.push([`remove ${n}`, () => sup.deleteSource(n)]);
+      }
+    }
+    if (Object.keys(plan.settings).length) ops.push(['settings', () => sup.settings(plan.settings)]);
+    spec = next;
+    updateFailover(next.failover); // failover first: removed sources are dropped, added ones are "connecting"
+    reconfigInfo = {
+      at: wallClock().toISOString(), mode: 'live', restartRequired: false, reasons: [],
+      added: plan.added.filter((s) => !restored.has(s.name)).map((s) => s.name), removed: plan.removed,
+      updated: plan.updated.map((s) => s.name), deferred, settings: plan.settings, error: null,
+    };
+    if (ops.length || deferred.length) {
+      log.info(`${tag} live reconfiguration: +[${reconfigInfo.added.join(', ')}] -[${plan.removed.join(', ')}] ~[${reconfigInfo.updated.join(', ')}]${deferred.length ? `, on air (removal deferred): ${deferred.join(', ')}` : ''}`);
+    }
+    ops.reduce((chain, [what, fn]) => chain.then(() => engineOp(what, fn)), Promise.resolve());
+    return reconfigInfo;
   }
 
   /** Same engine, new failover settings from pipelines.json: configure on air (never cuts). */
@@ -351,7 +439,10 @@ export function createRunner({
       encoder,
       gpu: encoder === 'nvenc' ? gpu : null,
       error: err,
-      warnings: spec.warnings,
+      warnings: [...spec.warnings, ...[...retained.keys()].map((n) => `${n} was removed from the pipeline: it stays until it is cut away`)],
+      pendingRemoval: [...retained.keys()],
+      frozen,
+      reconfig: reconfigInfo,
       roles: { primary: v.primary, backup: v.backup, placeholder: v.placeholder, extra: v.extra },
       program: hb?.program ? { stream: spec.engine.stream, fps: hb.program.fps, frames: hb.program.frames, ptsGaps: hb.program.ptsGaps, lastFrameAgeMs: hb.program.lastFrameAgeMs, output: outState } : { stream: spec.engine.stream, output: outState },
       engine: { state: s.state, pid: s.pid, restarts: s.restarts, lastExit: s.lastExit, lastError: s.lastError },
@@ -363,7 +454,7 @@ export function createRunner({
   return Object.freeze({
     name,
     start() {
-      const engineConfig = { get: () => ({ ...spec.engine, encoder, initial: fo.onAir, output }) };
+      const engineConfig = { get: () => ({ ...spec.engine, sources: engineSourceList(), encoder, initial: fo.onAir, output }) };
       sup.start(engineConfig, secrets);
       gapWatch = timers.setInterval(gapCheck, 250);
     },
@@ -376,6 +467,7 @@ export function createRunner({
     },
     command,
     updateFailover,
+    reconfigure,
     status,
     snapshot: () => ({ failover: serialize(fo), fileSig }),
     // exposed for tests

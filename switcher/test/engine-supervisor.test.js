@@ -23,6 +23,7 @@ function setup(over = {}) {
     request: async (path, method, url, body) => {
       requests.push({ path, method, url, body });
       if (over.requestFails) throw new Error('socket gone');
+      if (over.status) return { status: over.status, body: { error: 'refused' } };
       return url === '/cut' ? { status: 200, body: { to: body.to, runningTimeNs: 5 } } : { status: 202, body: {} };
     },
     lineSplitter: undefined,
@@ -140,6 +141,33 @@ test('cut / restartSource go over the socket; not connected -> error, never thro
   assert.deepEqual(c.requests[0], { path: '/run/x/main.sock', method: 'POST', url: '/cut', body: { to: 'input:a', id: 'id1' } });
   assert.equal((await c.sup.restartSource('input:a b')).ok, true);
   assert.equal(c.requests[1].url, '/sources/input%3Aa%20b/restart');
+});
+
+test('live reconfig calls: PUT / DELETE a source, POST settings (lane 3B)', async () => {
+  const c = setup();
+  assert.deepEqual(await c.sup.putSource({ name: 'bars', type: 'builtin', pattern: 'bars' }), { ok: false, error: 'engine not connected' });
+  c.sup.start(c.cfg);
+  c.t.advance(250);
+  c.streams[0].handlers.onEvent({ type: 'ready' });
+  assert.equal((await c.sup.putSource({ name: 'input:c d', type: 'srt' })).ok, true);
+  assert.deepEqual(c.requests.at(-1), { path: '/run/x/main.sock', method: 'PUT', url: '/sources/input%3Ac%20d', body: { name: 'input:c d', type: 'srt' } });
+  assert.equal((await c.sup.deleteSource('bars')).ok, true);
+  assert.deepEqual([c.requests.at(-1).method, c.requests.at(-1).url], ['DELETE', '/sources/bars']);
+  assert.equal((await c.sup.settings({ freeze: true })).ok, true);
+  assert.deepEqual([c.requests.at(-1).url, c.requests.at(-1).body], ['/settings', { freeze: true }]);
+});
+
+test('live reconfig calls report engine refusals and socket errors', async () => {
+  const c = setup({ status: 409 });
+  c.sup.start(c.cfg);
+  c.t.advance(250);
+  c.streams[0].handlers.onEvent({ type: 'ready' });
+  assert.deepEqual(await c.sup.deleteSource('x'), { ok: false, status: 409, error: 'refused' });
+  const d = setup({ requestFails: true });
+  d.sup.start(d.cfg);
+  d.t.advance(250);
+  d.streams[0].handlers.onEvent({ type: 'ready' });
+  assert.deepEqual(await d.sup.settings({}), { ok: false, error: 'socket gone' });
 });
 
 test('cut errors from the socket are returned', async () => {
