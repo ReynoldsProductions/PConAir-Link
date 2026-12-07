@@ -82,6 +82,7 @@ bodies stay under the 4 KB limit.
 | POST | `/api/pipelines/:name/preview` | `{ "source": "<role or source ref>" }` |
 | POST | `/api/pipelines/:name/take` \| `/swap` \| `/emergency` | no body; emergency cuts to the placeholder |
 | POST | `/api/pipelines/:name/lock` | `{ "locked": true\|false }` |
+| GET | `/api/pipelines/:name/events?limit=50` | Operator as-run feed (lane 3D): `{ events: [{ ts, actor, action, target, outcome, detail }] }`, newest first. A narrow, redacted slice of the audit log: only `switcher.*`, `failover.*`, `source.lost/recovered`, `onair.change`, `pipeline.start/stop`, `record.start/stop`, `output.start/stop`; `detail` keeps only `to, source, locked, from, role, slot, kind, clip`. Limit 1..200. Not available to the API key. |
 
 The control routes (lane 2G) are for encode pipelines that are on air (409 otherwise), forward to
 `c2c-switcher` with `actor` = the console user or `api-key`, are audit-logged, and are allowed for the
@@ -210,5 +211,9 @@ Commands (`POST /pipelines/:name/{cut,preview,take,swap,lock,emergency}`, bodies
 ## Companion variables (lanes 1H, 2G)
 
 Per pipeline `<p>`: `pgm_<p>_state`, `pgm_<p>_role`, `pgm_<p>_onair`, `pgm_<p>_rec`, `pgm_<p>_rec_take`,
-`pgm_<p>_out1_state`, `pgm_<p>_out2_state`. Feedback colours: PRIMARY green, BACKUP amber, PLACEHOLDER red
+`pgm_<p>_out1_state`, `pgm_<p>_out2_state`, and (lane 3D) `pgm_<p>_preview` (preview source ref). Lane 3D also adds the actions
+`pipeline_preview`, `pipeline_take`, `pipeline_cut_source`, the feedback `pipeline_source_tally`
+(pipeline, source, program|preview) and a "Master control" preset section per pipeline; no existing action,
+feedback or option id changed, so no upgrade script was needed. The audit watcher also records
+`source.lost` / `source.recovered`. Master control view: `#/mc/<pipeline>` in the console. Feedback colours: PRIMARY green, BACKUP amber, PLACEHOLDER red
 (flashing), MANUAL blue, OFF grey.
