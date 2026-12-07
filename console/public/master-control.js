@@ -26,7 +26,7 @@ export function createMasterControl({ api }) {
   let pvwPlayer = null;
   let pvwStream = null;
   let dismissed = null; // preview ref hidden with Esc (the switcher keeps it until another is chosen)
-  let busy = false;
+  let queue = Promise.resolve();
   let tileRefs = [];
 
   const others = () => [...document.querySelectorAll('body > main:not(#view-mc), body > nav.tabs')];
@@ -38,19 +38,25 @@ export function createMasterControl({ api }) {
     el.hidden = !msg;
   }
 
-  async function control(action, body = {}) {
-    if (!name || busy) return;
-    busy = true;
+  async function send(action, body) {
     showError(null);
     try {
       await api(`/api/pipelines/${enc(name)}/${action}`, { method: 'POST', body });
     } catch (err) {
       showError(`${action} failed: ${err.message}`);
     } finally {
-      busy = false;
       await refresh();
       loadEvents();
     }
+  }
+
+  // Commands run in the order the operator issued them (preview, then take, never reordered or dropped);
+  // the emergency cut skips the queue so nothing can delay it.
+  function control(action, body = {}) {
+    if (!name) return Promise.resolve();
+    if (action === 'emergency') return send(action, body);
+    queue = queue.then(() => send(action, body));
+    return queue;
   }
 
   const emergency = () => { dismissed = null; return control('emergency'); };
