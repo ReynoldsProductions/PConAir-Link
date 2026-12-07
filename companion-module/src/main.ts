@@ -19,6 +19,7 @@ import {
 	pipelineValuesAll,
 	pipelineDisconnectedValues,
 	type VariableValues,
+	pipelineSourceRefs,
 } from './state.js'
 import { UpgradeScripts } from './upgrades.js'
 
@@ -42,6 +43,7 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 	#inputNames: string[] = []
 	#pipelines: PipelineView[] = []
 	#pipelineNames: string[] = []
+	#sourceKey = ''
 
 	constructor(internal: unknown) {
 		super(internal)
@@ -128,8 +130,11 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 			this.#status = status
 			this.#pipelines = pipelines
 			const inputsChanged = names.join(',') !== this.#inputNames.join(',')
-			const pipelinesChanged = pipelineNames.join(',') !== this.#pipelineNames.join(',')
+			const sourceKey = JSON.stringify(pipelines.map((p) => [p.name, pipelineSourceRefs(p)]))
+			const pipelinesChanged =
+				pipelineNames.join(',') !== this.#pipelineNames.join(',') || sourceKey !== this.#sourceKey
 			if (inputsChanged || pipelinesChanged) {
+				this.#sourceKey = sourceKey
 				this.#inputNames = names
 				this.#pipelineNames = pipelineNames
 				this.#rebuildDefinitions()

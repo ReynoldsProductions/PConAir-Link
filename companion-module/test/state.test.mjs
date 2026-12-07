@@ -142,7 +142,7 @@ test('pipeline variable ids are pgm_<sanitised name>_<suffix>', () => {
 		'pgm_main_2_out2_state',
 	])
 		assert.ok(defs[k], k)
-	assert.equal(Object.keys(defs).length, 7)
+	assert.equal(Object.keys(defs).length, 8)
 })
 
 test('main-2 and main_2 share one variable name (documented collision)', () => {

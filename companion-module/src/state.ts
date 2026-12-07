@@ -11,6 +11,7 @@ export const PER_PIPELINE_VARIABLES: ReadonlyArray<[suffix: string, name: string
 	['state', 'state: stopped / starting / on-air / stopping / error / unknown'],
 	['role', 'on-air role: PRIMARY / BACKUP / PLACEHOLDER / MANUAL / OFF'],
 	['onair', 'on-air source ref (e.g. input:cam1), empty when off'],
+	['preview', 'preview source ref (e.g. input:cam2), empty when none'],
 	['rec', 'program recording (true/false)'],
 	['rec_take', 'program recording take (T###)'],
 	['out1_state', 'primary output state'],
@@ -147,6 +148,28 @@ export function pipelineOnAirSource(p: PipelineView): string {
 	return (p.switcher?.reachable ? p.switcher.onAir : null) || p.status.onAir || p.sources?.primary || ''
 }
 
+// Source refs an operator can preview / cut to on a pipeline, in tile order, without duplicates.
+export function pipelineSourceRefs(p: PipelineView | undefined): string[] {
+	const s = p?.sources
+	if (!s) return []
+	return [...new Set([s.primary, s.backup, ...(s.extra ?? []), s.placeholder].filter((r): r is string => Boolean(r)))]
+}
+
+// The preview source ref reported by the switcher, empty when none or the switcher is unreachable.
+export const pipelinePreviewSource = (p: PipelineView): string =>
+	p.switcher?.reachable ? (p.switcher.preview ?? '') : ''
+
+// 'program' | 'preview' | null for one source (a ref, or a role name resolved through the pipeline's sources).
+export function sourceTally(p: PipelineView | undefined, source: string): 'program' | 'preview' | null {
+	if (!p?.switcher?.reachable) return null
+	const ref = (p.sources as Record<string, string | undefined> | undefined)?.[source] ?? source
+	const same = (r: string | null | undefined) =>
+		Boolean(r) && (r === ref || (source === 'placeholder' && r === 'slate'))
+	if (same(p.switcher.onAir)) return 'program'
+	if (same(p.switcher.preview)) return 'preview'
+	return null
+}
+
 // Recording and take mirror the input variables: take comes from the OME record object.
 export function pipelineRecording(p: PipelineView | undefined): boolean {
 	return Boolean(p?.recording?.recording)
@@ -158,6 +181,7 @@ function pipelineValues(p: PipelineView): VariableValues {
 		[pipelineVarId(p.name, 'state')]: p.status.state,
 		[pipelineVarId(p.name, 'role')]: pipelineRole(p),
 		[pipelineVarId(p.name, 'onair')]: pipelineOnAirSource(p),
+		[pipelineVarId(p.name, 'preview')]: pipelinePreviewSource(p),
 		[pipelineVarId(p.name, 'rec')]: pipelineRecording(p),
 		[pipelineVarId(p.name, 'rec_take')]: rec ? formatTake(rec.take) : '',
 		[pipelineVarId(p.name, 'out1_state')]: pipelineSlotState(p, 'primary'),
@@ -177,6 +201,7 @@ export function pipelineDisconnectedValues(pipelineNames: readonly string[]): Va
 			[pipelineVarId(n, 'state')]: 'unknown',
 			[pipelineVarId(n, 'role')]: 'unknown',
 			[pipelineVarId(n, 'onair')]: '',
+			[pipelineVarId(n, 'preview')]: '',
 			[pipelineVarId(n, 'rec')]: false,
 			[pipelineVarId(n, 'rec_take')]: '',
 			[pipelineVarId(n, 'out1_state')]: 'unknown',

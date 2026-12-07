@@ -82,7 +82,7 @@ export interface PipelineView {
 	name: string
 	label: string
 	enabled: boolean
-	sources?: { primary?: string; backup?: string }
+	sources?: { primary?: string; backup?: string; placeholder?: string; extra?: string[] }
 	outputs?: Partial<Record<OutputSlot, { enabled: boolean }>>
 	recording?: ProgramRecordingStatus | null
 	switcher?: SwitcherStatus | null
@@ -183,6 +183,10 @@ export class C2CClient {
 		this.#call('POST', `/api/pipelines/${encodeURIComponent(name)}/swap`, {})
 	pipelineLock = async (name: string, locked: boolean): Promise<unknown> =>
 		this.#call('POST', `/api/pipelines/${encodeURIComponent(name)}/lock`, { locked })
+	pipelinePreview = async (name: string, source: string): Promise<unknown> =>
+		this.#call('POST', `/api/pipelines/${encodeURIComponent(name)}/preview`, { source })
+	pipelineTake = async (name: string): Promise<unknown> =>
+		this.#call('POST', `/api/pipelines/${encodeURIComponent(name)}/take`, {})
 	pipelineEmergency = async (name: string): Promise<unknown> =>
 		this.#call('POST', `/api/pipelines/${encodeURIComponent(name)}/emergency`, {})
 }
