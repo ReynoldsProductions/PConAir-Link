@@ -153,21 +153,29 @@ export function createPipelinesStore(path, { portMin = EGRESS_PORT_DEFAULTS.port
   const need = (cur, name) => cur.find((p) => p.name === name) ?? fail(`unknown pipeline: ${name}`, { status: 404 });
   const same = (a, b) => a?.size === b?.size && a?.fps === b?.fps;
 
+  // The pipeline an edit would produce (validated like a save), or throws. Used by update() and plan().
+  function build(cur, name, changes) {
+    const existing = need(cur, name);
+    if (changes?.name !== undefined && changes.name !== name) fail('pipeline name cannot be changed', { status: 400 });
+    const locked = (changes?.mode !== undefined && changes.mode !== existing.mode) || (changes?.format !== undefined && !same(changes.format, existing.format));
+    if (existing.enabled && locked) fail(`stop ${name} before changing its mode or format`, { status: 409 });
+    const merged = { ...existing, ...changes, name };
+    if (changes?.outputs !== undefined) merged.outputs = mergeSecrets(existing, changes.outputs);
+    const others = cur.filter((p) => p.name !== name);
+    return { existing, updated: validatePipeline(merged, { others, ...ctx() }) };
+  }
+
   async function update(name, changes) {
     let updated;
     await mutate((cur) => {
-      const existing = need(cur, name);
-      if (changes?.name !== undefined && changes.name !== name) fail('pipeline name cannot be changed', { status: 400 });
-      const locked = (changes?.mode !== undefined && changes.mode !== existing.mode) || (changes?.format !== undefined && !same(changes.format, existing.format));
-      if (existing.enabled && locked) fail(`stop ${name} before changing its mode or format`, { status: 409 });
-      const merged = { ...existing, ...changes, name };
-      if (changes?.outputs !== undefined) merged.outputs = mergeSecrets(existing, changes.outputs);
-      const others = cur.filter((p) => p.name !== name);
-      updated = validatePipeline(merged, { others, ...ctx() });
+      updated = build(cur, name, changes).updated;
       return cur.map((p) => (p.name === name ? updated : p));
     });
     return updated;
   }
+
+  // Dry run of update(): { existing, updated } without saving.
+  const plan = (name, changes) => build(pipelines, name, changes);
 
   return Object.freeze({
     load,
@@ -186,6 +194,7 @@ export function createPipelinesStore(path, { portMin = EGRESS_PORT_DEFAULTS.port
       return created;
     },
     update,
+    plan,
     setEnabled: (name, enabled) => update(name, { enabled: Boolean(enabled) }),
     setOutputEnabled: async (name, slot, enabled) => {
       const existing = find(name) ?? fail(`unknown pipeline: ${name}`, { status: 404 });

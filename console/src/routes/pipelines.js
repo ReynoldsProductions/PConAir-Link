@@ -11,6 +11,7 @@ import { PROTOCOL_CODECS } from '../formats.js';
 import { secretsOf } from '../pipelines/views.js';
 import { PRESETS } from '../pipelines/presets.js';
 import { parseSourceRef, ContractError } from '../pipelines/contract.js';
+import { planPipelineEdit, onAirRemoved } from '../pipelines/plan.js';
 
 const PREFIX = '/api/pipelines';
 const BEARER_OK = /^\/api\/pipelines\/[^/]+\/(start|stop|cut|preview|take|swap|lock|emergency|record\/(start|stop)|outputs\/[^/]+\/(start|stop))$/;
@@ -35,9 +36,12 @@ export function createPipelinesRoutes({ config, pipelines, egressClient, switche
     if (p.mode !== 'encode') return null;
     if (!sw.ok) return { reachable: false, error: sw.error };
     const live = sw.pipelines[p.name];
-    if (!live) return { reachable: true, state: p.enabled ? 'starting' : 'stopped', role: 'OFF', onAir: null, preview: null, failoverActive: false, locked: false, sources: {} };
-    const { state = 'unknown', role = 'OFF', onAir = null, preview = null, failoverActive = false, locked = false, sources = {}, encoder = null, gpu = null, graceUntil = null, graceRemainingMs = 0 } = live;
-    return { reachable: true, state, role, onAir, preview, failoverActive: Boolean(failoverActive), locked: Boolean(locked), sources, encoder, gpu, graceUntil, graceRemainingMs: Number(graceRemainingMs) || 0 };
+    if (!live) return { reachable: true, state: p.enabled ? 'starting' : 'stopped', role: 'OFF', onAir: null, preview: null, failoverActive: false, locked: false, sources: {}, reconfig: null, pendingRemoval: [], frozen: false };
+    const { state = 'unknown', role = 'OFF', onAir = null, preview = null, failoverActive = false, locked = false, sources = {}, encoder = null, gpu = null, graceUntil = null, graceRemainingMs = 0, reconfig = null, pendingRemoval = [], frozen = false } = live;
+    return {
+      reachable: true, state, role, onAir, preview, failoverActive: Boolean(failoverActive), locked: Boolean(locked), sources, encoder, gpu, graceUntil, graceRemainingMs: Number(graceRemainingMs) || 0,
+      reconfig: reconfig && typeof reconfig === 'object' ? reconfig : null, pendingRemoval: Array.isArray(pendingRemoval) ? pendingRemoval.filter((r) => typeof r === 'string') : [], frozen: Boolean(frozen),
+    };
   }
 
   async function withStatus(list) {
@@ -125,12 +129,27 @@ export function createPipelinesRoutes({ config, pipelines, egressClient, switche
     return done({ pipeline: name, action, ...(res.data && typeof res.data === 'object' ? { result: res.data } : {}) });
   }
 
+  // Dry run of a PUT: does the edit apply live or restart the engine, and does it remove the source on air?
+  async function plan(name, body) {
+    const { enabled, ...changes } = body;
+    const { existing, updated } = pipelines.plan(name, changes);
+    const result = planPipelineEdit(existing, updated);
+    const sw = existing.mode === 'encode' && existing.enabled && switcher ? await switcher.status().catch(() => null) : null;
+    const onAir = sw?.ok ? sw.pipelines[name]?.onAir ?? null : null;
+    return done({
+      pipeline: name, running: Boolean(existing.enabled), mode: result.restartRequired ? 'restart' : 'live',
+      restartRequired: result.restartRequired, reasons: result.reasons, added: result.added, removed: result.removed,
+      onAirSource: onAir, onAirRemoved: onAirRemoved(result.removed, onAir),
+    });
+  }
+
   async function named(method, name, rest, body, actor) {
     if (!pipelines.find(name)) throw new HttpError(404, `unknown pipeline: ${name}`);
     if (method === 'PUT' && !rest) {
       const { enabled, ...changes } = body; // on/off goes through start/stop (dependant confirmation, audit)
       return done(toView(await pipelines.update(name, changes)));
     }
+    if (method === 'POST' && rest === 'plan') return plan(name, body);
     if (method === 'DELETE' && !rest) {
       await pipelines.remove(name);
       return done({ removed: name });

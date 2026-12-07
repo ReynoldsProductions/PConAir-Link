@@ -33,6 +33,7 @@ const SAMPLES = {
   'pipeline.record': ['POST', '/api/pipelines/nope/record/stop'],
   'pipeline.control': ['POST', '/api/pipelines/nope/cut', { to: 'backup' }],
   'pipeline.create': ['POST', '/api/pipelines', {}],
+  'pipeline.plan': ['POST', '/api/pipelines/nope/plan', {}],
   'pipeline.update': ['PUT', '/api/pipelines/nope', {}],
   'pipeline.delete': ['DELETE', '/api/pipelines/nope'],
   'config.inputs.list': ['GET', '/api/config/inputs'],

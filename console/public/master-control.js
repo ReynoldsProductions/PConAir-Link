@@ -7,7 +7,7 @@ import {
   SLOTS, ROLE_CLASS, SLOT_CLASS, onAirRole, controlsBlocked, slotState, safeDest, uptime, fmtDuration,
 } from './pipeline-format.js';
 import {
-  tiles, tally, thumbUrl, liveStream, programStream, bannerNotes, tileForKey, isTypingTarget, eventText, eventLevel,
+  tiles, tally, isRemoving, logEvents, thumbUrl, liveStream, programStream, bannerNotes, tileForKey, isTypingTarget, eventText, eventLevel,
 } from './mc-model.js';
 
 const POLL_MS = 1000;
@@ -28,6 +28,7 @@ export function createMasterControl({ api }) {
   let dismissed = null; // preview ref hidden with Esc (the switcher keeps it until another is chosen)
   let queue = Promise.resolve();
   let tileRefs = [];
+  let events = []; // last audit feed
 
   const others = () => [...document.querySelectorAll('body > main:not(#view-mc), body > nav.tabs')];
 
@@ -94,6 +95,9 @@ export function createMasterControl({ api }) {
       li.dataset.tally = state ?? '';
       const h = sw?.reachable ? (sw.sources?.[t.ref] ?? (t.ref === 'placeholder' ? sw.sources?.slate : null)) : null;
       li.dataset.health = !h ? 'unknown' : h.healthy ? 'ok' : 'lost';
+      const removing = isRemoving(t, sw);
+      li.dataset.removing = removing ? '1' : '';
+      $('.tile-badge', li).hidden = !removing;
       $('.tile-state', li).textContent = state === 'program' ? 'ON AIR' : state === 'preview' ? 'PREVIEW' : h && !h.healthy ? 'NO SIGNAL' : '';
     });
   }
@@ -126,8 +130,13 @@ export function createMasterControl({ api }) {
     const st = document.createElement('span');
     st.className = 'tile-state';
     meta.append(num, label, st);
+    const badge = document.createElement('span');
+    badge.className = 'tile-badge';
+    badge.hidden = true;
+    badge.textContent = 'removing after cut';
+    shot.append(badge);
     btn.append(shot, meta);
-    btn.addEventListener('click', () => preview(t));
+    btn.addEventListener('click', (e) => { if (e.detail < 2) preview(t); }); // the 2nd click of a double-click only cuts
     btn.addEventListener('dblclick', () => cut(t));
     li.append(btn);
     return li;
@@ -168,6 +177,7 @@ export function createMasterControl({ api }) {
     const pgm = $('.mc-pgm', view);
     const pvw = $('.mc-pvw', view);
     pgm.dataset.tally = sw?.reachable && p.enabled ? 'program' : '';
+    pgm.dataset.frozen = sw?.reachable && sw.frozen ? '1' : '';
     $('.mc-pgm-src', pgm).textContent = sw?.onAir ?? '';
     const ref = sw?.reachable && dismissed !== sw.preview ? sw.preview : null;
     pvw.dataset.tally = ref ? 'preview' : '';
@@ -197,6 +207,7 @@ export function createMasterControl({ api }) {
       b.disabled = Boolean(blocked);
       b.title = blocked || b.title;
     });
+    view.querySelectorAll('.mc-tile[data-removing="1"] .tile-btn').forEach((b) => { b.disabled = true; b.title = 'Removed from the pipeline: stays on air until you cut away'; });
     $('.mc-take', view).disabled = Boolean(blocked) || !canTake();
     const lock = $('.mc-lock', view);
     lock.textContent = sw?.locked ? 'Unlock' : 'Lock';
@@ -262,6 +273,7 @@ export function createMasterControl({ api }) {
     renderMonitors();
     renderActions();
     renderSlots();
+    renderEvents();
   }
 
   async function refresh() {
@@ -277,21 +289,25 @@ export function createMasterControl({ api }) {
     }
   }
 
+  function renderEvents() {
+    $('.mc-events', view).replaceChildren(...logEvents(events, p?.switcher?.reachable ? p.switcher.reconfig : null).slice(0, 50).map((e) => {
+      const li = document.createElement('li');
+      li.className = `ev ev-${eventLevel(e)}`;
+      const t = document.createElement('time');
+      t.dateTime = e.ts;
+      t.textContent = new Date(e.ts).toLocaleTimeString();
+      const s = document.createElement('span');
+      s.textContent = eventText(e);
+      li.append(t, s);
+      return li;
+    }));
+  }
+
   async function loadEvents() {
     if (!name) return;
     try {
-      const { events } = await api(`/api/pipelines/${enc(name)}/events?limit=50`);
-      $('.mc-events', view).replaceChildren(...events.map((e) => {
-        const li = document.createElement('li');
-        li.className = `ev ev-${eventLevel(e)}`;
-        const t = document.createElement('time');
-        t.dateTime = e.ts;
-        t.textContent = new Date(e.ts).toLocaleTimeString();
-        const s = document.createElement('span');
-        s.textContent = eventText(e);
-        li.append(t, s);
-        return li;
-      }));
+      events = (await api(`/api/pipelines/${enc(name)}/events?limit=50`)).events;
+      renderEvents();
     } catch {
       /* the log is informational: keep the last one */
     }
@@ -320,6 +336,7 @@ export function createMasterControl({ api }) {
     name = pipeline;
     others().forEach((el) => { el.hidden = true; });
     view.hidden = false;
+    document.body.classList.add('mc-open');
     $('.mc-title', view).textContent = pipeline;
     refresh().then(refreshThumbs);
     loadEvents();
@@ -335,6 +352,7 @@ export function createMasterControl({ api }) {
     pvwStream = null;
     name = null;
     p = null;
+    events = [];
     dismissed = null;
     tileRefs = [];
     $('.mc-tiles', view).replaceChildren();
@@ -350,6 +368,7 @@ export function createMasterControl({ api }) {
     }
     if (!name) return;
     leave();
+    document.body.classList.remove('mc-open');
     view.hidden = true;
     document.querySelector('nav.tabs').hidden = false;
     $('#tab-pipelines').click();

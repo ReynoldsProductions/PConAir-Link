@@ -18,11 +18,15 @@ export function tiles(p) {
   add(s.backup, 'backup');
   (s.extra ?? []).forEach((r) => add(r, 'extra'));
   if (s.placeholder) add(s.placeholder, 'placeholder');
-  else add('placeholder', 'placeholder', 'slate');
+  else if (!seen.has('slate')) add('placeholder', 'placeholder', 'slate');
+  // A source removed from the pipeline while on air stays on air until cut away: keep showing it.
+  for (const ref of p.switcher?.pendingRemoval ?? []) add(ref, 'removing');
   return out;
 }
 
 const refOnAir = (tile, ref) => Boolean(ref) && (ref === tile.ref || (tile.ref === 'placeholder' && ref === 'slate'));
+
+export const isRemoving = (tile, sw) => Boolean(sw?.reachable) && (sw.pendingRemoval ?? []).includes(tile.ref);
 
 // 'program' (red), 'preview' (green) or null. Program wins when a tile is both.
 export function tally(tile, sw) {
@@ -61,6 +65,7 @@ export function bannerNotes(p) {
   if (sw.failoverActive) notes.push({ level: 'err', text: 'FAILOVER ACTIVE' });
   if (sw.role === 'MANUAL') notes.push({ level: 'manual', text: 'MANUAL – auto-failover paused' });
   if (sw.locked) notes.push({ level: 'warn', text: 'LOCKED – no automatic cuts' });
+  if (sw.frozen) notes.push({ level: 'err', text: 'FROZEN – holding last frame' });
   return notes;
 }
 
@@ -69,6 +74,43 @@ export const tileForKey = (key, list) => (/^[1-9]$/.test(key) ? list[Number(key)
 
 // Keys that must never trigger a hot key: the person is typing.
 export const isTypingTarget = (el) => Boolean(el) && (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable === true);
+
+// The switcher's last reconfig result as a log entry (it is not in the audit log), or null.
+export function reconfigEvent(r) {
+  if (!r || typeof r !== 'object' || !r.at) return null;
+  const pick = (k) => (Array.isArray(r[k]) ? r[k] : []);
+  return { ts: r.at, actor: 'switcher', action: 'reconfig', outcome: r.error ? 'error' : 'ok', detail: { mode: r.mode, reasons: pick('reasons'), added: pick('added'), removed: pick('removed'), deferred: pick('deferred'), error: r.error ?? null } };
+}
+
+const MERGE_MS = 3000;
+const sameEvent = (a, b) => a.action === b.action && a.actor === b.actor && a.outcome === b.outcome && JSON.stringify(a.detail) === JSON.stringify(b.detail);
+
+// Newest first. Drops an identical entry repeated within a few seconds (a double-click, a key repeat).
+export function dedupeEvents(events) {
+  const out = [];
+  for (const e of events) {
+    const prev = out[out.length - 1];
+    if (prev && sameEvent(prev, e) && Math.abs(Date.parse(prev.ts) - Date.parse(e.ts)) <= MERGE_MS) continue;
+    out.push(e);
+  }
+  return out;
+}
+
+// Audit events plus the last reconfig, newest first, repeats collapsed.
+export function logEvents(events, reconfig) {
+  const extra = reconfigEvent(reconfig);
+  const all = extra ? [...events, extra] : [...events];
+  return dedupeEvents(all.sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts)));
+}
+
+function reconfigText(e) {
+  const d = e.detail ?? {};
+  const diff = [...(d.added ?? []).map((r) => `+${r}`), ...(d.removed ?? []).map((r) => `-${r}`)].join(' ');
+  const tail = `${diff ? ` (${diff})` : ''}${d.deferred?.length ? `; on air until cut away: ${d.deferred.join(', ')}` : ''}${d.error ? `; error: ${d.error}` : ''}`;
+  if (d.mode === 'restart') return `Config change restarted the engine${d.reasons?.length ? ` (${d.reasons.join(', ')})` : ''}${tail}`;
+  if (d.mode === 'not-applied') return `Config change not applied${tail}`;
+  return `Config applied live${tail}`;
+}
 
 const who = (e) => e.actor ?? 'system';
 const D = (e, k) => e.detail?.[k];
@@ -93,8 +135,9 @@ export function eventText(e) {
     case 'record.stop': return `${who(e)} stopped recording`;
     case 'output.start': return `${who(e)} started ${D(e, 'slot') ?? ''} output`.replace('  ', ' ');
     case 'output.stop': return `${who(e)} stopped ${D(e, 'slot') ?? ''} output`.replace('  ', ' ');
+    case 'reconfig': return reconfigText(e);
     default: return `${who(e)}: ${e.action}`;
   }
 }
 
-export const eventLevel = (e) => (e.outcome && e.outcome !== 'ok' ? 'err' : /^(failover\.start|source\.lost|switcher\.emergency)$/.test(e.action) ? 'err' : /recovered|failover\.end/.test(e.action) ? 'ok' : 'info');
+export const eventLevel = (e) => (e.action === 'reconfig' ? (e.outcome !== 'ok' || e.detail?.mode !== 'live' ? 'err' : 'ok') : e.outcome && e.outcome !== 'ok' ? 'err' : /^(failover\.start|source\.lost|switcher\.emergency)$/.test(e.action) ? 'err' : /recovered|failover\.end/.test(e.action) ? 'ok' : 'info');

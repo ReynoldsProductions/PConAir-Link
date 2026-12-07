@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  tiles, tally, thumbUrl, liveStream, programStream, isBuiltin, bannerNotes, tileForKey, isTypingTarget, eventText, eventLevel,
+  tiles, tally, isRemoving, logEvents, dedupeEvents, thumbUrl, liveStream, programStream, isBuiltin, bannerNotes, tileForKey, isTypingTarget, eventText, eventLevel,
 } from '../public/mc-model.js';
+import { editWarnings } from '../public/pipeline-format.js';
 
 const p = { name: 'main', sources: { primary: 'input:a', backup: 'input:b', extra: ['media:loop.mp4', 'bars', 'input:a'] } };
 
@@ -80,4 +81,61 @@ test('event text and level', () => {
   assert.equal(eventLevel(e('source.recovered')), 'ok');
   assert.equal(eventLevel(e('switcher.cut')), 'info');
   assert.equal(eventLevel(e('switcher.cut', {}, { outcome: 'error' })), 'err');
+});
+
+test('tiles keep a source removed while on air (badge) and an explicit slate extra replaces the default', () => {
+  const sw = { reachable: true, onAir: 'input:c', pendingRemoval: ['input:c'] };
+  const list = tiles({ ...p, switcher: sw });
+  const gone = list.find((t) => t.ref === 'input:c');
+  assert.equal(gone.role, 'removing');
+  assert.equal(isRemoving(gone, sw), true);
+  assert.equal(isRemoving(list[0], sw), false);
+  assert.equal(isRemoving(gone, { ...sw, reachable: false }), false);
+  assert.equal(tally(gone, sw), 'program');
+  assert.deepEqual(tiles({ sources: { primary: 'input:a', extra: ['slate'] } }).map((t) => t.ref), ['input:a', 'slate']);
+  assert.equal(thumbUrl('slate'), '/api/thumbs/static/slate.jpg');
+});
+
+test('banner: frozen program', () => {
+  const notes = bannerNotes({ switcher: { reachable: true, frozen: true } });
+  assert.deepEqual(notes, [{ level: 'err', text: 'FROZEN – holding last frame' }]);
+  assert.deepEqual(bannerNotes({ switcher: { reachable: true, frozen: false } }), []);
+});
+
+test('reconfig result joins the event log: live, restart, deferred removal, error', () => {
+  const at = '2026-12-05T10:00:00.000Z';
+  const log = (r) => logEvents([], r)[0];
+  assert.equal(eventText(log({ at, mode: 'live', added: ['bars'], removed: ['input:b'], deferred: ['input:b'], reasons: [], error: null })), 'Config applied live (+bars -input:b); on air until cut away: input:b');
+  assert.equal(eventLevel(log({ at, mode: 'live', added: [], removed: [] })), 'ok');
+  assert.equal(eventText(log({ at, mode: 'restart', reasons: ['format', 'video'] })), 'Config change restarted the engine (format, video)');
+  assert.equal(eventLevel(log({ at, mode: 'restart', reasons: [] })), 'err');
+  assert.equal(eventText(log({ at, mode: 'live', added: [], error: 'boom' })), 'Config applied live; error: boom');
+  assert.equal(eventText(log({ at, mode: 'not-applied', error: 'bad' })), 'Config change not applied; error: bad');
+  assert.deepEqual(logEvents([], null), []);
+  assert.deepEqual(logEvents([], { mode: 'live' }), [], 'no timestamp, no entry');
+});
+
+test('event log: newest first, identical repeats within seconds collapse (double-click previews)', () => {
+  const ev = (ts, action, source) => ({ ts, actor: 'tom', action, outcome: 'ok', detail: { source } });
+  const events = [
+    ev('2026-12-05T10:00:10.500Z', 'switcher.preview', 'input:a'),
+    ev('2026-12-05T10:00:10.000Z', 'switcher.preview', 'input:a'),
+    ev('2026-12-05T10:00:09.000Z', 'switcher.preview', 'input:b'),
+    ev('2026-12-05T10:00:01.000Z', 'switcher.preview', 'input:a'),
+  ];
+  assert.equal(dedupeEvents(events).length, 3);
+  const merged = logEvents(events, { at: '2026-12-05T10:00:11.000Z', mode: 'live' });
+  assert.equal(merged[0].action, 'reconfig');
+  assert.equal(merged.length, 4);
+  assert.equal(dedupeEvents([ev('2026-12-05T10:00:10Z', 'switcher.preview', 'x'), { ...ev('2026-12-05T10:00:09Z', 'switcher.preview', 'x'), actor: 'ann' }]).length, 2);
+});
+
+test('editWarnings: restart and on-air removal only matter for a running pipeline', () => {
+  assert.deepEqual(editWarnings(null), []);
+  assert.deepEqual(editWarnings({ running: false, restartRequired: true, reasons: ['video'] }), []);
+  assert.deepEqual(editWarnings({ running: true, restartRequired: false, reasons: [], onAirRemoved: null }), []);
+  const w = editWarnings({ running: true, restartRequired: true, reasons: ['encoder', 'video'], onAirRemoved: 'input:b' });
+  assert.equal(w.length, 2);
+  assert.match(w[0], /encoder, video settings.*restarts the engine.*2-3 second gap.*recording split/);
+  assert.match(w[1], /input:b is on air.*until you cut away/);
 });

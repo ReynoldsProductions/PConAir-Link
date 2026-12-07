@@ -87,3 +87,17 @@ export function safeDest(url) {
     return '';
   }
 }
+
+const REASON = { encoder: 'encoder', format: 'format', video: 'video settings', audio: 'audio settings' };
+
+// What to tell the admin before saving an edit to an on-air pipeline (POST /api/pipelines/<name>/plan). [] = nothing to confirm.
+export function editWarnings(plan) {
+  if (!plan?.running) return [];
+  const out = [];
+  if (plan.restartRequired) {
+    const why = (plan.reasons ?? []).map((r) => REASON[r] ?? r).join(', ');
+    out.push(`This change${why ? ` (${why})` : ''} restarts the engine: expect a 2-3 second gap in the program and a recording split.`);
+  }
+  if (plan.onAirRemoved) out.push(`${plan.onAirRemoved} is on air and is being removed: it stays on air until you cut away.`);
+  return out;
+}

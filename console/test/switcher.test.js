@@ -198,3 +198,49 @@ test('GET /api/pipelines merges switcher status; formats carries capabilities', 
     await bare.close();
   }
 });
+
+test('GET /api/pipelines forwards reconfig, pendingRemoval and frozen (safe defaults when absent)', async () => {
+  const s = await setup();
+  try {
+    const reconfig = { at: '2026-12-05T10:00:00.000Z', mode: 'live', restartRequired: false, reasons: [], added: ['bars'], removed: ['input:cam2'], updated: [], deferred: ['input:cam2'], settings: {}, error: null };
+    s.fake.status = { pipelines: { main: { state: 'on-air', role: 'BACKUP', onAir: 'input:cam2', sources: {}, reconfig, pendingRemoval: ['input:cam2', 7], frozen: true } }, error: null };
+    let main = (await (await s.t.get('/api/pipelines')).json()).data.pipelines[0];
+    assert.deepEqual(main.switcher.reconfig, reconfig);
+    assert.deepEqual(main.switcher.pendingRemoval, ['input:cam2']);
+    assert.equal(main.switcher.frozen, true);
+    s.fake.status = { pipelines: { main: { state: 'on-air', role: 'PRIMARY', onAir: 'input:cam1', sources: {} } }, error: null };
+    main = (await (await s.t.get('/api/pipelines')).json()).data.pipelines[0];
+    assert.deepEqual([main.switcher.reconfig, main.switcher.pendingRemoval, main.switcher.frozen], [null, [], false]);
+    s.fake.status = { pipelines: {} };
+    main = (await (await s.t.get('/api/pipelines')).json()).data.pipelines[0];
+    assert.deepEqual([main.switcher.reconfig, main.switcher.pendingRemoval, main.switcher.frozen], [null, [], false]);
+  } finally {
+    await s.close();
+  }
+});
+
+test('POST /api/pipelines/<name>/plan: live vs restart, on-air removal, nothing saved, admin only', async () => {
+  const s = await setup();
+  try {
+    s.fake.status = { pipelines: { main: { state: 'on-air', role: 'BACKUP', onAir: 'input:cam2', sources: {} } }, error: null };
+    const plan = async (changes) => (await s.t.post('/api/pipelines/main/plan', changes)).json();
+    let r = await plan({ sources: { primary: 'input:cam1', backup: 'input:cam2', extra: ['bars', 'black'] } });
+    assert.deepEqual([r.data.mode, r.data.restartRequired, r.data.added, r.data.removed, r.data.running], ['live', false, ['black'], [], true]);
+    r = await plan({ sources: { primary: 'input:cam1', extra: ['bars'] } });
+    assert.deepEqual([r.data.removed, r.data.onAirRemoved, r.data.onAirSource], [['input:cam2'], 'input:cam2', 'input:cam2']);
+    r = await plan({ encoder: 'software', renditions: [{ id: 'main', video: { codec: 'h264', kbps: 5000 } }] });
+    assert.deepEqual([r.data.mode, r.data.restartRequired, r.data.reasons], ['restart', true, ['encoder', 'video']]);
+    r = await plan({ label: 'New label', failover: { lossTimeoutMs: 2000 } });
+    assert.deepEqual([r.data.mode, r.data.reasons], ['live', []]);
+    assert.equal(s.t.pipelines.find('main').label, '', 'a plan never saves');
+    assert.equal((await s.t.post('/api/pipelines/main/plan', { sources: { primary: 'input:ghost' } })).status, 400);
+    assert.equal((await s.t.post('/api/pipelines/ghost/plan', {})).status, 404);
+    s.fake.statusCode = 503;
+    r = await plan({ sources: { primary: 'input:cam1' } });
+    assert.equal(r.data.onAirRemoved, null, 'unreachable switcher: no on-air knowledge');
+    const bearerRes = await fetch(`${s.t.base}/api/pipelines/main/plan`, { method: 'POST', headers: { Authorization: `Bearer ${API_KEY}`, 'Content-Type': 'application/json' }, body: '{}' });
+    assert.equal(bearerRes.status, 403);
+  } finally {
+    await s.close();
+  }
+});

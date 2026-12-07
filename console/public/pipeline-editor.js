@@ -2,7 +2,7 @@
 // Stream keys and passphrases are write-only (see pipeline-slot.js); nothing is stored in the browser.
 
 import { createSlotForm } from './pipeline-slot.js';
-import { SLOTS } from './pipeline-format.js';
+import { SLOTS, editWarnings } from './pipeline-format.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const option = (value, label) => Object.assign(document.createElement('option'), { value, textContent: label });
@@ -274,6 +274,10 @@ export function createPipelineEditor({ api, getInputs, getPipelines, getCatalog,
     try {
       const name = editing?.name ?? f.name.value.trim().toLowerCase();
       const body = buildBody();
+      if (editing?.enabled && editing.mode === 'encode') {
+        const warnings = editWarnings(await api(`/api/pipelines/${encodeURIComponent(editing.name)}/plan`, { method: 'POST', body }));
+        if (warnings.length && !confirm(`${warnings.join('\n\n')}\n\nSave anyway?`)) return;
+      }
       if (editing) await api(`/api/pipelines/${encodeURIComponent(editing.name)}`, { method: 'PUT', body });
       else await api('/api/pipelines', { method: 'POST', body });
       close();
