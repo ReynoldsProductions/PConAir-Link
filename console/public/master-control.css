@@ -14,6 +14,8 @@ body.mc-open header { position: static; }
 .mc-note-warn { color: #ffd479; }
 .mc-monitors { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 12px 0; }
 .mc-mon { max-width: calc(40vh * 16 / 9 + 6px); width: 100%; justify-self: center; margin: 0; border: 3px solid var(--line); border-radius: 10px; background: #000; overflow: hidden; }
+/* Preview left, program right (stacked below 700 px: program stays on top). */
+@media (min-width: 701px) { .mc-monitors .mc-pvw { order: -1; } }
 .mc-mon[data-tally="program"] { border-color: var(--rec); }
 .mc-mon[data-tally="preview"] { border-color: var(--live); }
 .mc-mon figcaption { padding: 6px 10px; background: var(--panel); font-weight: 700; display: flex; gap: 8px; align-items: center; }
