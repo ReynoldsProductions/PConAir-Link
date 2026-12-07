@@ -261,7 +261,7 @@ egress. It's persisted, so a restart comes back on the same source.
 - Each pipeline card has the same **Record / Stop** control as an input. It uses `recording.js`,
   generalised from "input" to "recordable stream" (input or `pgm-<name>`).
 - The path follows the same naming:
-  `<shoot>/<pipeline>/<clip>_T003_<time>.ts`, plus a sidecar `.xml`. Take numbers are keyed by
+  `<shoot>/<pipeline>/<clip>_T003_<time>_s0.ts`, plus a sidecar `.xml` (`_s1`, `_s2` ... if the stream is re-published mid-take). Take numbers are keyed by
   shoot/pipeline/clip.
 - The sidecar also records the **as-run log**: every cut and failover with timestamps and source names, so
   an editor can find where the backup or the slate was on air.

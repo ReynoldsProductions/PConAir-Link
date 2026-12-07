@@ -94,10 +94,17 @@ jobs:
           INT_PROJECT: ci-int
           HOST_PORT_BASE: "20100"
         run: test/integration/run.sh
+      - name: Re-published stream must not overwrite a recording (OME, input + program)
+        env:
+          INT_PROJECT: ci-reseg
+          HOST_PORT_BASE: "20200"
+        run: node test/integration/resegment.mjs
       - name: Upload logs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: integration-logs
-          path: test/integration/.work/ci-int/logs
+          path: |
+            test/integration/.work/ci-int/logs
+            test/integration/.work/ci-reseg/logs
           if-no-files-found: ignore

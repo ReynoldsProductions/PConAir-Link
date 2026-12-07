@@ -14,8 +14,9 @@ export function projectName(name) {
   return name;
 }
 
+// composeFile: one path, or an array (later files override earlier ones, like repeated -f).
 export function createStack({ project, composeFile, env, logDir }) {
-  const base = ['compose', '--progress', 'quiet', '-p', project, '-f', composeFile];
+  const base = ['compose', '--progress', 'quiet', '-p', project, ...[composeFile].flat().flatMap((f) => ['-f', f])];
   const childEnv = { ...process.env, ...env };
 
   // Returns { child, done } where done resolves { code, stdout, stderr }. Output is also appended to logFile.

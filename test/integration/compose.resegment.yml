@@ -1,0 +1,17 @@
+# Override for resegment.mjs: OME records into a HOST directory (REC_DIR) instead of the named volume, so
+# the console's recording service can read it like it does in production. Use together with compose.yml.
+services:
+  ovenmediaengine:
+    volumes:
+      - ./ome/Server.xml:/opt/ovenmediaengine/bin/origin_conf/Server.xml:ro
+      - ${REC_DIR}:/recordings
+  tools:
+    volumes:
+      - ${REC_DIR}:/out:ro
+  # Removes the (root-owned) test recordings from our own temp dir at the end of a run.
+  wipe:
+    image: linuxserver/ffmpeg@sha256:66fa8e2351fb78f9dad2c59c946be2658edcc529339320da3f2cf788312368af
+    profiles: [tools]
+    entrypoint: ["sh", "-c", "rm -rf /rec/* 2>/dev/null; true"]
+    volumes:
+      - ${REC_DIR}:/rec

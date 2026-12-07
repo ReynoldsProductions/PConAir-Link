@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createStateStore } from '../src/state.js';
@@ -36,7 +36,7 @@ test('startRecording pgm: pgm-<name> stream, <shoot>/<name>/ path, own metadata'
   try {
     const r = await t.svc.startRecording({ kind: 'pgm', name: 'main', clip: 'Show A' });
     assert.equal(t.ome.starts[0].name, 'pgm-main');
-    assert.match(r.outputFilePath, /^Day1\/pgm-main\/Show-A_T001_2026-12-05_10-00-00\.ts$/);
+    assert.match(r.outputFilePath, /^Day1\/pgm-main\/Show-A_T001_2026-12-05_10-00-00_s0\.ts$/);
     assert.equal(r.kind, 'pgm');
     assert.equal(r.pipeline, 'main');
     assert.deepEqual(JSON.parse(t.ome.starts[0].extra.metadata), { shoot: 'Day1', kind: 'pgm', pipeline: 'main', clip: 'Show-A', take: 1 });
@@ -44,7 +44,7 @@ test('startRecording pgm: pgm-<name> stream, <shoot>/<name>/ path, own metadata'
     assert.equal(st.stream, 'pgm-main');
     assert.equal(st.recording.take, 1);
     assert.equal(st.nextTake, 2);
-    assert.equal(st.nextFile, 'Day1/pgm-main/Show-A_T002_<time>.ts');
+    assert.equal(st.nextFile, 'Day1/pgm-main/Show-A_T002_<time>_s0.ts');
     const stopped = await t.svc.stopRecording({ kind: 'pgm', name: 'main' });
     assert.equal(stopped.pipeline, 'main');
     assert.equal((await t.svc.recordingStatus({ kind: 'pgm', name: 'main' })).recording, null);
@@ -76,7 +76,7 @@ test('setRecordingClip / NextTake on programs; validation', async () => {
   try {
     assert.equal(await t.svc.setRecordingClip({ kind: 'pgm', name: 'main' }, 'Keynote 1'), 'Keynote-1');
     assert.equal(await t.svc.setRecordingNextTake({ kind: 'pgm', name: 'main' }, 7), 7);
-    assert.equal((await t.svc.recordingStatus({ kind: 'pgm', name: 'main' })).nextFile, 'Day1/pgm-main/Keynote-1_T007_<time>.ts');
+    assert.equal((await t.svc.recordingStatus({ kind: 'pgm', name: 'main' })).nextFile, 'Day1/pgm-main/Keynote-1_T007_<time>_s0.ts');
     await assert.rejects(t.svc.setRecordingNextTake({ kind: 'pgm', name: 'main' }, 0), { status: 400 });
     await assert.rejects(t.svc.setRecordingClip({ kind: 'pgm', name: 'main' }, '!!'), { status: 400 });
   } finally {
@@ -146,8 +146,8 @@ test('input main and pipeline main get different folders, files and previews', a
     assert.match(a.outputFilePath, /^Day1\/main\/c_T001_/);
     assert.match(b.outputFilePath, /^Day1\/pgm-main\/c_T001_/);
     assert.notEqual(a.outputFilePath, b.outputFilePath);
-    assert.equal((await svc.recordingStatus({ kind: 'input', name: 'main' })).nextFile, 'Day1/main/c_T002_<time>.ts');
-    assert.equal((await svc.recordingStatus({ kind: 'pgm', name: 'main' })).nextFile, 'Day1/pgm-main/c_T002_<time>.ts');
+    assert.equal((await svc.recordingStatus({ kind: 'input', name: 'main' })).nextFile, 'Day1/main/c_T002_<time>_s0.ts');
+    assert.equal((await svc.recordingStatus({ kind: 'pgm', name: 'main' })).nextFile, 'Day1/pgm-main/c_T002_<time>_s0.ts');
   } finally {
     await t.cleanup();
   }
@@ -211,4 +211,34 @@ test('parseInfoXml reads pgm metadata', () => {
   assert.equal(i.kind, 'pgm');
   assert.equal(i.pipeline, 'main');
   assert.equal(parseInfoXml('<file><metadata>{"input":"cam1"}</metadata></file>').kind, 'input');
+});
+
+// A re-published stream (camera reconnect / engine restart) makes OME open another segment of the same
+// record request; the console must report it and must never point two segments at one file.
+test('multi-segment take: status counts segments, stop lists every segment file', async () => {
+  const t = await setup();
+  try {
+    const r = await t.svc.startRecording({ kind: 'input', name: 'cam1', clip: 'live' });
+    const base = 'Day1/cam1/live_T001_2026-12-05_10-00-00';
+    assert.equal(r.outputFilePath, `${base}_s0.ts`);
+    assert.equal(r.segments, 1);
+    assert.match(t.ome.starts[0].extra.filePath, /_s\$\{Sequence\}\.ts$/);
+    assert.match(t.ome.starts[0].extra.infoPath, /_s\$\{Sequence\}\.xml$/);
+    await mkdir(join(t.dir, 'Day1', 'cam1'), { recursive: true });
+    await writeFile(join(t.dir, 'Day1', 'cam1', 'live_T001_2026-12-05_10-00-00_s0.ts'), 'a');
+    await writeFile(join(t.dir, 'Day1', 'cam1', 'live_T002_2026-12-05_10-00-00_s0.ts'), 'other take');
+    // OME moved on to segment 1 and restarted its per-segment counters
+    t.ome.records = t.ome.records.map((rec) => ({ ...rec, outputFilePath: `${base}_s1.ts`, createdTime: new Date(2026, 11, 5, 9, 55, 0).toISOString(), startTime: new Date(2026, 11, 5, 10, 0, 0).toISOString(), recordBytes: 10, totalRecordBytes: 1010, recordTime: 20, totalRecordTime: 300020 }));
+    const st = await t.svc.recordingStatus({ kind: 'input', name: 'cam1' });
+    assert.equal(st.recording.segments, 2);
+    assert.equal(st.recording.recordBytes, 1010);
+    assert.equal(st.recording.totalRecordTimeMs, 300020);
+    assert.equal(st.recording.elapsedMs, 300000); // 5 min since the take began (segment 1 began 'now')
+    assert.deepEqual(st.recording.files, [`${base}_s0.ts`, `${base}_s1.ts`]);
+    const stopped = await t.svc.stopRecording({ kind: 'input', name: 'cam1' });
+    assert.equal(stopped.segments, 2);
+    assert.deepEqual(stopped.files, [`${base}_s0.ts`, `${base}_s1.ts`]);
+  } finally {
+    await t.cleanup();
+  }
 });

@@ -1,4 +1,5 @@
 // Pure functions turning raw OME responses into the console's per-input status model.
+import { parseSegmentPath } from './naming.js';
 
 const ACTIVE_RECORD_STATES = new Set(['recording', 'stopping', 'ready_to_record']);
 
@@ -39,6 +40,12 @@ function takeFromMetadata(raw) {
   }
 }
 
+// Segments written so far in this take, counting the one in progress (from the _s<n> in OME's expanded path).
+function segmentsOf(outputFilePath) {
+  const seg = parseSegmentPath(outputFilePath);
+  return seg ? seg.segment + 1 : 1;
+}
+
 // Recording state for one stream from OME's :records list.
 export function activeRecordFor(records, streamName) {
   const rec = (records ?? []).find(
@@ -49,10 +56,15 @@ export function activeRecordFor(records, streamName) {
     take: takeFromMetadata(rec.metadata),
     id: rec.id,
     state: rec.state,
+    // startTime / recordTime / recordBytes describe the CURRENT segment (they restart when the stream
+    // is re-published); createdTime and the total* fields cover the whole take.
     startTime: rec.startTime ?? rec.createdTime ?? null,
-    recordBytes: rec.recordBytes ?? 0,
+    takeStartTime: rec.createdTime ?? rec.startTime ?? null,
+    recordBytes: rec.totalRecordBytes ?? rec.recordBytes ?? 0,
     recordTimeMs: rec.recordTime ?? 0,
+    totalRecordTimeMs: rec.totalRecordTime ?? rec.recordTime ?? 0,
     outputFilePath: rec.outputFilePath ?? null,
+    segments: segmentsOf(rec.outputFilePath),
   };
 }
 

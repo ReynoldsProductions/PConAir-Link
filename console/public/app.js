@@ -246,7 +246,7 @@ function renderInput(input) {
   $('.take-reset', card).disabled = Boolean(rec) || input.nextTake === 1;
   $('.dest', card).textContent = `→ ${rec ? rec.outputFilePath ?? rec.id : input.nextFile}`;
   $('.rec-text', card).textContent = rec ? `REC ${fmtDuration(rec.elapsedMs)}` : 'Not recording';
-  $('.rec-detail', card).textContent = rec ? `${fmtBytes(rec.recordBytes)} · ${rec.state}` : '';
+  $('.rec-detail', card).textContent = rec ? `${fmtBytes(rec.recordBytes)} · ${rec.state}${rec.segments > 1 ? ` · ${rec.segments} segments (stream was re-published)` : ''}` : '';
 
   const btn = $('.rec-btn', card);
   btn.textContent = rec ? '■ Stop recording' : '● Start recording';
