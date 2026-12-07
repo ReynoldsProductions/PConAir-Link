@@ -3,6 +3,7 @@
 // serves status on :8091.
 
 import { createEgressManager, createPipelinesFileReader, DEFAULT_SOURCE_TEMPLATE, expandSourceTemplate } from './manager.js';
+import { createSecretsBox } from '../secrets-box.js';
 import { createStatusServer } from './status-server.js';
 
 const file = process.env.PIPELINES_FILE || '/data/pipelines.json';
@@ -11,7 +12,7 @@ const portMax = Number(process.env.EGRESS_PORT_MAX || 9115);
 const template = process.env.EGRESS_SOURCE_URL_TEMPLATE || DEFAULT_SOURCE_TEMPLATE;
 expandSourceTemplate(template, 'startup-check'); // fail fast when {stream} is missing
 
-const manager = createEgressManager({ readPipelines: createPipelinesFileReader(file), template, portMin, portMax });
+const manager = createEgressManager({ readPipelines: createPipelinesFileReader(file, { box: createSecretsBox(process.env.C2C_SECRETS_KEY) }), template, portMin, portMax });
 await manager.reconcile();
 setInterval(manager.reconcile, Number(process.env.RECONCILE_MS || 2000));
 

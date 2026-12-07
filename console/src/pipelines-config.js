@@ -12,6 +12,7 @@ import { validateSources } from './pipelines/sources.js';
 import { validateOutputs, EGRESS_PORT_DEFAULTS } from './pipelines/outputs.js';
 import { validateGraph, dependantsOf, sourceRefs } from './pipelines/graph.js';
 import { mergeSecrets } from './pipelines/views.js';
+import { encryptDocument, decryptDocument, hasPlaintextSecrets, SecretsError } from './secrets-box.js';
 
 export { PipelineConfigError } from './pipelines/errors.js';
 export { toView } from './pipelines/views.js';
@@ -97,7 +98,7 @@ export function parsePipelinesFile(text, opts = {}) {
   return checked;
 }
 
-export function createPipelinesStore(path, { portMin = EGRESS_PORT_DEFAULTS.portMin, portMax = EGRESS_PORT_DEFAULTS.portMax, getInputs = () => undefined, getMedia = () => undefined, requireKey, log = console } = {}) {
+export function createPipelinesStore(path, { portMin = EGRESS_PORT_DEFAULTS.portMin, portMax = EGRESS_PORT_DEFAULTS.portMax, getInputs = () => undefined, getMedia = () => undefined, requireKey, box = null, log = console } = {}) {
   const range = { portMin, portMax };
   let pipelines = Object.freeze([]);
   let queue = Promise.resolve();
@@ -105,15 +106,23 @@ export function createPipelinesStore(path, { portMin = EGRESS_PORT_DEFAULTS.port
   async function persist(next) {
     await mkdir(dirname(path), { recursive: true });
     const tmp = `${path}.tmp`;
-    await writeFile(tmp, JSON.stringify({ version: 1, pipelines: next }, null, 2), { mode: 0o600 });
+    await writeFile(tmp, JSON.stringify(encryptDocument({ version: 1, pipelines: next }, box), null, 2), { mode: 0o600 });
     await chmod(tmp, 0o600);
     await rename(tmp, path);
   }
 
   async function load() {
     try {
-      pipelines = Object.freeze(parsePipelinesFile(await readFile(path, 'utf8'), range));
+      const doc = decryptDocument(JSON.parse(await readFile(path, 'utf8')), box);
+      pipelines = Object.freeze(parsePipelinesFile(JSON.stringify(doc), range));
+      await chmod(path, 0o600).catch(() => {}); // files written by older versions may be group/world readable
+      // Turning C2C_SECRETS_KEY on: rewrite the file once so secrets already on disk become encrypted.
+      if (box && hasPlaintextSecrets(doc)) {
+        await persist(pipelines);
+        log.info(`[pipelines] encrypted stored secrets in ${path}`);
+      }
     } catch (err) {
+      if (err instanceof SecretsError) throw new PipelineConfigError(err.message);
       if (err.code !== 'ENOENT') throw new PipelineConfigError(`invalid pipelines file ${path}: ${err.message}`);
       pipelines = Object.freeze([]);
       await persist(pipelines);

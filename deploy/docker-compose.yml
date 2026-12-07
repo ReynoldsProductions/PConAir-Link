@@ -3,8 +3,13 @@
 #   cp .env.example .env   # then fill in every CHANGE_ME (see docs/OPERATIONS.md)
 #   docker compose up -d --build
 #
-# Exposed to the LAN: the relay's SRT input range (UDP) and the console (TCP 3020).
+# Exposed to the LAN: the relay's SRT input range (UDP), the HTTPS proxy (TCP 8443) and, for plain-HTTP clients
+# such as Companion, the console (TCP 3020; bind it to 127.0.0.1 with CONSOLE_BIND once clients use HTTPS).
 # Do NOT port-forward these to the internet. OME's own ports stay on the internal network.
+#
+# Networks (docs/SECURITY.md): `default` is internal (no route out). `edge` carries published ports but has
+# NAT disabled, so a container on it cannot open outbound connections either. `egress-out` is the only
+# network with internet access and only c2c-egress is on it.
 
 name: srt-recorder
 
@@ -25,7 +30,10 @@ services:
     image: c2c-console:0.3.0
     container_name: c2c-console
     ports:
-      - "${CONSOLE_PORT:-3020}:3020"
+      - "${CONSOLE_BIND:-0.0.0.0}:${CONSOLE_PORT:-3020}:3020"
+    networks:
+      - default
+      - edge
     environment:
       - CONSOLE_PASSWORD=${C2C_CONSOLE_PASSWORD:?set C2C_CONSOLE_PASSWORD in .env}
       - API_KEY=${C2C_API_KEY:-}
@@ -51,6 +59,10 @@ services:
       - PUBLIC_HOST=${PUBLIC_HOST:-}
       - RECORDINGS_SHARE=${RECORDINGS_SHARE:-}
       - TRUST_PROXY=${C2C_TRUST_PROXY:-}
+      # Only these peers (IPs, CIDRs or host names) may set X-Forwarded-For/-Proto; direct clients are never trusted.
+      - C2C_TRUSTED_PROXIES=${C2C_TRUSTED_PROXIES:-c2c-proxy}
+      # Optional: encrypt stream keys/passphrases inside pipelines.json (openssl rand -base64 32). Console AND egress need it.
+      - C2C_SECRETS_KEY=${C2C_SECRETS_KEY:-}
       # One-off lost-password recovery: see docs/SECURITY.md (Migration).
       - RESET_ADMIN=${C2C_RESET_ADMIN:-}
       - RECORDINGS_DIR=/recordings
@@ -66,6 +78,29 @@ services:
       - ovenmediaengine
     restart: unless-stopped
 
+  # TLS reverse proxy for the console (docs/SECURITY.md). Self-signed certificate on first start; to use a real one,
+  # put tls.crt (full chain) and tls.key in ${C2C_CERT_DIR}. Set C2C_TRUST_PROXY=1 so the console trusts its
+  # X-Forwarded-* headers (client address for lockouts/audit, https for HSTS).
+  c2c-proxy:
+    build: ./proxy
+    image: c2c-proxy:0.1.0
+    container_name: c2c-proxy
+    ports:
+      - "${PROXY_HTTPS_PORT:-8443}:8443"
+      - "${PROXY_HTTP_PORT:-8080}:8080"
+    environment:
+      - PROXY_PUBLIC_HTTPS_PORT=${PROXY_HTTPS_PORT:-8443}
+      - PROXY_CERT_CN=${PROXY_CERT_CN:-c2c-console}
+      - PROXY_CERT_SAN=${PROXY_CERT_SAN:-DNS:localhost,IP:127.0.0.1}
+    volumes:
+      - ${C2C_CERT_DIR:-./data/certs}:/certs
+    networks:
+      - default
+      - edge
+    depends_on:
+      - c2c-console
+    restart: unless-stopped
+
   c2c-relay:
     build:
       context: ../console
@@ -75,6 +110,9 @@ services:
     ports:
       # Must match RELAY_PORT_MIN..RELAY_PORT_MAX (one UDP port per input).
       - "${RELAY_PORT_MIN:-8897}-${RELAY_PORT_MAX:-8912}:${RELAY_PORT_MIN:-8897}-${RELAY_PORT_MAX:-8912}/udp"
+    networks:
+      - default
+      - edge
     environment:
       - INPUTS_FILE=/data/inputs.json
       - RELAY_PORT_MIN=${RELAY_PORT_MIN:-8897}
@@ -92,7 +130,7 @@ services:
   # c2c-egress: one ffmpeg stream-copy per enabled output slot, reading program streams from OME and
   # pushing to YouTube/Facebook/etc. It is the ONLY service that needs outbound internet, so it gets its
   # own network (egress-out) as well as the default one (to reach OME and be polled by the console).
-  # Phase 4 makes the default network internal and leaves egress-out as the single route out.
+  # The default network is internal, so egress-out is the single route to the internet.
   c2c-egress:
     build:
       context: ../console
@@ -104,6 +142,7 @@ services:
       - "${EGRESS_PORT_MIN:-9100}-${EGRESS_PORT_MAX:-9115}:${EGRESS_PORT_MIN:-9100}-${EGRESS_PORT_MAX:-9115}/udp"
     environment:
       - PIPELINES_FILE=/data/pipelines.json
+      - C2C_SECRETS_KEY=${C2C_SECRETS_KEY:-}
       - EGRESS_PORT_MIN=${EGRESS_PORT_MIN:-9100}
       - EGRESS_PORT_MAX=${EGRESS_PORT_MAX:-9115}
       # Where each slot's source is read. {stream} = OME stream name. Default is OME's SRT publisher (:9998,
@@ -158,5 +197,15 @@ services:
     restart: unless-stopped
 
 networks:
+  # No route out: service-to-service traffic only. Containers on it cannot publish ports, hence `edge`.
+  default:
+    internal: true
+  # Publishing ports needs a non-internal network. NAT is switched off, so nothing on it can reach the
+  # internet; replies to inbound (published-port) traffic still work through connection tracking.
+  edge:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+  # The only network with outbound internet. Only c2c-egress joins it.
   egress-out:
     driver: bridge
