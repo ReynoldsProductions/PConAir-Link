@@ -36,7 +36,7 @@ program recording pick it up unchanged.
 | `input:<n>` | `srt://ovenmediaengine:9998`, stream id `default/app/<n>` (OME SRT tap, caller; reconnects 250/500/1000 ms) |
 | `pgm:<p>` | the same tap, stream `pgm-<p>` |
 | `media:<file>` | `MEDIA_DIR/<file>`: `png/jpg/…` still (conformed once), `mp4/mov/ts` loop |
-| `bars`, `black`, `slate` | built-in; `slate` (“PLEASE STAND BY”) is the placeholder when `sources.placeholder` is empty or its file is missing |
+| `bars`, `black`, `slate` | built-in stills with silent audio (the audiomixer's base layer), usable as placeholder or extra; `slate` (“PLEASE STAND BY”) is the placeholder when `sources.placeholder` is empty or its file is missing (the console contract accepts `bars` / `black` as references; `slate` only as the default) |
 
 Every source is decoded and kept warm, so cuts are instant. H.264 and HEVC sources are decoded on the GPU
 (NVDEC) when the pipeline uses NVENC, on the CPU on the software path.
@@ -61,6 +61,42 @@ as "degraded" even though frames still trickle in; it recovers at +25 points. Wh
 together with another source (last frames within 500 ms) and nothing healthy is left, the placeholder cut
 waits up to `failover.sharedStallHoldMs` (default 2000): an upstream stall (OME, network) usually ends within
 that. See docs/PIPELINES_API.md.
+
+### Silent on-air source: freeze, not black
+
+The compositor keeps a silent source's last frame for `lossTimeoutMs + 500 ms` (engine `repeatWindowMs`, from
+`failover.lossTimeoutMs`), so the picture freezes while failover decides instead of going black after two frames;
+the failover cut normally lands inside that window. While failover holds the placeholder cut during a shared stall
+(`sharedStallHoldMs`), the runner tells the engine to freeze indefinitely (`POST /settings {freeze:true}`) and
+releases it when the hold ends (source back, cut to another source, or the placeholder). With failover locked or
+paused (MANUAL) a dead on-air source goes black after the window. `switcher.holdLastFrame: true` freezes forever.
+`/status` shows `frozen`.
+
+### Live reconfiguration (lane 3B)
+
+An edit of a running pipeline in `pipelines.json` is applied without restarting the engine when only these
+changed:
+
+| Change | How |
+|---|---|
+| `sources.extra` added / removed, `placeholder` changed | engine `PUT` / `DELETE /sources/<name>`: the program grows / shrinks its compositor and audiomixer request pads and per-source appsrc pairs while PLAYING; a new source is `connecting` (its own connect deadline: `max(startupGraceSeconds, 10 s)`), cuts to it are refused until it delivers |
+| primary / backup / placeholder reassigned (incl. a swap in the file) | `failover.js` `configure` only (never cuts) |
+| a source's engine spec (e.g. a missing placeholder file appears) | engine `PUT` on the same name: that source's sub-pipeline restarts, the program pad stays |
+| `failover.*`, `switcher.holdLastFrame` | `configure` + engine `POST /settings` (repeat window, hold) |
+| `outputs`, extra `renditions`, labels | nothing in the switcher (egress owns outputs) |
+
+`failover.js` state (on-air source, health, lock, manual, start-up grace) carries over: no spurious failover and no
+grace reset. **The on-air source is never removed**: removing it from the file leaves it on air (MANUAL, failover
+paused, like any role edit that drops the on-air source) and listed in `pendingRemoval` with a warning; it is
+deleted from the engine as soon as anything cuts away from it, and re-adding it cancels the removal. The engine
+itself refuses `DELETE` of the on-air source (409).
+
+Changes of `format`, `encoder` (choice), the main rendition's `video` / `audio`, or the latency restart the engine on
+the same on-air source (2–3 s program gap), as before. A change the capacity budget refuses (e.g. one more live
+source than `MAX_LIVE_SOURCES`) is **not applied**: the pipeline keeps running on its current configuration
+instead of being stopped. Per pipeline `/status` `reconfig` says what happened to the last edit:
+`{ at, mode: "live" | "restart" | "not-applied", restartRequired, reasons: ["format", ...], added, removed, updated,
+deferred, settings, error }`.
 
 ### Source watchdog (engine)
 
@@ -97,8 +133,8 @@ end of the grace, not at `lossTimeoutMs`. `/status` shows `graceUntil` / `graceR
 The failover state (on-air source, preview, lock, manual/auto, roles after a swap) is written to
 `STATE_DIR/switcher-state.json` on every change (not on frames). On start each pipeline is restored with
 `failover.restore` (never cuts) and the engine starts directly on the persisted on-air source. Stopping a
-pipeline (`enabled: false`) forgets its state; an engine-settings change restarts the engine on the same
-source (~2–3 s gap in the program, see "Open items").
+pipeline (`enabled: false`) forgets its state; a restart-class change (format, encoder, video/audio, latency) restarts
+the engine on the same source (~2–3 s gap in the program); source and role edits are live (see above).
 
 ## HTTP API (:8092, internal only)
 
@@ -124,14 +160,16 @@ Productionised from spike 0.2b (`docs/findings/0.2b.md`). Changes against the sp
 |---|---|
 | 1 spurious loss | heartbeat with per-source frame times, own thread (not the GLib loop); controller judges loss from them |
 | 2 cut A/V alignment | cut applied inside the aggregators (`samples-selected`): video on the next output frame (running time T), audio at the first block reaching T with a one-block (10 ms) half-gain crossfade (`cutplan.py`) |
-| 5 H.264 only / fixed sources | decoder chosen from the demuxer's caps (H.264 or HEVC; `cudaconvert` to NV12 for 10-bit). Sources still fixed per process (add/remove on air is a follow-up) |
-| 6 silent → black | `holdLastFrame` (pipelines.json `switcher.holdLastFrame` or `HOLD_LAST_FRAME=1`): sets the compositor pad's `max-last-buffer-repeat` to unlimited (default: 2 frames, then black). Wired, not yet exercised by the exit test |
+| 5 H.264 only / fixed sources | decoder chosen from the demuxer's caps (H.264 or HEVC; `cudaconvert` to NV12 for 10-bit). Sources are added / removed while PLAYING (request pads, lane 3B) |
+| 6 silent → black | the last frame is held for `repeatWindowMs` (lossTimeoutMs + 500 ms), forever while frozen (shared-stall hold) or with `holdLastFrame` (`switcher.holdLastFrame` or `HOLD_LAST_FRAME=1`); exercised by the Phase 3 exit test |
 | 7 output liveness | the one output (SRT publish to OME) is `live` only while SRT ACKs advance; rebuilt after 4 s without ACKs or 8 s without a connection |
 
 Not done: gap 3 (wait in compressed domain), gap 4 (per-source audio resampling for clock drift).
 
 Control: HTTP on a Unix socket (`RUN_DIR/<pipeline>.sock`, 0600) — `GET /health`, `/status`, `/events`
-(NDJSON), `POST /cut {to, id}` (idempotent by `id`), `POST /sources/<name>/restart`. The config file
+(NDJSON), `POST /cut {to, id}` (idempotent by `id`), `POST /sources/<name>/restart`, `PUT /sources/<name>` (source
+spec: 201 added, 200 spec replaced; 400 invalid), `DELETE /sources/<name>` (404 unknown, 409 on air; waits up to
+1 s for a cut away from it to finish its audio ramp), `POST /settings {freeze?, holdLastFrame?, repeatWindowMs?}`. The config file
 (`RUN_DIR/<pipeline>.json`, 0600) holds the backhaul passphrase; stream id and passphrase are set as element
 properties, never in a pipeline description or log line.
 
@@ -142,6 +180,8 @@ npm test                                         # controller unit tests (Node >
 python3 -m unittest discover -s engine/tests     # engine's pure parts (no GStreamer needed)
 docker build -f switcher/Dockerfile -t c2c-switcher:dev .     # from the repo root
 test/integration/switcher/run.sh                 # Phase 2 exit test on the GPU (OME + 2 studios + switcher + egress)
+test/integration/phase3/run.sh                   # Phase 3 exit test (master control, live add/remove, shared-stall freeze)
+test/integration/phase3/soak.sh                  # 60 min random-action soak with summary
 ENCODER=software SIZE=720p test/integration/switcher/run.sh
 ```
 
@@ -159,8 +199,8 @@ ENCODER=software SIZE=720p test/integration/switcher/run.sh
 
 - Extra renditions (`renditions[1..]`, published as `pgm-<name>__<id>`) are not encoded yet; a warning shows in
   `/status`. One extra encode branch per rendition off the same compositor (no extra decode).
-- Changing a pipeline's sources/format/encoder restarts its engine (program gap ~2–3 s). Sources can be added
-  on air via compositor request pads (engine `PUT /sources`), not implemented yet.
+- Changing a pipeline's format/encoder/video/audio restarts its engine (program gap ~2–3 s); sources and roles
+  change live.
 - `pgm:` sources work as inputs but there is no cycle-aware start order (lane 2D).
 - Multi-GPU pinning (always GPU 0), per-source audio resampling, compressed-domain A/V wait.
 
@@ -253,4 +293,9 @@ Malformed events throw `TypeError`. `actor` defaults to `'operator'`; automatic 
 - On-air source lost, unlocked, not manual: cut to the first healthy of primary/backup, else the placeholder.
 - `after-stable`: from backup, return to primary; from placeholder, to primary else backup, once healthy
   continuously for `stableSeconds`. Any loss resets that clock. Not after a swap/role edit until the operator cuts.
-- If a configure removes the on-air source from the roles it stays on air, tracked, as MANUAL.
+- If a configure removes the on-air source from the roles it stays on air, tracked, as MANUAL; it is forgotten
+  (health entry and preview) as soon as a cut leaves it.
+- A source that a configure adds starts `connecting` with its own deadline `connectUntil = now +
+  max(startupGraceMs, NEW_SOURCE_GRACE_MS (10 s))`: no loss alert while it connects, cuts to it are rejected
+  (`source-connecting`), lost if no frame by the deadline. The pipeline's own `graceUntil` is never changed by a
+  configure.

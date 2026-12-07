@@ -50,6 +50,9 @@ decides *what* is on air; the engine is told to cut and reports health.
 | `GET /events` | | NDJSON stream: `cut`, `source` (state changes), `frames` (≤ 1 per source per 100 ms while frames arrive), `caps`, `output`, `fatal`, `keepalive` |
 | `POST /cut` | `{"to": "<source name>" \| null}` | `{from, to, runningTimeNs}`; `null` = base layer (black/silence) |
 | `POST /restart` | `{"source": "<name>"}` | `202`; tears the source sub-pipeline down and rebuilds it |
+| `PUT /sources/<name>` | engine source spec (`name` = path) | `201` added on air (new appsrc pair + compositor/audiomixer request pads), `200` spec replaced (sub-pipeline rebuilt) |
+| `DELETE /sources/<name>` | | `200` removed (pads released while PLAYING); `409` while on air; `404` unknown |
+| `POST /settings` | `{freeze?, holdLastFrame?, repeatWindowMs?}` | last-frame hold of silent sources (`repeatWindowMs` default: 2 frames) |
 
 Mapping onto `failover.js` events (see `rig/controller.mjs`, which drives the real state machine):
 `frames` → `{type:'frame'}`, `source` `live` → `sourceUp`, `source` `retrying` → `sourceDown`; the
