@@ -276,6 +276,9 @@ export function createPipelines({ api, showBanner, getInputs }) {
     toggle.disabled = pending.has(p.name);
     toggle.setAttribute('aria-label', `${p.enabled ? 'Stop' : 'Start'} pipeline ${p.name}`);
     $('.pl-delete', card).disabled = p.enabled || pending.has(p.name);
+    const mc = $('.pl-mc', card);
+    mc.hidden = p.mode !== 'encode';
+    mc.href = `#/mc/${enc(p.name)}`;
     renderSources(card, p);
     const users = dependantsOf(p.name, list);
     const used = $('.used-by', card);

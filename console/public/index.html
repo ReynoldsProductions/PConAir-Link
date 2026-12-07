@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>C2C Console</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="master-control.css">
 </head>
 <body>
   <header>
@@ -64,6 +65,36 @@
     </section>
   </main>
 
+  <main id="view-mc" class="mc" aria-label="Master control" hidden>
+    <div class="mc-head">
+      <a class="mc-back" href="#pipelines">&larr; Pipelines</a>
+      <h2 class="mc-title"></h2>
+      <span class="mc-role onair pill" role="status"></span>
+      <span class="mc-conn muted small"></span>
+    </div>
+    <div class="mc-banner" role="status" hidden></div>
+    <div class="mc-monitors">
+      <figure class="mc-mon mc-pgm"><figcaption><span class="tally-lamp"></span> PGM <span class="mc-pgm-src muted small"></span> <span class="mc-pgm-status muted small"></span></figcaption>
+        <div class="mc-screen"><video muted playsinline aria-label="Program"></video></div></figure>
+      <figure class="mc-mon mc-pvw"><figcaption><span class="tally-lamp"></span> PVW <span class="mc-pvw-src muted small"></span></figcaption>
+        <div class="mc-screen"><video muted playsinline aria-label="Preview" hidden></video><img alt="Preview thumbnail" hidden><div class="mc-empty muted">No preview selected</div></div></figure>
+    </div>
+    <div class="mc-actions">
+      <button type="button" class="mc-take" title="Take preview to air (Space / Enter)">TAKE</button>
+      <button type="button" class="mc-emergency danger" title="Cut to placeholder now, no confirmation">CUT TO PLACEHOLDER</button>
+      <button type="button" class="mc-swap secondary">Swap</button>
+      <button type="button" class="mc-lock secondary" aria-pressed="false">Lock</button>
+      <button type="button" class="mc-rec rec-btn">&#9679; Record</button>
+    </div>
+    <p class="mc-error card-error" role="alert" hidden></p>
+    <ul class="mc-tiles" aria-label="Sources"></ul>
+    <p class="muted small">Keys: 1&ndash;9 preview source, Space/Enter TAKE, Esc clear preview. Double-click a source to cut to it.</p>
+    <div class="mc-lower">
+      <section><h2>Outputs</h2><ul class="mc-slots"></ul></section>
+      <section><h2>Event log</h2><ol class="mc-events" aria-live="polite"></ol></section>
+    </div>
+  </main>
+
   <template id="pipeline-card">
     <article class="card pipeline">
       <div class="card-head">
@@ -76,6 +107,7 @@
       <div class="muted small fmt"></div>
       <div class="pl-actions">
         <button type="button" class="pl-toggle">Start</button>
+        <a class="pl-mc button secondary" href="#/mc" hidden>Master control</a>
         <button type="button" class="pl-edit secondary" data-admin>Edit</button>
         <button type="button" class="pl-delete danger" data-admin>Delete</button>
       </div>

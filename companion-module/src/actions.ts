@@ -1,7 +1,7 @@
 import type { CompanionActionDefinitions, DropdownChoice } from '@companion-module/base'
 import type ModuleInstance from './main.js'
 import { C2CError, CUT_TARGETS, OUTPUT_SLOTS, type OutputSlot, type PipelineView } from './api.js'
-import { pipelineLocked, pipelineRecording } from './state.js'
+import { pipelineLocked, pipelineRecording, pipelineSourceRefs } from './state.js'
 
 const ALL = '__all__'
 
@@ -26,6 +26,9 @@ export type ActionsSchema = {
 	pipeline_swap: { options: { pipeline: string } }
 	pipeline_lock: { options: { pipeline: string; mode: string } }
 	pipeline_emergency: { options: { pipeline: string } }
+	pipeline_preview: { options: { pipeline: string; source: string } }
+	pipeline_take: { options: { pipeline: string } }
+	pipeline_cut_source: { options: { pipeline: string; source: string } }
 	refresh: { options: Record<string, never> }
 }
 
@@ -294,8 +297,26 @@ export function pipelineActions(self: ModuleInstance): CompanionActionDefinition
 
 export type SwitcherActionsSchema = Pick<
 	ActionsSchema,
-	'pipeline_cut' | 'pipeline_swap' | 'pipeline_lock' | 'pipeline_emergency'
+	| 'pipeline_cut'
+	| 'pipeline_swap'
+	| 'pipeline_lock'
+	| 'pipeline_emergency'
+	| 'pipeline_preview'
+	| 'pipeline_take'
+	| 'pipeline_cut_source'
 >
+
+function sourceField(self: ModuleInstance) {
+	const choices = sourceChoices(self)
+	return {
+		id: 'source' as const,
+		type: 'dropdown' as const,
+		label: 'Source',
+		choices,
+		default: choices[0]?.id ?? 'primary',
+		allowCustom: true,
+	}
+}
 
 export function lockTarget(mode: string, currentlyLocked: boolean): boolean {
 	if (mode === 'on') return true
@@ -357,6 +378,34 @@ export function switcherActions(self: ModuleInstance): CompanionActionDefinition
 					await self.client().pipelineLock(options.pipeline, locked)
 				}),
 		},
+		pipeline_preview: {
+			name: 'Preview source (master control)',
+			description:
+				'Puts a source on preview (PVW). Use "Take" to put it on air. Source: primary / backup / placeholder or a source ref such as input:cam2.',
+			options: [pipeField, sourceField(self)],
+			callback: async ({ options }) =>
+				self.run('preview source', async () => {
+					await self.client().pipelinePreview(options.pipeline, options.source.trim())
+				}),
+		},
+		pipeline_take: {
+			name: 'Take preview to air (master control)',
+			options: [pipeField],
+			callback: async ({ options }) =>
+				self.run('take', async () => {
+					await self.client().pipelineTake(options.pipeline)
+				}),
+		},
+		pipeline_cut_source: {
+			name: 'Cut to source (hot cut, no preview)',
+			description:
+				'Cuts straight to a source. Source: primary / backup / placeholder or a source ref such as input:cam2.',
+			options: [pipeField, sourceField(self)],
+			callback: async ({ options }) =>
+				self.run('cut to source', async () => {
+					await self.client().pipelineCut(options.pipeline, options.source.trim())
+				}),
+		},
 		pipeline_emergency: {
 			name: 'EMERGENCY: cut pipeline to placeholder',
 			options: [pipeField],
@@ -366,6 +415,12 @@ export function switcherActions(self: ModuleInstance): CompanionActionDefinition
 				}),
 		},
 	}
+}
+
+// Source dropdown for master control: the three roles plus every source ref configured on any pipeline.
+export function sourceChoices(self: ModuleInstance): DropdownChoice<string>[] {
+	const refs = new Set(self.pipelineNames().flatMap((n) => pipelineSourceRefs(self.pipeline(n))))
+	return [...CUT_TARGETS, ...refs].map((r) => ({ id: r, label: r }))
 }
 
 export { ALL }

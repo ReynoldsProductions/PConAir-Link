@@ -3,7 +3,7 @@ import type ModuleInstance from './main.js'
 import type { ModuleSchema } from './main.js'
 import { RED, GREEN, AMBER, BLUE, WHITE, BLACK } from './feedbacks.js'
 import { ALL } from './actions.js'
-import { varId, pipelineVarId } from './state.js'
+import { varId, pipelineVarId, pipelineSourceRefs } from './state.js'
 
 const GREY = 0x333333
 
@@ -150,6 +150,42 @@ export function UpdatePresets(self: ModuleInstance): void {
 			steps: [{ down: [{ actionId: 'pipeline_emergency', options: { pipeline: p } }], up: [] }],
 			feedbacks: [],
 		}
+		presets[`pipe_take_${p}`] = {
+			type: 'simple',
+			name: `${p}: TAKE preview to air`,
+			style: { text: `${p}\nTAKE\n${pv('preview')}`, size: '14', color: WHITE, bgcolor: BLACK },
+			steps: [{ down: [{ actionId: 'pipeline_take', options: { pipeline: p } }], up: [] }],
+			feedbacks: [],
+		}
+		pipelineSourceRefs(self.pipeline(p)).forEach((ref, i) => {
+			const label = ref.replace(/^(input|media|pgm):/, '')
+			const tally = [
+				{
+					feedbackId: 'pipeline_source_tally' as const,
+					options: { pipeline: p, source: ref, state: 'preview' },
+					style: { bgcolor: GREEN, color: WHITE },
+				},
+				{
+					feedbackId: 'pipeline_source_tally' as const,
+					options: { pipeline: p, source: ref, state: 'program' },
+					style: { bgcolor: RED, color: WHITE },
+				},
+			]
+			presets[`pipe_pvw_${p}_${i}`] = {
+				type: 'simple',
+				name: `${p}: preview ${ref}`,
+				style: { text: `${label}\nPVW`, size: '14', color: WHITE, bgcolor: BLACK },
+				steps: [{ down: [{ actionId: 'pipeline_preview', options: { pipeline: p, source: ref } }], up: [] }],
+				feedbacks: tally,
+			}
+			presets[`pipe_hot_${p}_${i}`] = {
+				type: 'simple',
+				name: `${p}: cut to ${ref}`,
+				style: { text: `${label}\nCUT`, size: '14', color: WHITE, bgcolor: BLACK },
+				steps: [{ down: [{ actionId: 'pipeline_cut_source', options: { pipeline: p, source: ref } }], up: [] }],
+				feedbacks: tally.slice(1),
+			}
+		})
 		presets[`pipe_role_${p}`] = {
 			type: 'simple',
 			name: `${p}: on-air role + failover`,
@@ -194,6 +230,26 @@ export function UpdatePresets(self: ModuleInstance): void {
 					`pipe_emergency_${p}`,
 				],
 			})),
+		},
+		{
+			id: 'master_control',
+			name: 'Master control',
+			definitions: pipelines.map((p) => {
+				const refs = pipelineSourceRefs(self.pipeline(p))
+				return {
+					id: `mc_${p}`,
+					name: p,
+					type: 'simple' as const,
+					presets: [
+						...refs.map((_, i) => `pipe_pvw_${p}_${i}`),
+						`pipe_take_${p}`,
+						`pipe_emergency_${p}`,
+						`pipe_lock_${p}`,
+						`pipe_swap_${p}`,
+						...refs.map((_, i) => `pipe_hot_${p}_${i}`),
+					],
+				}
+			}),
 		},
 	]
 	self.setPresetDefinitions(structure, presets)

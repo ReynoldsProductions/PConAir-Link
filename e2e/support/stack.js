@@ -59,7 +59,9 @@ const switcher = createServer((req, res) => {
     if (req.method === 'POST' && m) {
       switcherState.calls.push({ pipeline: m[1], action: m[2], body });
       const st = switcherState.pipelines[m[1]] ?? (switcherState.pipelines[m[1]] = { state: 'on-air', role: 'PRIMARY', failoverActive: false, locked: false, sources: {} });
-      if (m[2] === 'cut') Object.assign(st, { role: ROLE_OF[body.to] ?? 'MANUAL' });
+      if (m[2] === 'cut') Object.assign(st, { role: ROLE_OF[body.to] ?? 'MANUAL', ...(body.to?.includes(':') || body.to === 'bars' ? { onAir: body.to } : {}) });
+      if (m[2] === 'preview') Object.assign(st, { preview: body.source });
+      if (m[2] === 'take') Object.assign(st, { role: 'MANUAL', onAir: st.preview ?? st.onAir, preview: null });
       if (m[2] === 'emergency') Object.assign(st, { role: 'PLACEHOLDER' });
       if (m[2] === 'lock') Object.assign(st, { locked: body.locked });
       return json(res, { ok: true });

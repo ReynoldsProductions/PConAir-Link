@@ -4,6 +4,7 @@
 import { createPreview } from './preview-player.js';
 import { createInputsAdmin } from './inputs-admin.js';
 import { createPipelines } from './pipelines.js';
+import { createMasterControl } from './master-control.js';
 
 const POLL_MS = 2000;
 const RECORDINGS_POLL_MS = 10000;
@@ -63,6 +64,7 @@ function setConn(ok) {
 const admin = createInputsAdmin({ api, showBanner, onChange: () => refreshInputs() });
 
 const pipelinesView = createPipelines({ api, showBanner, getInputs: () => lastInputs });
+createMasterControl({ api });
 
 // --- shoot & all ------------------------------------------------------------
 function applyState(state) {

@@ -1,7 +1,14 @@
-import { combineRgb, type CompanionFeedbackDefinitions } from '@companion-module/base'
+import { combineRgb, type CompanionFeedbackDefinitions, type CompanionInputFieldDropdown } from '@companion-module/base'
 import type ModuleInstance from './main.js'
-import { inputChoices, ALL } from './actions.js'
-import { pipelineFailoverActive, pipelineLocked, pipelineRecording, pipelineRole, pipelineSlotState } from './state.js'
+import { inputChoices, sourceChoices, ALL } from './actions.js'
+import {
+	pipelineFailoverActive,
+	pipelineLocked,
+	pipelineRecording,
+	pipelineRole,
+	pipelineSlotState,
+	sourceTally,
+} from './state.js'
 
 export type FeedbacksSchema = {
 	recording: { type: 'boolean'; options: { input: string } }
@@ -13,6 +20,7 @@ export type FeedbacksSchema = {
 	pipeline_recording: { type: 'boolean'; options: { pipeline: string } }
 	pipeline_failover: { type: 'boolean'; options: { pipeline: string } }
 	pipeline_locked: { type: 'boolean'; options: { pipeline: string } }
+	pipeline_source_tally: { type: 'boolean'; options: { pipeline: string; source: string; state: string } }
 }
 
 export const RED = combineRgb(204, 0, 0)
@@ -187,6 +195,41 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 			defaultStyle: { bgcolor: BLUE, color: WHITE },
 			callback: ({ options }) => pipelineLocked(self.pipeline(options.pipeline)),
 		},
+		pipeline_source_tally: sourceTallyDefinition(self, pipeField),
 	}
 	self.setFeedbackDefinitions(feedbacks)
+}
+
+function sourceTallyDefinition(
+	self: ModuleInstance,
+	pipeField: CompanionInputFieldDropdown<'pipeline', string>,
+): CompanionFeedbackDefinitions<FeedbacksSchema>['pipeline_source_tally'] {
+	return {
+		type: 'boolean',
+		name: 'Source tally (PGM red / PVW green)',
+		description: 'True while the source is on air (Program) or on preview (Preview) on this pipeline.',
+		options: [
+			pipeField,
+			{
+				id: 'source',
+				type: 'dropdown',
+				label: 'Source',
+				choices: sourceChoices(self),
+				default: sourceChoices(self)[0]?.id ?? 'primary',
+				allowCustom: true,
+			},
+			{
+				id: 'state',
+				type: 'dropdown',
+				label: 'Tally',
+				choices: [
+					{ id: 'program', label: 'Program (on air)' },
+					{ id: 'preview', label: 'Preview' },
+				],
+				default: 'program',
+			},
+		],
+		defaultStyle: { bgcolor: RED, color: WHITE },
+		callback: ({ options }) => sourceTally(self.pipeline(options.pipeline), options.source) === options.state,
+	}
 }
