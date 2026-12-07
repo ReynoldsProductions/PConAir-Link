@@ -146,7 +146,7 @@ and the comparison with OME's own thumbnail publisher: [findings/3C.md](findings
 `/api/media` list, upload and delete are **admin only** (HTTP Basic, never the API key; mutating calls need
 `X-C2C-Request: 1`). Three read-only routes for the master-control view are open to **operators and the API key**:
 `GET /api/media/:name/thumb`, `GET /api/media/default-slate` and `GET /api/media/summary`
-(`{ media: [{ name, kind, state }] }`: no sizes, errors or paths). The upload body is the raw file; the stored name
+(`{ media: [{ name, kind, state, size, width, height, duration, fps, progress, error, uploadedAt, usedBy }] }`: the same fields as the list plus the pipelines using each clip; no paths). The upload body is the raw file; the stored name
 is server-generated (`<12 hex>-<stem>.png|jpg|mp4`).
 
 | Method | Path | Result |

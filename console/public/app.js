@@ -5,6 +5,7 @@ import { createPreview } from './preview-player.js';
 import { createInputsAdmin } from './inputs-admin.js';
 import { createPipelines } from './pipelines.js';
 import { createMasterControl } from './master-control.js';
+import { createMediaLibrary } from './media-library.js';
 
 const POLL_MS = 2000;
 const RECORDINGS_POLL_MS = 10000;
@@ -63,7 +64,9 @@ function setConn(ok) {
 
 const admin = createInputsAdmin({ api, showBanner, onChange: () => refreshInputs() });
 
-const pipelinesView = createPipelines({ api, showBanner, getInputs: () => lastInputs });
+const library = createMediaLibrary({ api, showBanner });
+const onTab = (id) => (id === 'tab-media' ? library.show() : library.hide());
+const pipelinesView = createPipelines({ api, showBanner, getInputs: () => lastInputs, onTab });
 createMasterControl({ api });
 
 // --- shoot & all ------------------------------------------------------------

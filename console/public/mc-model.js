@@ -1,5 +1,7 @@
 // Pure helpers for the master-control view (no DOM, no network).
 
+import { humanizeMedia, refLabel } from './media-model.js';
+
 const BUILTIN = new Set(['bars', 'black', 'slate']);
 const enc = encodeURIComponent;
 
@@ -12,7 +14,7 @@ export function tiles(p) {
   const add = (ref, role, label = ref) => {
     if (!ref || seen.has(ref)) return;
     seen.add(ref);
-    out.push({ ref, role, label });
+    out.push({ ref, role, label: label === ref ? refLabel(ref) : label });
   };
   add(s.primary, 'primary');
   add(s.backup, 'backup');
@@ -117,7 +119,9 @@ const who = (e) => e.actor ?? 'system';
 const D = (e, k) => e.detail?.[k];
 
 // One line of English for an as-run event (events come from GET /api/pipelines/<name>/events).
-export function eventText(e) {
+export const eventText = (e) => humanizeMedia(rawEventText(e));
+
+function rawEventText(e) {
   switch (e.action) {
     case 'switcher.cut': return `${who(e)} cut to ${D(e, 'to') ?? '?'}`;
     case 'switcher.preview': return `${who(e)} previewed ${D(e, 'source') ?? '?'}`;
