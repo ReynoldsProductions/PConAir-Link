@@ -27,7 +27,7 @@ Written by the console (atomic write, mode 0600), read by `c2c-egress` and `c2c-
         "primary": "input:studioa-1",       // parseSourceRef(); passthrough: the only source
         "backup": "input:studioa-2",        // optional, encode only
         "placeholder": "media:slate.png",   // encode only; defaults to the built-in slate
-        "extra": ["input:studiob", "media:loop.mp4", "bars"]   // encode only (Phase 3)
+        "extra": ["input:studiob", "media:loop.mp4", "bars"]   // encode only (Phase 3); built-ins: bars | black | slate
       },
       "failover": { "lossTimeoutMs": 1000, "autoReturn": "manual", "stableSeconds": 10,
                     "startupGraceSeconds": 15,    // 0..120: no automatic failover while sources connect
@@ -74,6 +74,7 @@ bodies stay under the 4 KB limit.
 | GET | `/api/pipelines/formats` | `{ formats: formatCatalog(), protocols, presets, encoders, capabilities }` |
 | POST | `/api/pipelines` | create; 201 `PipelineView`; 400 `{ error }` |
 | PUT | `/api/pipelines/:name` | update (format/mode can't change while on air: 409) |
+| POST | `/api/pipelines/:name/plan` | Admin dry run of a PUT (same body, nothing saved, same validation): `{ pipeline, running, mode: "live"\|"restart", restartRequired, reasons, added, removed, onAirSource, onAirRemoved }`. `reasons` are the restart keys that changed (`encoder`, `format`, `video`, `audio`); `added`/`removed` are engine source names; `onAirRemoved` is the on-air ref when the edit removes it (it stays on air until cut away; null when the switcher is unreachable or the pipeline is off). Rules: `console/src/pipelines/plan.js`, kept identical to the switcher's `planReconfig` by `switcher/test/plan-parity.test.js`. Not available to the API key. |
 | DELETE | `/api/pipelines/:name` | 409 if on air or used as `pgm:` by another pipeline (lists them) |
 | POST | `/api/pipelines/:name/start` \| `/stop` | sets `enabled`; stop with dependants needs `{ "confirm": true }` |
 | POST | `/api/pipelines/:name/outputs/:slot/start` \| `/stop` | per-slot `enabled` |
@@ -94,6 +95,11 @@ The console reads the switcher at `SWITCHER_STATUS_URL` (default `http://c2c-swi
 
 Program recording of a **passthrough** pipeline records its source input's OME stream (there is no
 `pgm-<name>` stream) and files it under `<shoot>/pgm-<name>/`; the record metadata carries `kind: "pgm"`.
+
+`GET /api/pipelines` forwards, per encode pipeline under `switcher`, the switcher's `reconfig` (last live-reconfiguration
+result or null), `pendingRemoval` (`[ref]`, empty when none) and `frozen` (boolean), next to `role`, `onAir`, `preview`, ...
+The `events` feed does not carry reconfig results (they are not audited); the master-control view adds the last one to
+its log from `switcher.reconfig`.
 
 ## Thumbnails (lane 3C)
 
@@ -118,7 +124,7 @@ Status codes for the live routes (all with `Cache-Control: no-store`):
 
 **UI mapping.** `input:<n>` -> `/api/thumbs/input/<n>.jpg`; `pgm:<p>` -> `/api/thumbs/pgm/<p>.jpg`;
 `media:<f>` -> `/api/media/<f>/thumb` (the poster frame; operators and the API key may read it, lane 3A);
-`bars`, `black` -> `/api/thumbs/static/<name>.jpg`; the placeholder slate -> `/api/thumbs/static/slate.jpg`.
+`bars`, `black`, `slate` -> `/api/thumbs/static/<name>.jpg`; the placeholder slate -> `/api/thumbs/static/slate.jpg`.
 Poll at about 1 Hz while the tile is visible; polling is what keeps a grabber alive.
 
 **How it works.** One `ffmpeg` per OME stream (never two for the same stream) reads OME's SRT tap

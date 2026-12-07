@@ -1,5 +1,7 @@
 /* Master control (#/mc/<pipeline>) */
 header { flex-wrap: wrap; }
+/* Master control uses the whole screen: the app header scrolls away instead of covering the banner. */
+body.mc-open header { position: static; }
 .mc { max-width: 1900px; }
 .mc-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding-top: 12px; }
 .mc-head h2 { margin: 0; font-size: 22px; text-transform: none; letter-spacing: 0; color: var(--text); }
@@ -58,3 +60,8 @@ a.button { display: inline-block; text-decoration: none; border-radius: 6px; pad
   .mc-monitors { grid-template-columns: 1fr; }
   .mc-emergency { margin-left: 0; width: 100%; }
 }
+
+.tile-badge { position: absolute; left: 6px; top: 6px; padding: 2px 8px; border-radius: 4px; background: #44330a; color: #ffd479; font-size: 12px; font-weight: 700; }
+.mc-tile[data-removing="1"] { border-style: dotted; }
+.mc-pgm[data-frozen="1"] .mc-screen::after { content: "FROZEN – holding last frame"; position: absolute; left: 0; right: 0; bottom: 0; padding: 6px 10px; background: rgba(74, 26, 29, .9); color: #ffb4b6; font-weight: 700; text-align: center; }
+.ev-warn span { color: #ffd479; }

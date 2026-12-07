@@ -96,6 +96,17 @@ Use `docker compose up -d` (not `restart`) after editing `.env` so the container
   Set `C2C_TRUST_PROXY=1` there so the rightmost `X-Forwarded-For` entry (the one your proxy appends) is used instead.
   Leave it unset when clients connect directly, or anyone can forge the header.
 
+## Editing a pipeline that is on air
+
+Most edits apply live: sources (primary, backup, placeholder, extras), failover settings, labels, outputs. Changing the
+encoder, format, video (codec, bitrate, GOP) or audio bitrate **restarts the engine**: expect a 2-3 second program gap
+and a recording split. Before saving an edit to an on-air pipeline the editor asks the console (`POST
+/api/pipelines/<name>/plan`) and shows a confirmation when the edit restarts the engine, and a warning when it removes the
+source that is on air (it stays on air until you cut away; master control shows it as "removing after cut").
+
+Master control (`#/mc/<pipeline>`) also shows a "FROZEN - holding last frame" banner while the program is held during a
+shared-stall decision, and logs the last live reconfiguration (live or restart, sources added/removed).
+
 ## Thumbnails
 
 Source tiles fetch `GET /api/thumbs/input/<name>.jpg` / `/pgm/<name>.jpg` (see PIPELINES_API.md). The console runs

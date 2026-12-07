@@ -49,6 +49,8 @@ export const ROUTES = Object.freeze([
 
   // Admin: pipeline / output / input configuration, stream keys, media, users, audit.
   { id: 'pipeline.create', methods: POST, re: R('/api/pipelines'), role: 'admin', action: 'pipeline.create', snap: 'pipeline', nameFromBody: true },
+  // Dry run of an edit (live or engine restart?): reads only, but carries the same body as an update, so admin.
+  { id: 'pipeline.plan', methods: POST, re: R(`/api/pipelines/${N}/plan`), role: 'admin', action: 'pipeline.plan' },
   { id: 'pipeline.update', methods: ['PUT'], re: R(`/api/pipelines/${N}`), role: 'admin', action: 'pipeline.update', snap: 'pipeline' },
   { id: 'pipeline.delete', methods: ['DELETE'], re: R(`/api/pipelines/${N}`), role: 'admin', action: 'pipeline.delete', snap: 'pipeline' },
   { id: 'config.inputs.list', methods: GET, re: R('/api/config/inputs'), role: 'admin' },

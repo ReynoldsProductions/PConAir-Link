@@ -12,7 +12,7 @@ export const DEFAULT_RENDITION = 'main';
 export const MODES = Object.freeze(['encode', 'passthrough']);
 export const ENCODERS = Object.freeze(['auto', 'nvenc', 'software']);
 export const AUTO_RETURN = Object.freeze(['manual', 'after-stable']);
-export const BUILTIN_SOURCES = Object.freeze(['bars', 'black']);
+export const BUILTIN_SOURCES = Object.freeze(['bars', 'black', 'slate']);
 export const SOURCE_KINDS = Object.freeze(['input', 'pgm', 'media', 'builtin']);
 export const OUTPUT_SLOTS = Object.freeze(['primary', 'secondary']);
 

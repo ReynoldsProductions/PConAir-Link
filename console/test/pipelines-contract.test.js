@@ -28,7 +28,7 @@ test('program stream names', () => {
 test('source references parse into kind/id', () => {
   const cases = [
     ['input:cam1', 'input', 'cam1'], ['pgm:main', 'pgm', 'main'],
-    ['media:slate-technical.png', 'media', 'slate-technical.png'], ['bars', 'builtin', 'bars'], [' black ', 'builtin', 'black'],
+    ['media:slate-technical.png', 'media', 'slate-technical.png'], ['bars', 'builtin', 'bars'], [' black ', 'builtin', 'black'], ['slate', 'builtin', 'slate'],
   ];
   for (const [raw, kind, id] of cases) {
     const r = parseSourceRef(raw);
