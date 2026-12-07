@@ -14,9 +14,12 @@ function fakeSpawn() {
     const child = new EventEmitter();
     child.stderr = new EventEmitter();
     child.stderr.setEncoding = () => {};
+    child.stdout = new EventEmitter();
+    child.stdout.setEncoding = () => {};
+    child.signals = [];
     child.args = args;
     child.killed = false;
-    child.kill = () => { child.killed = true; child.emit('exit', null); };
+    child.kill = (sig = 'SIGTERM') => { child.signals.push(sig); child.killed = true; if (!child.hang) child.emit('exit', null); };
     children.push(child);
     return child;
   };
@@ -96,4 +99,87 @@ test('manager reconciles adds, config changes, disables and removals; keeps rela
   assert.ok(made[2].stopped);
   assert.deepEqual(m.status(), { error: null, inputs: [] });
   m.stopAll();
+});
+
+function fakeTimers() {
+  let t = 0;
+  const jobs = [];
+  const add = (fn, ms, every) => { const j = { fn, at: t + ms, ms, every, live: true }; jobs.push(j); return j; };
+  const clear = (j) => { if (j) j.live = false; };
+  return {
+    now: () => t,
+    timers: { setInterval: (fn, ms) => add(fn, ms, true), clearInterval: clear, setTimeout: (fn, ms) => add(fn, ms, false), clearTimeout: clear },
+    advance(ms) {
+      const end = t + ms;
+      for (;;) {
+        const next = jobs.filter((j) => j.live && j.at <= end).sort((a, b) => a.at - b.at)[0];
+        if (!next) break;
+        t = next.at;
+        if (next.every) next.at += next.ms; else next.live = false;
+        next.fn();
+      }
+      t = end;
+    },
+  };
+}
+
+const connect = (child) => child.stderr.emit('data', "Input #0, mpegts, from 'srt://0.0.0.0:8898':\n");
+const progress = (child, bytes, us) => child.stdout.emit('data', `out_time_us=${us}\ntotal_size=${bytes}\nprogress=continue\n`);
+
+test('ffmpeg args: progress on stdout for the stall watchdog', () => {
+  const args = buildFfmpegArgs(input, target);
+  assert.deepEqual(args.slice(args.indexOf('-progress'), args.indexOf('-progress') + 2), ['-progress', 'pipe:1']);
+  assert.ok(args.indexOf('-progress') < args.indexOf('-i'), 'global option, before the input');
+});
+
+test('stall watchdog: a connected session with no new video for stallMs is ended, then the listener restarts', () => {
+  const { spawnImpl, children } = fakeSpawn();
+  const ft = fakeTimers();
+  const errors = [];
+  const sup = createSupervisor({ input, target, spawnImpl, restartDelayMs: 1000, stallMs: 5000, now: ft.now, timers: ft.timers, log: { info() {}, error: (l) => errors.push(l) } });
+  sup.start();
+  connect(children[0]);
+  for (let i = 1; i <= 10; i += 1) { progress(children[0], i * 1000, i * 1e6); ft.advance(1000); }
+  assert.equal(children[0].killed, false, 'flowing video is never ended');
+  // last new video at t=9 s; the same numbers again = no new video (ffmpeg keeps reporting while stuck)
+  progress(children[0], 10000, 10e6);
+  ft.advance(4000); // t=14 s: 5 s without video, not more
+  assert.equal(children[0].killed, false, 'not before stallMs');
+  ft.advance(1000);
+  assert.deepEqual(children[0].signals, ['SIGTERM']);
+  assert.match(errors[0], /no video for 6 s: ending the session so the camera can reconnect/);
+  assert.match(sup.status().lastError, /no video/);
+  assert.equal(sup.status().sessions, 1);
+  assert.equal(sup.status().state, 'waiting');
+  sup.stop();
+});
+
+test('stall watchdog: escalates to SIGKILL when ffmpeg ignores SIGTERM; never fires while waiting for a camera', () => {
+  const { spawnImpl, children } = fakeSpawn();
+  const ft = fakeTimers();
+  const sup = createSupervisor({ input, target, spawnImpl, stallMs: 5000, now: ft.now, timers: ft.timers, log: quiet });
+  sup.start();
+  ft.advance(60_000);
+  assert.equal(children[0].killed, false, 'no camera yet: the listener just waits');
+  connect(children[0]);
+  children[0].hang = true;
+  ft.advance(6000);
+  assert.deepEqual(children[0].signals, ['SIGTERM']);
+  ft.advance(1000);
+  assert.deepEqual(children[0].signals, ['SIGTERM'], 'one check per session, SIGKILL only after the grace');
+  ft.advance(1000);
+  assert.deepEqual(children[0].signals, ['SIGTERM', 'SIGKILL']);
+  children[0].emit('exit', null);
+  sup.stop();
+});
+
+test('stall watchdog: stallMs 0 disables it', () => {
+  const { spawnImpl, children } = fakeSpawn();
+  const ft = fakeTimers();
+  const sup = createSupervisor({ input, target, spawnImpl, stallMs: 0, now: ft.now, timers: ft.timers, log: quiet });
+  sup.start();
+  connect(children[0]);
+  ft.advance(120_000);
+  assert.equal(children[0].killed, false);
+  sup.stop();
 });
