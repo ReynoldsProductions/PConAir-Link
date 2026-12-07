@@ -51,7 +51,7 @@ const serviceOf = (ref) => STUDIOS[ref.slice('input:'.length)];
 async function killStudio(ref, onAirKill) {
   const service = serviceOf(ref);
   const before = await sw();
-  rig.dc(['kill', service]);
+  await rig.dcAsync(['kill', service]);
   const at = nowMs();
   state.down.set(ref, at);
   state.events.push({ at, source: ref, what: 'kill' });
@@ -60,7 +60,7 @@ async function killStudio(ref, onAirKill) {
     const s = await sw();
     return s.onAir && s.onAir !== ref ? { at: nowMs(), s } : null;
   }, 25);
-  const died = rig.diedAt(service) ?? at;
+  const died = (await rig.diedAt(service)) ?? at;
   if (!seen) return `killed on-air ${ref} (${before.role}): NO failover within 6 s`;
   const ms = seen.at - died;
   state.failovers.push({ from: ref, fromRole: before.role, to: seen.s.onAir, toRole: seen.s.role, ms });
@@ -68,7 +68,7 @@ async function killStudio(ref, onAirKill) {
 }
 
 async function restartStudio(ref) {
-  rig.dc(['start', serviceOf(ref)]);
+  await rig.dcAsync(['start', serviceOf(ref)]);
   state.down.delete(ref);
   return `restarted ${ref}`;
 }
@@ -122,10 +122,10 @@ async function act(name, s) {
       return `primary/backup swapped in pipelines.json (primary now ${state.swapped ? B : A})`;
     case 'shared-stall': {
       const t0 = nowMs();
-      rig.dc(['pause', 'studio-b', 'studio-a']);
+      await rig.dcAsync(['pause', 'studio-b', 'studio-a']);
       state.events.push({ at: t0, source: A, what: 'pause' }, { at: t0, source: B, what: 'pause' });
       await sleep(Math.max(0, 1500 - (nowMs() - t0)));
-      rig.dc(['unpause', 'studio-a', 'studio-b']);
+      await rig.dcAsync(['unpause', 'studio-a', 'studio-b']);
       await sleep(3000);
       const after = await sw();
       const codes = (after.alerts ?? []).map((a) => a.code).slice(-5).join(',');
@@ -142,7 +142,7 @@ function resourceSampler() {
   const loop = (async () => {
     while (running) {
       const s = await sw();
-      points.push({ t: nowMs(), sw: rig.containerStats('switcher'), engineRss: rig.engineRssMiB(s.engine?.pid), gpu: rig.gpuStats(),
+      points.push({ t: nowMs(), sw: await rig.containerStats('switcher'), engineRss: await rig.engineRssMiB(s.engine?.pid), gpu: await rig.gpuStats(),
         frames: s.program?.frames ?? null });
       for (let i = 0; i < 60 && running; i += 1) await sleep(500);
     }

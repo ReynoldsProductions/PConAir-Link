@@ -26,6 +26,24 @@ export function createRig({ here, root, project, work, ports }) {
     return { ok: r.status === 0, out: r.stdout ?? '', err: r.stderr ?? '' };
   }
 
+  /** Non-blocking command (used while the sampler runs: spawnSync would stall its status polls). */
+  function exec(cmd, args, { timeout = 120_000 } = {}) {
+    return new Promise((resolve) => {
+      const child = spawn(cmd, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+      const out = [];
+      const err = [];
+      const timer = setTimeout(() => child.kill('SIGKILL'), timeout);
+      child.stdout.on('data', (d) => out.push(d));
+      child.stderr.on('data', (d) => err.push(d));
+      child.on('error', (e) => { clearTimeout(timer); resolve({ ok: false, out: '', err: e.message }); });
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        resolve({ ok: code === 0, out: Buffer.concat(out).toString(), err: Buffer.concat(err).toString() });
+      });
+    });
+  }
+  const dcAsync = (args, opts) => exec('docker', [...composeArgs, ...args], opts);
+
   async function getJson(url, timeoutMs = 1500) {
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
@@ -70,11 +88,11 @@ export function createRig({ here, root, project, work, ports }) {
   }
 
   /** When the container really died (docker FinishedAt), epoch ms. */
-  function diedAt(service) {
-    const id = dc(['ps', '-a', '-q', service]).out.trim();
+  async function diedAt(service) {
+    const id = (await dcAsync(['ps', '-a', '-q', service])).out.trim();
     if (!id) return null;
-    const r = spawnSync('docker', ['inspect', '-f', '{{.State.FinishedAt}}', id], { encoding: 'utf8' });
-    const t = Date.parse(r.stdout.trim());
+    const r = await exec('docker', ['inspect', '-f', '{{.State.FinishedAt}}', id]);
+    const t = Date.parse(r.out.trim());
     return Number.isFinite(t) ? t : null;
   }
 
@@ -142,33 +160,33 @@ export function createRig({ here, root, project, work, ports }) {
     return { monitor, last: () => lastStatus, async stop() { running = false; await loop; } };
   }
 
-  function containerStats(service) {
-    const id = dc(['ps', '-q', service]).out.trim();
+  async function containerStats(service) {
+    const id = (await dcAsync(['ps', '-q', service])).out.trim();
     if (!id) return null;
-    const r = spawnSync('docker', ['stats', '--no-stream', '--format', '{{.CPUPerc}}|{{.MemUsage}}', id], { encoding: 'utf8' });
-    const [cpu, mem] = r.stdout.trim().split('|');
+    const r = await exec('docker', ['stats', '--no-stream', '--format', '{{.CPUPerc}}|{{.MemUsage}}', id]);
+    const [cpu, mem] = r.out.trim().split('|');
     const m = /([\d.]+)\s*([KMG]i?B)/.exec(mem ?? '');
     const unit = { KiB: 1 / 1024, MiB: 1, GiB: 1024, kB: 1 / 1000, MB: 1, GB: 1000 }[m?.[2]] ?? null;
     return { cpuPct: Number.parseFloat(cpu), memMiB: m && unit ? Number(m[1]) * unit : null };
   }
 
   /** Engine process RSS (MiB) via /proc inside the switcher container. */
-  function engineRssMiB(pid) {
+  async function engineRssMiB(pid) {
     if (!Number.isInteger(pid)) return null;
-    const r = dc(['exec', '-T', 'switcher', 'cat', `/proc/${pid}/status`]);
+    const r = await dcAsync(['exec', '-T', 'switcher', 'cat', `/proc/${pid}/status`]);
     const m = /VmRSS:\s+(\d+)\s+kB/.exec(r.out);
     return m ? Number(m[1]) / 1024 : null;
   }
 
-  function gpuStats() {
-    const r = spawnSync('nvidia-smi', ['--query-gpu=utilization.gpu,utilization.encoder,utilization.decoder,memory.used',
-      '--format=csv,noheader,nounits'], { encoding: 'utf8' });
-    if (r.status !== 0) {
-      const q = spawnSync('nvidia-smi', ['--query-gpu=utilization.gpu,memory.used', '--format=csv,noheader,nounits'], { encoding: 'utf8' });
-      const [gpu, mem] = (q.stdout ?? '').trim().split(',').map(Number);
-      return q.status === 0 ? { gpuPct: gpu, encPct: null, decPct: null, memMiB: mem } : null;
+  async function gpuStats() {
+    const r = await exec('nvidia-smi', ['--query-gpu=utilization.gpu,utilization.encoder,utilization.decoder,memory.used',
+      '--format=csv,noheader,nounits']);
+    if (!r.ok) {
+      const q = await exec('nvidia-smi', ['--query-gpu=utilization.gpu,memory.used', '--format=csv,noheader,nounits']);
+      const [gpu, mem] = q.out.trim().split(',').map(Number);
+      return q.ok ? { gpuPct: gpu, encPct: null, decPct: null, memMiB: mem } : null;
     }
-    const [gpu, enc, dec, mem] = r.stdout.trim().split(',').map(Number);
+    const [gpu, enc, dec, mem] = r.out.trim().split(',').map(Number);
     return { gpuPct: gpu, encPct: enc, decPct: dec, memMiB: mem };
   }
 
@@ -190,7 +208,7 @@ export function createRig({ here, root, project, work, ports }) {
   }
 
   return {
-    env, dc, getJson, post, status, slot, writePipelines, waitFor, diedAt, ome, probe, makeLoop, continuity, blackdetect,
+    env, dc, dcAsync, exec, getJson, post, status, slot, writePipelines, waitFor, diedAt, ome, probe, makeLoop, continuity, blackdetect,
     recordingFiles, startSampler, containerStats, engineRssMiB, gpuStats, prepareWork, logs, followLogs, readFileSync,
     urls: { SW, EG },
   };

@@ -158,9 +158,9 @@ async function main() {
   const cutsBeforeStall = sampler.monitor.result().cuts.length;
   const frozenBefore = sampler.monitor.result().frozenSeen;
   const t0 = nowMs();
-  rig.dc(['pause', 'studio-b', 'studio-a']);
+  await rig.dcAsync(['pause', 'studio-b', 'studio-a']);
   await sleep(Math.max(0, 1800 - (nowMs() - t0)));
-  rig.dc(['unpause', 'studio-a', 'studio-b']);
+  await rig.dcAsync(['unpause', 'studio-a', 'studio-b']);
   const back = await rig.waitFor(10_000, async () => {
     const s = await sw();
     return s.sources?.[A]?.healthy && s.sources?.[B]?.healthy ? s : null;
