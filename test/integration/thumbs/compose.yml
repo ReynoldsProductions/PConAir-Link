@@ -1,0 +1,70 @@
+# Thumbnails rig (lane 3C). TEST-ONLY secrets (TESTKEY-*). Run via run.sh; host ports 23400-23499 on 127.0.0.1.
+#   ome       : OvenMediaEngine v0.21.0 with the repo's test Server.xml (SRT tap :9998)
+#   studio-a/b: synthetic 1080p59.94 NVENC studios (c2c-encoder:legacy) publishing streams studioa / studiob
+#   console   : the image under test (ffmpeg grabbers inside it)
+name: ${INT_PROJECT:-wt-3c}
+
+x-studio: &studio
+  image: c2c-encoder:legacy
+  entrypoint: ["sh", "/studio.sh"]
+  runtime: nvidia
+  environment: &studio-env
+    NVIDIA_VISIBLE_DEVICES: all
+    NVIDIA_DRIVER_CAPABILITIES: compute,video,utility
+    PASS: TESTKEY-OMEBACKHAUL01
+    GOP: "${GOP:-120}"
+  volumes:
+    - ./studio.sh:/studio.sh:ro
+  depends_on: [ome]
+  restart: "no"
+  networks: [itest]
+
+services:
+  ome:
+    image: ovenmedialabs/ovenmediaengine:v0.21.0
+    environment:
+      OME_API_TOKEN: TESTKEY-OMEAPITOKEN01
+      OME_SRT_PASSPHRASE: TESTKEY-OMEBACKHAUL01
+    volumes:
+      - ../ome/Server.xml:/opt/ovenmediaengine/bin/origin_conf/Server.xml:ro
+      - ${WORK:?run via run.sh}/rec:/recordings
+    networks: [itest]
+
+  studio-a:
+    <<: *studio
+    environment: { <<: *studio-env, PATTERN: testsrc2, STREAM: studioa }
+
+  studio-b:
+    <<: *studio
+    environment: { <<: *studio-env, PATTERN: testsrc, STREAM: studiob }
+
+  console:
+    build:
+      context: ../../../console
+    image: ${INT_PROJECT:-wt-3c}-c2c-console:itest
+    environment:
+      - CONSOLE_PASSWORD=TESTKEY-console-password
+      - API_KEY=TESTKEY-api-key-0123456789abcdef
+      - OME_API_URL=http://ome:8081
+      - OME_ACCESS_TOKEN=TESTKEY-OMEAPITOKEN01
+      - INPUTS=studioa:8897,studiob:8898,studioc:8899,studiod:8900
+      - INPUTS_FILE=/data/inputs.json
+      - STATE_FILE=/data/state.json
+      - PIPELINES_FILE=/data/pipelines.json
+      - USERS_FILE=/data/users.json
+      - AUDIT_FILE=/data/audit/audit.jsonl
+      - RECORDINGS_DIR=/recordings
+      - THUMBS_MAX=${THUMBS_MAX:-3}
+      - THUMBS_IDLE_SECONDS=${THUMBS_IDLE_SECONDS:-10}
+      - THUMBS_SOURCE_URL_TEMPLATE=srt://ome:9998?streamid=default/app/{stream}
+    volumes:
+      - ${WORK:?run via run.sh}/data:/data
+      - ${WORK:?run via run.sh}/rec:/recordings:ro
+    ports:
+      - "127.0.0.1:${CONSOLE_PORT:-23420}:3020"
+    depends_on: [ome]
+    networks: [itest]
+
+networks:
+  itest:
+    driver: bridge

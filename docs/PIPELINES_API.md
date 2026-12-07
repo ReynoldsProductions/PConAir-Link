@@ -94,6 +94,45 @@ The console reads the switcher at `SWITCHER_STATUS_URL` (default `http://c2c-swi
 Program recording of a **passthrough** pipeline records its source input's OME stream (there is no
 `pgm-<name>` stream) and files it under `<shoot>/pgm-<name>/`; the record metadata carries `kind: "pgm"`.
 
+## Thumbnails (lane 3C)
+
+Small live JPEGs for the master-control source tiles. Operator role; the API key may use them (Companion).
+
+| Method | Path | Result |
+|---|---|---|
+| GET | `/api/thumbs/input/<name>.jpg` | latest keyframe of input `<name>` (OME stream `<name>`) |
+| GET | `/api/thumbs/pgm/<name>.jpg` | latest keyframe of pipeline `<name>`'s program (`pgm-<name>`; a passthrough pipeline resolves to its source input) |
+| GET | `/api/thumbs/static/<bars\|black\|slate>.jpg` | generated stand-ins for the built-ins and the default slate (cacheable, 1 h) |
+| GET | `/api/thumbs` | `{ max, idleMs, active, size, grabbers: [{ stream, kind, name, state, frames, frameAgeMs, retries, lastError, lastRequestAgoMs }] }` |
+
+Status codes for the live routes (all with `Cache-Control: no-store`):
+
+- **200** `image/jpeg`, 320x180 by default. `X-Thumb-Age-Ms` = how old the picture is (about 0-2000 ms with a
+  2 s GOP; the picture changes once per keyframe). `X-Thumb-State: live`.
+- **204** no picture yet. `X-Thumb-State` says why: `starting` (grabber just started, the first picture
+  takes about one GOP plus 1 s), `source-missing` (OME has no such stream or it stopped; retries back off 1 s
+  to 5 s), `error` (ffmpeg could not start). The UI shows "no signal" for `source-missing` and keeps polling.
+- **404** unknown source (no such input or pipeline).
+- **503** `THUMBS_MAX` grabbers are already running for other streams; retry after the idle time.
+
+**UI mapping.** `input:<n>` -> `/api/thumbs/input/<n>.jpg`; `pgm:<p>` -> `/api/thumbs/pgm/<p>.jpg`;
+`media:<f>` -> `/api/media/<f>/thumb` (admin only; operator tiles should use the loop poster from lane 3A);
+`bars`, `black` -> `/api/thumbs/static/<name>.jpg`; the placeholder slate -> `/api/thumbs/static/slate.jpg`.
+Poll at about 1 Hz while the tile is visible; polling is what keeps a grabber alive.
+
+**How it works.** One `ffmpeg` per OME stream (never two for the same stream) reads OME's SRT tap
+(`THUMBS_SOURCE_URL_TEMPLATE`, default the same as egress), decodes **keyframes only** (`-skip_frame nokey`),
+scales and encodes a JPEG, and writes it to a pipe; the console keeps only the newest picture in memory. A
+grabber starts on the first request and stops `THUMBS_IDLE_SECONDS` (30) after the last one. Measured cost
+and the comparison with OME's own thumbnail publisher: [findings/3C.md](findings/3C.md).
+
+| Env | Default | |
+|---|---|---|
+| `THUMBS_MAX` | 16 | most grabbers at once |
+| `THUMBS_IDLE_SECONDS` | 30 | idle time before a grabber stops |
+| `THUMBS_WIDTH` / `THUMBS_HEIGHT` / `THUMBS_QUALITY` | 320 / 180 / 70 | picture size, JPEG quality 1-100 |
+| `THUMBS_SOURCE_URL_TEMPLATE` | `EGRESS_SOURCE_URL_TEMPLATE`, else the SRT tap | `{stream}` = OME stream name |
+
 ## `c2c-egress` status (lane 1B)
 
 `GET http://c2c-egress:8091/status`:

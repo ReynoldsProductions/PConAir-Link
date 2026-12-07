@@ -18,6 +18,10 @@ import { createSwitcherClient } from './pipelines/switcher-client.js';
 import { createTrustMatcher } from './proxy-trust.js';
 import { createUsersStore } from './users.js';
 import { createAudit } from './audit.js';
+import { createThumbs } from './thumbs/manager.js';
+import { createStaticThumbs } from './thumbs/static.js';
+import { DEFAULT_SOURCE_TEMPLATE } from './egress/manager.js';
+import { DEFAULT_SLATE_PATH } from './media.js';
 import { createFailoverWatcher } from './audit-watch.js';
 
 let config;
@@ -73,7 +77,10 @@ const recording = createRecordingService({ config, ome, state, inputs, pipelines
 const publicDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const trust = config.trustProxy ? createTrustMatcher(config.trustedProxies, {}) : null;
 await trust?.start();
-const handler = createApp({ trust, config, recording, inputs, state, publicDir, listRecordings: () => listRecordings(config.recordingsDir), pipelines, egressClient, switcher, presets: PRESETS, capabilities: () => switcher.capabilities(), media, users, audit });
+const thumbSize = { width: config.thumbsWidth, height: config.thumbsHeight, quality: config.thumbsQuality };
+const thumbs = createThumbs({ template: config.thumbsSourceTemplate || DEFAULT_SOURCE_TEMPLATE, inputs, pipelines, max: config.thumbsMax, idleMs: config.thumbsIdleMs, size: thumbSize, ffmpegBin: config.ffmpegBin, log: console });
+const statics = createStaticThumbs({ ffmpegBin: config.ffmpegBin, slatePath: DEFAULT_SLATE_PATH, size: thumbSize });
+const handler = createApp({ trust, config, recording, inputs, state, publicDir, listRecordings: () => listRecordings(config.recordingsDir), pipelines, egressClient, switcher, presets: PRESETS, capabilities: () => switcher.capabilities(), media, thumbs, statics, users, audit });
 createFailoverWatcher({ switcher, audit }).start();
 
 if (config.trustProxy && !config.trustedProxies.length) {

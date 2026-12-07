@@ -104,6 +104,13 @@ export function loadConfig(env = process.env) {
     egressPortMax,
     egressStatusUrl: (env.EGRESS_STATUS_URL || '').replace(/\/+$/, '') || null,
     switcherStatusUrl: (env.SWITCHER_STATUS_URL || 'http://c2c-switcher:8092').replace(/\/+$/, ''),
+    // Live thumbnails (docs/PIPELINES_API.md): grabbers run on demand, at most THUMBS_MAX at once.
+    thumbsMax: positive(env.THUMBS_MAX, 16, 'THUMBS_MAX'),
+    thumbsIdleMs: positive(env.THUMBS_IDLE_SECONDS, 30, 'THUMBS_IDLE_SECONDS') * 1000,
+    thumbsWidth: positive(env.THUMBS_WIDTH, 320, 'THUMBS_WIDTH'),
+    thumbsHeight: positive(env.THUMBS_HEIGHT, 180, 'THUMBS_HEIGHT'),
+    thumbsQuality: Math.min(100, positive(env.THUMBS_QUALITY, 70, 'THUMBS_QUALITY')),
+    thumbsSourceTemplate: env.THUMBS_SOURCE_URL_TEMPLATE || env.EGRESS_SOURCE_URL_TEMPLATE || '',
     publicHost: env.PUBLIC_HOST || '',
     recordingsShare: env.RECORDINGS_SHARE || '',
     apiKey: env.API_KEY || null,

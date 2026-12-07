@@ -17,6 +17,8 @@ const SAMPLES = {
   'recordings.list': ['GET', '/api/recordings'],
   'pipelines.list': ['GET', '/api/pipelines'],
   'pipelines.formats': ['GET', '/api/pipelines/formats'],
+  'thumbs.list': ['GET', '/api/thumbs'],
+  'thumbs.image': ['GET', '/api/thumbs/input/cam1.jpg'],
   shoot: ['POST', '/api/shoot', { shoot: 'Day2' }],
   'recordings.clear': ['POST', '/api/recordings/clear'],
   'record.start-all': ['POST', '/api/record/start-all'],

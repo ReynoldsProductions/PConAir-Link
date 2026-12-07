@@ -55,6 +55,10 @@ services:
       - RESET_ADMIN=${C2C_RESET_ADMIN:-}
       - RECORDINGS_DIR=/recordings
       - MEDIA_DIR=/media
+      # Live thumbnails (GET /api/thumbs/...): ffmpeg grabbers start on request and stop after the idle time.
+      - THUMBS_MAX=${THUMBS_MAX:-16}
+      - THUMBS_IDLE_SECONDS=${THUMBS_IDLE_SECONDS:-30}
+      - THUMBS_SOURCE_URL_TEMPLATE=${THUMBS_SOURCE_URL_TEMPLATE:-srt://ovenmediaengine:9998?streamid=default/app/{stream}}
       - TZ=${TZ:-UTC}
     volumes:
       - ${RECORDINGS_DIR}:/recordings:ro
