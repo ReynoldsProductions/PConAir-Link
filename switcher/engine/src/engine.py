@@ -28,6 +28,7 @@ gi.require_version("GstVideo", "1.0")
 from gi.repository import GLib, Gst  # noqa: E402
 
 from control import serve  # noqa: E402
+from cutorder import CutOrder  # noqa: E402
 from output import Output  # noqa: E402
 from pipelines import SourceIds, validate_settings, validate_source  # noqa: E402
 from program import OnAirError, Program  # noqa: E402
@@ -98,6 +99,7 @@ class Engine:
             self._add(spec, start=False)
         self._cut_ids = OrderedDict()
         self._cut_lock = threading.Lock()
+        self._cut_order = CutOrder()
         self._stop = threading.Event()
         self.heartbeats = 0
         self.loop = GLib.MainLoop()
@@ -192,10 +194,16 @@ class Engine:
         }
 
     # ------------------------------------------------------------------ control API (any thread)
-    def cut(self, name, cut_id=None) -> dict:
+    def cut(self, name, cut_id=None, seq=None) -> dict:
         with self._cut_lock:
             if cut_id is not None and cut_id in self._cut_ids:
                 return self._cut_ids[cut_id]
+            if not self._cut_order.accept(seq):
+                # a newer cut was already applied: this one lost the race, applying it would undo that cut
+                cur = self._name(self.program.on_air)
+                log.warning("cut to %s (seq %s) is stale, a newer cut is already applied; program stays on %s", name, seq, cur)
+                return {"id": cut_id, "from": cur, "to": cur, "runningTimeNs": None, "wallMs": int(time.time() * 1000),
+                        "monoMs": int(mono_ms()), "forced": False, "noop": True, "stale": True}
             sid = None if name is None else self.ids.sid(name)
             if name is not None and sid is None:
                 raise KeyError(name)

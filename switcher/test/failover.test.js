@@ -212,6 +212,26 @@ test('swap while on backup: roles flip, nothing is cut, on air becomes PRIMARY',
   ]);
 });
 
+test('operator cut to backup with auto-return after-stable holds the return even with a long-stable primary (2026-12-07 desync)', () => {
+  const over = { autoReturn: 'after-stable', stableSeconds: 2 };
+  const { state, effects } = play(boot(over), [...frames(BOTH, [500, 1000, 1500, 2000, 2500, 3000, 3500, 4000]), E.cut(B, 4100, 'engineer'), E.tick(4100), ...beat(BOTH, 4400, 12000), E.tick(12100)]);
+  assert.deepEqual(cuts(effects), [[A, B, 'manual', 'engineer']]);
+  assert.equal(state.onAir, B);
+  assert.equal(state.holdReturn, true);
+});
+
+test('hold after an operator cut to backup ends when the operator cuts back to primary, and a failover clears it', () => {
+  const over = { autoReturn: 'after-stable', stableSeconds: 2 };
+  const base = [...frames(BOTH, [500, 1000, 1500, 2000, 2500, 3000]), E.cut(B, 3100, 'tom')];
+  const back = play(boot(over), [...base, E.cut(A, 3200, 'tom')]);
+  assert.equal(back.state.holdReturn, false);
+  assert.equal(back.state.onAir, A);
+  // the backup dies while held: automatic failover to the primary, and later returns work as before
+  const lost = play(boot(over), [...base, E.down(B, 3300)]);
+  assert.deepEqual(cuts(lost.effects), [[A, B, 'manual', 'tom'], [B, A, 'backup-lost', 'auto']]);
+  assert.equal(lost.state.holdReturn, false);
+});
+
 test('swap while on primary: no cut, on-air source is now BACKUP, no failover banner, no auto-return', () => {
   const over = { autoReturn: 'after-stable', stableSeconds: 1 };
   const { state, effects } = play(boot(over), [E.swap(100), ...frames(BOTH, [500, 1000, 1500, 2000, 2500]), E.tick(3000)]);

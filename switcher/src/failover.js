@@ -153,7 +153,11 @@ function operatorCut(d, to, reason, event, effects) {
   }
   const role = roleOf(d.config, to);
   d.manual = role !== ROLES.PRIMARY && role !== ROLES.BACKUP;
-  doCut(d, to, reason, actor, now, effects);
+  const cut = doCut(d, to, reason, actor, now, effects);
+  // An operator cut away from the primary onto the backup holds the auto-return (until the operator cuts back
+  // to primary, or any other cut such as a failover when the backup dies, clears it): the primary being
+  // healthy for longer than stableSeconds is not a reason to undo what the operator just chose.
+  if (cut && role === ROLES.BACKUP) d.holdReturn = true;
   return true;
 }
 

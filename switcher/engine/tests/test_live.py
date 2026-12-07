@@ -8,6 +8,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
+from cutorder import CutOrder  # noqa: E402
 from pipelines import (SourceIds, appsrc_props, program_description, repeat_ns, validate_settings,  # noqa: E402
                        validate_source)
 
@@ -138,6 +139,21 @@ class ControlMappingTest(unittest.TestCase):
         self.assertEqual(error_response(ValueError("bad"))[0], 400)
         self.assertEqual(error_response(TimeoutError())[0], 503)
         self.assertEqual(error_response(RuntimeError("srt://secret"))[1], {"error": "RuntimeError"}, "no detail leaks")
+
+class CutOrderTest(unittest.TestCase):
+    """Cut desync 2026-12-07: cam1->obs1 then obs1->cam1 were handled in the opposite order."""
+
+    def test_newest_cut_wins_when_requests_arrive_out_of_order(self):
+        order = CutOrder()
+        self.assertTrue(order.accept(2))    # the later request (obs1 -> cam1) is handled first
+        self.assertFalse(order.accept(1))   # the earlier one must not undo it
+
+    def test_in_order_and_unnumbered_cuts_apply(self):
+        order = CutOrder()
+        self.assertTrue(order.accept(1))
+        self.assertTrue(order.accept(2))
+        self.assertTrue(order.accept(None))
+        self.assertFalse(order.accept(2))   # a replay of the same number is stale
 
 
 if __name__ == "__main__":

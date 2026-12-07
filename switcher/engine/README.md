@@ -48,7 +48,7 @@ decides *what* is on air; the engine is told to cut and reports health.
 | `GET /health` | | `200 {ok:true, program}` or `503` (program not playing or no output frame for 500 ms) |
 | `GET /status` | | `{uptimeS, nowMonoMs, encoder, format, program:{state,onAir,frames,fps,lastFrameAgeMs,ptsGaps}, sources:{name:{state,connected,lastFrameAgeMs,lastFrameMonoMs,fps,frames,audioBuffers,restarts,epochs,retimeForwardSteps,retimeForwardMs,caps,leadMs}}, outputs:{…}}` |
 | `GET /events` | | NDJSON stream: `cut`, `source` (state changes), `frames` (≤ 1 per source per 100 ms while frames arrive), `caps`, `output`, `fatal`, `keepalive` |
-| `POST /cut` | `{"to": "<source name>" \| null}` | `{from, to, runningTimeNs}`; `null` = base layer (black/silence) |
+| `POST /cut` | `{"to": "<source name>" \| null, "id"?, "seq"?}` | `{from, to, runningTimeNs}`; `null` = base layer (black/silence). `seq` (rising, set by the controller): a cut at or below the newest applied `seq` is answered `{noop:true, stale:true}` and not applied, so requests handled out of order cannot undo a newer cut |
 | `POST /restart` | `{"source": "<name>"}` | `202`; tears the source sub-pipeline down and rebuilds it |
 | `PUT /sources/<name>` | engine source spec (`name` = path) | `201` added on air (new appsrc pair + compositor/audiomixer request pads), `200` spec replaced (sub-pipeline rebuilt) |
 | `DELETE /sources/<name>` | | `200` removed (pads released while PLAYING); `409` while on air; `404` unknown |

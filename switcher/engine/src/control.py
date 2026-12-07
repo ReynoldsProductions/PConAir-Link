@@ -3,7 +3,8 @@
 GET  /health                    200 {ok:true} | 503
 GET  /status                    program + per-source + output status
 GET  /events                    NDJSON stream (heartbeat, cut, source, caps, output, fatal, keepalive)
-POST /cut      {"to": "<source name>" | null, "id"?: "<idempotency key>"}
+POST /cut      {"to": "<source name>" | null, "id"?: "<idempotency key>", "seq"?: <int, rising per controller>}
+                                a cut with a seq at or below the newest applied one is stale: answered noop+stale, not applied
 POST /sources/<name>/restart    operator "reconnect"
 PUT  /sources/<name>            source spec: add on air (201) or replace its spec (200)       (lane 3B)
 DELETE /sources/<name>          remove on air (200); 409 while it is on air
@@ -77,7 +78,10 @@ def _handler(engine):
                     to = body.get("to")
                     if to is not None and not isinstance(to, str):
                         raise ValueError('"to" must be a source name or null')
-                    self._send(200, engine.cut(to, body.get("id")))
+                    seq = body.get("seq")
+                    if seq is not None and (isinstance(seq, bool) or not isinstance(seq, int)):
+                        raise ValueError('"seq" must be an integer')
+                    self._send(200, engine.cut(to, body.get("id"), seq))
                 elif len(parts) == 3 and parts[0] == "sources" and parts[2] == "restart":
                     engine.restart_source(unquote(parts[1]))
                     self._send(202, {"ok": True})
