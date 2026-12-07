@@ -14,7 +14,7 @@ import { parseSourceRef, ContractError } from '../pipelines/contract.js';
 import { planPipelineEdit, onAirRemoved } from '../pipelines/plan.js';
 
 const PREFIX = '/api/pipelines';
-const BEARER_OK = /^\/api\/pipelines\/[^/]+\/(start|stop|cut|preview|take|swap|lock|emergency|record\/(start|stop)|outputs\/[^/]+\/(start|stop))$/;
+const BEARER_OK = /^\/api\/pipelines\/[^/]+\/(start|stop|cut|preview|take|swap|lock|emergency|auto-return|record\/(start|stop)|outputs\/[^/]+\/(start|stop))$/;
 const CONTROL = /^(cut|preview|take|swap|lock|emergency)$/;
 const ROLES = ['primary', 'backup', 'placeholder'];
 
@@ -129,6 +129,18 @@ export function createPipelinesRoutes({ config, pipelines, egressClient, switche
     return done({ pipeline: name, action, ...(res.data && typeof res.data === 'object' ? { result: res.data } : {}) });
   }
 
+  // Operator-safe slice of an edit: only failover.autoReturn (and stableSeconds), through the normal update path
+  // (full validation, saved to pipelines.json, applied live by the switcher: no engine restart).
+  async function autoReturn(name, body) {
+    if (typeof body.enabled !== 'boolean') throw new HttpError(400, '"enabled" must be true or false');
+    const p = pipelines.find(name);
+    if (p.mode !== 'encode') throw new HttpError(409, `${name} is a passthrough pipeline: it has no failover`);
+    const failover = { ...(p.failover ?? {}), autoReturn: body.enabled ? 'after-stable' : 'manual' };
+    if (body.stableSeconds !== undefined) failover.stableSeconds = body.stableSeconds;
+    const updated = await pipelines.update(name, { failover });
+    return done({ pipeline: name, autoReturn: updated.failover.autoReturn, stableSeconds: updated.failover.stableSeconds, mode: 'live' });
+  }
+
   // Dry run of a PUT: does the edit apply live or restart the engine, and does it remove the source on air?
   async function plan(name, body) {
     const { enabled, ...changes } = body;
@@ -149,6 +161,7 @@ export function createPipelinesRoutes({ config, pipelines, egressClient, switche
       const { enabled, ...changes } = body; // on/off goes through start/stop (dependant confirmation, audit)
       return done(toView(await pipelines.update(name, changes)));
     }
+    if (method === 'POST' && rest === 'auto-return') return autoReturn(name, body);
     if (method === 'POST' && rest === 'plan') return plan(name, body);
     if (method === 'DELETE' && !rest) {
       await pipelines.remove(name);

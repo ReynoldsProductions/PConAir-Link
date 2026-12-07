@@ -107,6 +107,15 @@ source that is on air (it stays on air until you cut away; master control shows 
 Master control (`#/mc/<pipeline>`) also shows a "FROZEN - holding last frame" banner while the program is held during a
 shared-stall decision, and logs the last live reconfiguration (live or restart, sources added/removed).
 
+## Auto-return to primary
+
+By default the program stays on the backup after a failover until an engineer cuts back (manual). Tick "Automatically
+return to primary when it recovers" in the pipeline editor (or flip "Auto-return to primary" on the master-control view,
+or use the Companion action) to return on its own once primary has been stable for the configured seconds. Operators and
+the API key can change it live during a show (`POST /api/pipelines/<name>/auto-return`, audited as `pipeline.auto-return`);
+no engine restart. With auto-return off, a failing backup still fails over to any healthy source, including a recovered
+primary. Master control shows "Backup held - auto-return off" while the program is on backup in manual mode.
+
 ## Thumbnails
 
 Source tiles fetch `GET /api/thumbs/input/<name>.jpg` / `/pgm/<name>.jpg` (see PIPELINES_API.md). The console runs

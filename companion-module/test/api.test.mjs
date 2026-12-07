@@ -113,6 +113,7 @@ test('switcher action endpoints and bodies', async () => {
 	await c.pipelineCut('main', 'backup')
 	await c.pipelineSwap('main')
 	await c.pipelineLock('main', true)
+	await c.pipelineAutoReturn('main', false)
 	await c.pipelineEmergency('fb back')
 	assert.deepEqual(
 		calls.map((x) => [x.url.replace('http://10.0.0.5:3020', ''), x.init.method, x.body]),
@@ -120,6 +121,7 @@ test('switcher action endpoints and bodies', async () => {
 			['/api/pipelines/main/cut', 'POST', { to: 'backup' }],
 			['/api/pipelines/main/swap', 'POST', {}],
 			['/api/pipelines/main/lock', 'POST', { locked: true }],
+			['/api/pipelines/main/auto-return', 'POST', { enabled: false }],
 			['/api/pipelines/fb%20back/emergency', 'POST', {}],
 		],
 	)

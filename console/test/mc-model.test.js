@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  tiles, tally, isRemoving, logEvents, dedupeEvents, thumbUrl, liveStream, programStream, isBuiltin, bannerNotes, tileForKey, isTypingTarget, eventText, eventLevel,
+  tiles, tally, isRemoving, logEvents, dedupeEvents, thumbUrl, liveStream, programStream, isBuiltin, bannerNotes, tileForKey, isTypingTarget, eventText, eventLevel, autoReturnOn, backupHeld,
 } from '../public/mc-model.js';
 import { editWarnings } from '../public/pipeline-format.js';
 
@@ -138,4 +138,18 @@ test('editWarnings: restart and on-air removal only matter for a running pipelin
   assert.equal(w.length, 2);
   assert.match(w[0], /encoder, video settings.*restarts the engine.*2-3 second gap.*recording split/);
   assert.match(w[1], /input:b is on air.*until you cut away/);
+});
+
+test('auto-return: setting, backup-held note and event text', () => {
+  const sw = { reachable: true, failoverActive: true, role: 'BACKUP' };
+  assert.equal(autoReturnOn({ failover: { autoReturn: 'after-stable' } }), true);
+  assert.equal(autoReturnOn({ failover: { autoReturn: 'manual' } }), false);
+  assert.equal(autoReturnOn({}), false);
+  assert.equal(backupHeld({ switcher: sw }), true);
+  assert.equal(backupHeld({ switcher: sw, failover: { autoReturn: 'after-stable' } }), false);
+  assert.equal(backupHeld({ switcher: { ...sw, failoverActive: false } }), false);
+  assert.equal(backupHeld({ switcher: { ...sw, role: 'PLACEHOLDER' } }), false);
+  assert.ok(bannerNotes({ switcher: sw }).some((n) => n.text === 'Backup held - auto-return off'));
+  assert.ok(!bannerNotes({ switcher: sw, failover: { autoReturn: 'after-stable' } }).some((n) => /held/.test(n.text)));
+  assert.match(eventText({ actor: 'bob', action: 'pipeline.auto-return', detail: { enabled: true } }), /auto-return to primary ON/);
 });

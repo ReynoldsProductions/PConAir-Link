@@ -6,8 +6,8 @@ import { HttpError } from '../recording.js';
 const AUDIT_FILTERS = ['since', 'until', 'action', 'actor', 'target'];
 
 // The as-run feed shows what happened on air, not config changes: only these actions, only these detail keys.
-const EVENT_ACTION = /^(switcher\.|failover\.|source\.|onair\.|pipeline\.(start|stop)$|record\.(start|stop)$|output\.(start|stop)$)/;
-const EVENT_DETAIL = ['to', 'source', 'locked', 'from', 'role', 'slot', 'kind', 'clip'];
+const EVENT_ACTION = /^(switcher\.|failover\.|source\.|onair\.|pipeline\.(start|stop|auto-return)$|record\.(start|stop)$|output\.(start|stop)$)/;
+const EVENT_DETAIL = ['to', 'source', 'locked', 'from', 'role', 'enabled', 'slot', 'kind', 'clip'];
 const EVENT_MAX = 200;
 
 export const eventView = (e) => ({

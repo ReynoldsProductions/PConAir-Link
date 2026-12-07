@@ -7,7 +7,7 @@ import {
   SLOTS, ROLE_CLASS, SLOT_CLASS, onAirRole, controlsBlocked, slotState, safeDest, uptime, fmtDuration,
 } from './pipeline-format.js';
 import {
-  tiles, tally, isRemoving, logEvents, thumbUrl, liveStream, programStream, bannerNotes, tileForKey, isTypingTarget, eventText, eventLevel,
+  tiles, tally, autoReturnOn, isRemoving, logEvents, thumbUrl, liveStream, programStream, bannerNotes, tileForKey, isTypingTarget, eventText, eventLevel,
 } from './mc-model.js';
 
 const POLL_MS = 1000;
@@ -212,6 +212,12 @@ export function createMasterControl({ api }) {
     const lock = $('.mc-lock', view);
     lock.textContent = sw?.locked ? 'Unlock' : 'Lock';
     lock.setAttribute('aria-pressed', String(Boolean(sw?.locked)));
+    const ar = $('.mc-autoreturn', view);
+    const arOn = autoReturnOn(p);
+    ar.querySelector('b').textContent = arOn ? 'ON' : 'OFF';
+    ar.setAttribute('aria-checked', String(arOn));
+    ar.classList.toggle('on', arOn);
+    ar.disabled = p.mode !== 'encode' || !p.enabled;
     const rec = p.recording;
     const active = rec?.recording ?? null;
     const btn = $('.mc-rec', view);
@@ -378,6 +384,7 @@ export function createMasterControl({ api }) {
   $('.mc-emergency', view).addEventListener('click', emergency); // instant: no confirmation
   $('.mc-swap', view).addEventListener('click', () => control('swap'));
   $('.mc-lock', view).addEventListener('click', () => control('lock', { locked: !p?.switcher?.locked }));
+  $('.mc-autoreturn', view).addEventListener('click', () => control('auto-return', { enabled: !autoReturnOn(p) }));
   $('.mc-rec', view).addEventListener('click', toggleRecord);
   view.addEventListener('click', (e) => { if (e.target.closest('.mc-actions button')) e.target.closest('button').blur(); });
   document.addEventListener('keydown', onKey);

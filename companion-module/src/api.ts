@@ -86,6 +86,7 @@ export interface PipelineView {
 	outputs?: Partial<Record<OutputSlot, { enabled: boolean }>>
 	recording?: ProgramRecordingStatus | null
 	switcher?: SwitcherStatus | null
+	failover?: { autoReturn?: string }
 	status: {
 		state: string
 		role?: string
@@ -183,6 +184,9 @@ export class C2CClient {
 		this.#call('POST', `/api/pipelines/${encodeURIComponent(name)}/swap`, {})
 	pipelineLock = async (name: string, locked: boolean): Promise<unknown> =>
 		this.#call('POST', `/api/pipelines/${encodeURIComponent(name)}/lock`, { locked })
+	// Operator-safe: changes only failover.autoReturn, applied live by the switcher.
+	pipelineAutoReturn = async (name: string, enabled: boolean): Promise<unknown> =>
+		this.#call('POST', `/api/pipelines/${encodeURIComponent(name)}/auto-return`, { enabled })
 	pipelinePreview = async (name: string, source: string): Promise<unknown> =>
 		this.#call('POST', `/api/pipelines/${encodeURIComponent(name)}/preview`, { source })
 	pipelineTake = async (name: string): Promise<unknown> =>

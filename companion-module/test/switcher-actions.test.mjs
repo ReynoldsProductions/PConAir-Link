@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { lockTarget, switcherActions } from '../dist/actions.js'
+import { autoReturnTarget, lockTarget, switcherActions } from '../dist/actions.js'
 import { C2CError } from '../dist/api.js'
 
 test('lock modes: on, off and toggle against the current lock', () => {
@@ -24,12 +24,17 @@ test('switcher actions call the client with the right arguments', async () => {
 		pipelineCut: rec('cut'),
 		pipelineSwap: rec('swap'),
 		pipelineLock: rec('lock'),
+		pipelineAutoReturn: rec('autoreturn'),
 		pipelineEmergency: rec('emergency'),
 	}
 	const errors = []
 	const self = {
 		pipelineNames: () => ['main'],
-		pipeline: () => ({ name: 'main', switcher: { reachable: true, locked: true } }),
+		pipeline: () => ({
+			name: 'main',
+			failover: { autoReturn: 'after-stable' },
+			switcher: { reachable: true, locked: true },
+		}),
 		client: () => client,
 		run: async (_label, fn) => {
 			try {
@@ -45,13 +50,25 @@ test('switcher actions call the client with the right arguments', async () => {
 	await a.pipeline_swap.callback({ options: { pipeline: 'main' } })
 	await a.pipeline_lock.callback({ options: { pipeline: 'main', mode: 'toggle' } })
 	await a.pipeline_lock.callback({ options: { pipeline: 'main', mode: 'on' } })
+	await a.pipeline_auto_return.callback({ options: { pipeline: 'main', mode: 'toggle' } })
+	await a.pipeline_auto_return.callback({ options: { pipeline: 'main', mode: 'on' } })
 	await a.pipeline_emergency.callback({ options: { pipeline: 'main' } })
 	assert.deepEqual(calls, [
 		['cut', 'main', 'backup'],
 		['swap', 'main'],
 		['lock', 'main', false],
 		['lock', 'main', true],
+		['autoreturn', 'main', false],
+		['autoreturn', 'main', true],
 		['emergency', 'main'],
 	])
 	assert.deepEqual(errors, ['unknown cut target: bogus'])
+})
+
+test('auto-return modes: on, off and toggle against the current setting', () => {
+	assert.equal(autoReturnTarget('on', true), true)
+	assert.equal(autoReturnTarget('off', true), false)
+	assert.equal(autoReturnTarget('toggle', false), true)
+	assert.equal(autoReturnTarget('toggle', true), false)
+	assert.throws(() => autoReturnTarget('x', false), /unknown auto-return mode/)
 })

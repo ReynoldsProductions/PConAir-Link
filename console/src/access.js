@@ -47,6 +47,9 @@ export const ROUTES = Object.freeze([
   { id: 'pipeline.record', methods: POST, re: R(`/api/pipelines/${N}/record/(start|stop)`), role: 'operator', key: true, action: 'record.pipeline', detail: true },
   { id: 'pipeline.control', methods: POST, re: R(`/api/pipelines/${N}/(cut|preview|take|swap|lock|emergency)`), role: 'operator', key: true, action: 'switcher.control', detail: true },
 
+  // Narrow operator route: only failover.autoReturn (and stableSeconds). Everything else in a pipeline stays admin only.
+  { id: 'pipeline.auto-return', methods: POST, re: R(`/api/pipelines/${N}/auto-return`), role: 'operator', key: true, action: 'pipeline.auto-return', snap: 'pipeline', detail: true },
+
   // Admin: pipeline / output / input configuration, stream keys, media, users, audit.
   { id: 'pipeline.create', methods: POST, re: R('/api/pipelines'), role: 'admin', action: 'pipeline.create', snap: 'pipeline', nameFromBody: true },
   // Dry run of an edit (live or engine restart?): reads only, but carries the same body as an update, so admin.

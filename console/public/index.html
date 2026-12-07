@@ -84,6 +84,7 @@
       <button type="button" class="mc-emergency danger" title="Cut to placeholder now, no confirmation">CUT TO PLACEHOLDER</button>
       <button type="button" class="mc-swap secondary">Swap</button>
       <button type="button" class="mc-lock secondary" aria-pressed="false">Lock</button>
+      <button type="button" class="mc-autoreturn secondary" role="switch" aria-checked="false" title="When ON, the program returns to primary on its own once primary has recovered and been stable. When OFF, backup stays on air until you cut back.">Auto-return to primary: <b>OFF</b></button>
       <button type="button" class="mc-rec rec-btn">&#9679; Record</button>
     </div>
     <p class="mc-error card-error" role="alert" hidden></p>
@@ -285,9 +286,10 @@
           <legend>Failover</legend>
           <div class="row2">
             <label>Loss timeout (ms) <input name="lossTimeoutMs" type="number" min="300" max="10000" step="100"></label>
-            <label>Auto-return <select name="autoReturn"><option value="manual">Manual</option><option value="after-stable">After source is stable</option></select></label>
           </div>
+          <label class="check"><input name="autoReturn" type="checkbox"> Automatically return to primary when it recovers</label>
           <label class="stable-row">Stable for (seconds) <input name="stableSeconds" type="number" min="1" max="600"></label>
+          <p class="hint auto-return-help">Unchecked (default): after a failover the backup stays on air until you cut back by hand. If the backup itself fails, failover still picks a healthy source, including a recovered primary.</p>
           <label title="After the pipeline starts (or its switcher engine restarts), no automatic failover for this long while sources connect. Operator cuts still work.">Start-up grace (seconds) <input name="startupGraceSeconds" type="number" min="0" max="120"></label>
         </fieldset>
         <div id="slot-fields"></div>

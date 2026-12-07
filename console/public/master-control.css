@@ -65,3 +65,5 @@ a.button { display: inline-block; text-decoration: none; border-radius: 6px; pad
 .mc-tile[data-removing="1"] { border-style: dotted; }
 .mc-pgm[data-frozen="1"] .mc-screen::after { content: "FROZEN – holding last frame"; position: absolute; left: 0; right: 0; bottom: 0; padding: 6px 10px; background: rgba(74, 26, 29, .9); color: #ffb4b6; font-weight: 700; text-align: center; }
 .ev-warn span { color: #ffd479; }
+.mc-autoreturn.on { background: #1d4d2f; color: #bff0cf; }
+.mc-autoreturn b { margin-left: 4px; }

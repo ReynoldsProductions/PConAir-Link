@@ -64,6 +64,7 @@ export function bannerNotes(p) {
   if (sw.graceUntil && Date.parse(sw.graceUntil) > Date.now()) notes.push({ level: 'warn', text: 'Starting: failover armed shortly' });
   if (sw.failoverActive) notes.push({ level: 'err', text: 'FAILOVER ACTIVE' });
   if (sw.role === 'MANUAL') notes.push({ level: 'manual', text: 'MANUAL – auto-failover paused' });
+  if (backupHeld(p)) notes.push({ level: 'manual', text: 'Backup held - auto-return off' });
   if (sw.locked) notes.push({ level: 'warn', text: 'LOCKED – no automatic cuts' });
   if (sw.frozen) notes.push({ level: 'err', text: 'FROZEN – holding last frame' });
   return notes;
@@ -123,6 +124,7 @@ export function eventText(e) {
     case 'switcher.take': return `${who(e)} took preview to air`;
     case 'switcher.swap': return `${who(e)} swapped primary and backup`;
     case 'switcher.lock': return `${who(e)} ${D(e, 'locked') ? 'locked' : 'unlocked'} auto-failover`;
+    case 'pipeline.auto-return': return `${who(e)} turned auto-return to primary ${D(e, 'enabled') ? 'ON' : 'OFF'}`;
     case 'switcher.emergency': return `${who(e)} cut to placeholder (emergency)`;
     case 'failover.start': return `Failover: ${D(e, 'from') ?? '?'} to ${D(e, 'to') ?? '?'}`;
     case 'failover.end': return `Failover ended: back on ${D(e, 'to') ?? '?'}`;
@@ -141,3 +143,9 @@ export function eventText(e) {
 }
 
 export const eventLevel = (e) => (e.action === 'reconfig' ? (e.outcome !== 'ok' || e.detail?.mode !== 'live' ? 'err' : 'ok') : e.outcome && e.outcome !== 'ok' ? 'err' : /^(failover\.start|source\.lost|switcher\.emergency)$/.test(e.action) ? 'err' : /recovered|failover\.end/.test(e.action) ? 'ok' : 'info');
+
+// Auto-return to primary is on when the pipeline's failover.autoReturn is "after-stable" (the default is manual).
+export const autoReturnOn = (p) => p?.failover?.autoReturn === 'after-stable';
+
+// "Backup held": on the backup (failover active) and the engineer chose to stay there until they cut back.
+export const backupHeld = (p) => Boolean(p?.switcher?.reachable && p.switcher.failoverActive && p.switcher.role === 'BACKUP' && !autoReturnOn(p));
