@@ -16,6 +16,7 @@ import { createMediaStore } from './media.js';
 import { createEgressStatusClient } from './pipelines/egress-status.js';
 import { createSwitcherClient } from './pipelines/switcher-client.js';
 import { createTrustMatcher } from './proxy-trust.js';
+import { createSecretsBox } from './secrets-box.js';
 import { createUsersStore } from './users.js';
 import { createAudit } from './audit.js';
 import { createFailoverWatcher } from './audit-watch.js';
@@ -58,7 +59,7 @@ try {
   console.error(`[media] cannot use ${config.mediaDir}: ${err.message} - uploads will fail`);
 }
 
-const pipelines = createPipelinesStore(config.pipelinesFile, { getMedia: () => media.names(), portMin: config.egressPortMin, portMax: config.egressPortMax, getInputs: () => inputs.list(), requireKey: (o) => Boolean(PRESETS.find((p) => p.id === o.preset)?.keyLabel) });
+const pipelines = createPipelinesStore(config.pipelinesFile, { getMedia: () => media.names(), portMin: config.egressPortMin, portMax: config.egressPortMax, getInputs: () => inputs.list(), box: createSecretsBox(config.secretsKey), requireKey: (o) => Boolean(PRESETS.find((p) => p.id === o.preset)?.keyLabel) });
 await pipelines.load();
 const egressClient = createEgressStatusClient({ url: config.egressStatusUrl });
 const switcher = createSwitcherClient({ url: config.switcherStatusUrl });

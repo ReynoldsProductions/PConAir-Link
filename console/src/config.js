@@ -2,10 +2,20 @@
 // Fails fast with a clear message: a misconfigured console must not start.
 
 import { parseTrustedList } from './proxy-trust.js';
+import { parseKey } from './secrets-box.js';
 
 const NAME_RE = /^[A-Za-z0-9_-]{1,32}$/;
 
 export class ConfigError extends Error {}
+
+function secretsKey(raw) {
+  try {
+    parseKey(raw);
+  } catch (err) {
+    throw new ConfigError(err.message);
+  }
+  return raw || null;
+}
 
 // INPUTS (optional, seed only): "cam1:8897,cam2:8898" — used to create the inputs file on
 // first run. After that, inputs are managed in the console UI / API.
@@ -93,6 +103,8 @@ export function loadConfig(env = process.env) {
     mediaDir: env.MEDIA_DIR || '/media',
     ffprobeBin: env.FFPROBE_BIN || 'ffprobe',
     ffmpegBin: env.FFMPEG_BIN || 'ffmpeg',
+    // 32-byte key (base64 or hex): encrypts stream keys/passphrases inside pipelines.json. Unset = plain (mode 0600).
+    secretsKey: secretsKey(env.C2C_SECRETS_KEY),
     usersFile: env.USERS_FILE || '/data/users.json',
     // Set RESET_ADMIN=1 once to re-apply CONSOLE_PASSWORD to the CONSOLE_USER account (lost-password recovery).
     resetAdmin: ['1', 'true'].includes(String(env.RESET_ADMIN ?? '').toLowerCase()),

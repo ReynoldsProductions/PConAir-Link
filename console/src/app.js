@@ -26,14 +26,24 @@ const SECURITY_HEADERS = {
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'no-referrer',
   // blob: is required by hls.js (MediaSource object URLs and its transmux worker).
-  'Content-Security-Policy': "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; media-src 'self' blob:; worker-src 'self' blob:",
+  'Content-Security-Policy': "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   'Cache-Control': 'no-store',
 };
 
 const NO_AUDIT = Object.freeze({ record: async () => {}, read: async () => [] });
 
+// Responses to requests that arrived over HTTPS (directly or via our proxy): HSTS, and the browser upgrades
+// any stray http:// subresource instead of loading it (no mixed content).
+const secureResponses = new WeakSet();
+const HSTS = 'max-age=31536000; includeSubDomains';
+
 function send(res, status, body, headers = {}) {
-  res.writeHead(status, { ...SECURITY_HEADERS, ...headers });
+  const secure = secureResponses.has(res);
+  res.writeHead(status, {
+    ...SECURITY_HEADERS,
+    ...(secure ? { 'Strict-Transport-Security': HSTS, 'Content-Security-Policy': `${SECURITY_HEADERS['Content-Security-Policy']}; upgrade-insecure-requests` } : {}),
+    ...headers,
+  });
   res.end(body);
 }
 
@@ -88,7 +98,13 @@ function clientIp(req, fromTrustedProxy) {
     const last = String(req.headers['x-forwarded-for'] ?? '').split(',').pop().trim();
     if (last) return last;
   }
-  return req.socket?.remoteAddress || 'unknown';
+  return (req.socket?.remoteAddress || 'unknown').replace(/^::ffff:/i, '');
+}
+
+// True for a TLS socket, or (only behind our own proxy, TRUST_PROXY) when the proxy says the client used HTTPS.
+export function isHttps(req, trustProxy) {
+  if (req.socket?.encrypted) return true;
+  return Boolean(trustProxy) && String(req.headers['x-forwarded-proto'] ?? '').split(',').pop().trim().toLowerCase() === 'https';
 }
 
 export function createApp({ config, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle(), pipelines, egressClient, switcher, presets, capabilities, media, uploadLimiter, users, audit = NO_AUDIT, authenticator, control = createThrottle({ maxFails: 120, windowMs: 60_000, lockMs: 20_000 }), userThrottle = createThrottle({ maxFails: 20, windowMs: 10 * 60_000, lockMs: 5 * 60_000 }), trust = config.trustProxy ? createTrustMatcher(config.trustedProxies ?? [], { log }) : null }) {
@@ -350,6 +366,7 @@ export function createApp({ config, recording, inputs, state, listRecordings, pu
   }
 
   return async function handler(req, res) {
+    if (isHttps(req, viaTrustedProxy(req))) secureResponses.add(res);
     try {
       await route(req, res);
     } catch (err) {

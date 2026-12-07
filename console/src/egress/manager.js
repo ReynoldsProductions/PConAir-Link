@@ -3,6 +3,7 @@
 // and a bad slot never affects its neighbours.
 
 import { stat, readFile } from 'node:fs/promises';
+import { decryptDocument, SecretsError } from '../secrets-box.js';
 import {
   OUTPUT_SLOTS, PROTOCOLS, DEFAULT_RENDITION, ContractError, validatePipelineName, parseSourceRef,
   programStreamName, urlMatchesProtocol,
@@ -80,7 +81,7 @@ export function parseEgressPipelines(data, { template = DEFAULT_SOURCE_TEMPLATE,
 
 // Reads and parses the file only when its mtime or size changed. Errors are generic on purpose:
 // JSON.parse messages quote file content, which holds stream keys.
-export function createPipelinesFileReader(path, { onRead = () => {} } = {}) {
+export function createPipelinesFileReader(path, { onRead = () => {}, box = null } = {}) {
   let cache = null;
   return async () => {
     let info;
@@ -100,9 +101,10 @@ export function createPipelinesFileReader(path, { onRead = () => {} } = {}) {
     onRead();
     let data;
     try {
-      data = JSON.parse(text);
-    } catch {
-      throw new Error('pipelines file is not valid JSON');
+      data = decryptDocument(JSON.parse(text), box);
+    } catch (err) {
+      // Generic on purpose: the parser's message would quote file content.
+      throw new Error(err instanceof SecretsError ? err.message : 'pipelines file is not valid JSON');
     }
     cache = { sig, data };
     return data;
