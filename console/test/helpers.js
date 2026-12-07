@@ -27,7 +27,7 @@ export function fakeOme(ome) {
     listRecords: async () => ome.records,
     startRecord: async (name, id, extra = {}) => {
       ome.starts.push({ name, id, extra });
-      const rec = { ...recordingRecord, id, stream: { name }, outputFilePath: extra.filePath, metadata: extra.metadata, startTime: new Date().toISOString() };
+      const rec = { ...recordingRecord, id, stream: { name }, outputFilePath: extra.filePath?.replaceAll('${Sequence}', '0'), metadata: extra.metadata, startTime: new Date().toISOString() };
       ome.records = [...ome.records, rec];
       return rec;
     },

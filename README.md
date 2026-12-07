@@ -8,7 +8,7 @@ monitor and control it from a web console or from **Bitfocus Companion**.
 Sony FX2 / any SRT caller ──AES SRT──▶ c2c-relay (one UDP port per camera, passphrase per camera)
                                           │ stream copy (no re-encode)
                                           ▼
-                                   OvenMediaEngine ──▶ <shoot>/<camera>/<clip>_T001_<time>.ts
+                                   OvenMediaEngine ──▶ <shoot>/<camera>/<clip>_T001_<time>_s0.ts
                                           │ REST + LL-HLS
                                           ▼
               browser ──▶ c2c-console :3020 ◀── Companion (companion-module)
@@ -42,7 +42,7 @@ docker compose up -d --build
   This works with cameras that can't send an SRT stream ID (Sony FX2).
 - **Recording control is separate from camera takes**: start/stop per input or for all inputs, from the UI or Companion.
 - **Naming**: set the shoot (folder), clip name per camera, and an auto-incrementing take →
-  `2026-11-24_Promo/cam1/interview_T003_2026-11-24_17-06-41.ts`. Metadata goes in a sidecar `.xml`. Existing files are never overwritten.
+  `2026-11-24_Promo/cam1/interview_T003_2026-11-24_17-06-41_s0.ts`. Metadata goes in a sidecar `.xml`. Existing files are never overwritten. If the stream is re-published mid-take (camera reconnect, switcher restart) OME keeps the take open and starts a new file, so the take becomes `..._s0.ts`, `..._s1.ts`, ...; the status shows the segment count and record/stop lists every file.
 - **Signal health**: live / stalled / none, codec, resolution, fps and bitrate per input, plus relay connection state.
 - **Low-latency HLS preview** in the browser, behind the console login.
 - **Recordings list** with "clear between shoots" (hides only; files are never deleted).

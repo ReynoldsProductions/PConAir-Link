@@ -1,10 +1,10 @@
 // Recording service: per-input status, start/stop (single and all), clip names and take counters.
 // Owns the naming rules so the browser and Companion get identical behavior.
 
-import { access } from 'node:fs/promises';
-import { join } from 'node:path';
+import { access, readdir } from 'node:fs/promises';
+import { dirname, basename, join } from 'node:path';
 import { summarizeInput, activeRecordFor, newRecordId } from './inputs.js';
-import { sanitizeName, buildRecordingPaths, previewFileName, takeKey, targetKey, RECORD_KINDS } from './naming.js';
+import { sanitizeName, buildRecordingPaths, previewFileName, takeKey, targetKey, parseSegmentPath, RECORD_KINDS } from './naming.js';
 import { programStreamName, parseSourceRef, ContractError } from './pipelines/contract.js';
 
 export class HttpError extends Error {
@@ -28,6 +28,11 @@ const inputRecords = (records) => (records ?? []).filter((r) => !isProgramRecord
 const programRecords = (records, name) => (records ?? []).filter((r) => isProgramRecord(r) && metaOf(r).pipeline === name);
 
 const exists = (path) => access(path).then(() => true, () => false);
+
+const elapsedOf = (rec, now) => {
+  const since = Date.parse(rec.takeStartTime ?? rec.startTime);
+  return Number.isNaN(since) ? 0 : Math.max(0, now - since);
+};
 
 // inputs: { list(), find(name) } — the live input registry (can change at runtime).
 // pipelines: optional { find(name) } — the pipeline registry; when given, unknown pipelines are 404.
@@ -79,6 +84,19 @@ export function createRecordingService({ config, ome, state, inputs, pipelines =
   const activeFor = (records, target) =>
     target.override ? activeRecordFor(programRecords(records, target.name), target.stream) : activeRecordFor(target.kind === 'pgm' ? records : inputRecords(records), target.stream);
 
+  // Finished and in-progress segment files of the take that OME reports as outputFilePath
+  // (<prefix>_s<n>.ts), sorted by segment number. Best effort: [] when the directory can't be read.
+  async function segmentFiles(outputFilePath) {
+    const seg = parseSegmentPath(outputFilePath);
+    if (!seg) return outputFilePath ? [outputFilePath] : [];
+    const dir = dirname(seg.prefix);
+    const stem = `${basename(seg.prefix)}_s`;
+    const names = await readdir(join(config.recordingsDir, dir)).catch(() => []);
+    const found = names.filter((n) => n.startsWith(stem) && /_s\d+\.ts$/.test(n)).map((n) => `${dir}/${n}`);
+    const all = new Set([...found, outputFilePath]);
+    return [...all].sort((a, b) => parseSegmentPath(a).segment - parseSegmentPath(b).segment);
+  }
+
   const clipFor = (s, key) => sanitizeName(s.clips[key]) || 'untitled';
   const nextTakeFor = (s, key, clip = clipFor(s, key)) =>
     (s.takes[takeKey({ shoot: s.shoot, input: key, clip })] ?? 0) + 1;
@@ -96,7 +114,7 @@ export function createRecordingService({ config, ome, state, inputs, pipelines =
       clip,
       nextTake,
       nextFile: previewFileName({ shoot: s.shoot, clip, input: summary.name, take: nextTake }),
-      recording: rec ? { ...rec, elapsedMs: rec.startTime ? Math.max(0, now - Date.parse(rec.startTime)) : 0 } : null,
+      recording: rec ? { ...rec, elapsedMs: elapsedOf(rec, now) } : null,
     };
   }
 
@@ -170,8 +188,8 @@ export function createRecordingService({ config, ome, state, inputs, pipelines =
       const clipName = clipFor(s, target.key);
       const take = nextTakeFor(s, target.key, clipName);
       const paths = buildRecordingPaths({ shoot: s.shoot, clip: clipName, input: target.dir, take, now: clock() });
-      if (await exists(join(config.recordingsDir, paths.filePath))) {
-        throw new HttpError(409, `${paths.filePath} already exists — wait a second and retry`);
+      if (await exists(join(config.recordingsDir, paths.firstFile))) {
+        throw new HttpError(409, `${paths.firstFile} already exists — wait a second and retry`);
       }
       const meta = target.kind === 'pgm'
         ? { shoot: paths.shoot, kind: 'pgm', pipeline: target.name, clip: paths.clip, take }
@@ -180,7 +198,7 @@ export function createRecordingService({ config, ome, state, inputs, pipelines =
       // Only consume the take once OME has actually started recording.
       await state.update((cur) => ({ takes: { ...cur.takes, [takeKey({ shoot: paths.shoot, input: target.key, clip: paths.clip })]: take } }));
       log.info(`[record] start ${target.label} id=${rec.id} file=${paths.filePath}`);
-      return result(target, { id: rec.id, state: rec.state, take, outputFilePath: rec.outputFilePath ?? paths.filePath });
+      return result(target, { id: rec.id, state: rec.state, take, outputFilePath: rec.outputFilePath ?? paths.firstFile, segments: 1 });
     });
   }
 
@@ -190,7 +208,10 @@ export function createRecordingService({ config, ome, state, inputs, pipelines =
       if (!existing) throw new HttpError(409, `${target.name} is not recording`);
       const rec = await ome.stopRecord(existing.id);
       log.info(`[record] stop ${target.label} id=${existing.id}`);
-      return result(target, { id: existing.id, state: rec?.state ?? 'stopping', outputFilePath: existing.outputFilePath });
+      // A camera reconnect or engine restart mid-take makes OME open a new file; list them all.
+      const files = await segmentFiles(existing.outputFilePath);
+      if (existing.segments > 1) log.warn?.(`[record] ${target.label} take ended with ${existing.segments} segments (stream was re-published): ${files.join(', ')}`);
+      return result(target, { id: existing.id, state: rec?.state ?? 'stopping', outputFilePath: existing.outputFilePath, segments: existing.segments, files });
     });
   }
 
@@ -207,6 +228,7 @@ export function createRecordingService({ config, ome, state, inputs, pipelines =
     const clip = clipFor(s, target.key);
     const nextTake = nextTakeFor(s, target.key, clip);
     const rec = activeFor(await ome.listRecords(), target);
+    const files = rec && rec.segments > 1 ? await segmentFiles(rec.outputFilePath) : undefined;
     return {
       kind: target.kind,
       name,
@@ -214,7 +236,7 @@ export function createRecordingService({ config, ome, state, inputs, pipelines =
       clip,
       nextTake,
       nextFile: previewFileName({ shoot: s.shoot, clip, input: target.dir, take: nextTake }),
-      recording: rec ? { ...rec, elapsedMs: rec.startTime ? Math.max(0, now - Date.parse(rec.startTime)) : 0 } : null,
+      recording: rec ? { ...rec, elapsedMs: elapsedOf(rec, now), ...(files ? { files } : {}) } : null,
     };
   }
 

@@ -251,7 +251,7 @@ export function createPipelines({ api, showBanner, getInputs }) {
     $('.rec-clip', card).textContent = `Clip: ${r?.clip && r.clip !== 'untitled' ? r.clip : 'not set'}`;
     $('.take', card).textContent = take ? (active ? `Recording ${take}` : `Next: ${take}`) : '';
     $('.rec-text', card).textContent = active ? `REC ${take ?? ''} ${fmtDuration(active.elapsedMs)}` : 'Not recording';
-    $('.rec-detail', card).textContent = active ? active.outputFilePath ?? '' : r?.nextFile ? `→ ${r.nextFile}` : '';
+    $('.rec-detail', card).textContent = active ? `${active.outputFilePath ?? ''}${active.segments > 1 ? ` (${active.segments} segments)` : ''}` : r?.nextFile ? `→ ${r.nextFile}` : '';
     const btn = $('.rec-btn', card);
     btn.textContent = active ? '■ Stop recording' : '● Start recording';
     btn.classList.toggle('stop', Boolean(active));

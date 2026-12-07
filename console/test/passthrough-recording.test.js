@@ -25,12 +25,12 @@ test('passthrough pipeline records its source input but files it under pgm-<name
   try {
     const r = await t.svc.startRecording({ kind: 'pgm', name: 'pt', clip: 'Show' });
     assert.equal(t.ome.starts[0].name, 'cam1');
-    assert.match(r.outputFilePath, /^Day1\/pgm-pt\/Show_T001_2026-12-05_10-00-00\.ts$/);
+    assert.match(r.outputFilePath, /^Day1\/pgm-pt\/Show_T001_2026-12-05_10-00-00_s0\.ts$/);
     assert.deepEqual(JSON.parse(t.ome.starts[0].extra.metadata), { shoot: 'Day1', kind: 'pgm', pipeline: 'pt', clip: 'Show', take: 1 });
     const st = await t.svc.recordingStatus({ kind: 'pgm', name: 'pt' });
     assert.equal(st.stream, 'cam1');
     assert.equal(st.recording.take, 1);
-    assert.equal(st.nextFile, 'Day1/pgm-pt/Show_T002_<time>.ts');
+    assert.equal(st.nextFile, 'Day1/pgm-pt/Show_T002_<time>_s0.ts');
     await assert.rejects(t.svc.startRecording({ kind: 'pgm', name: 'pt' }), /already recording/);
     assert.equal(await t.svc.isRecording('cam1'), false);
     assert.equal((await t.svc.statuses())[0].recording, null);

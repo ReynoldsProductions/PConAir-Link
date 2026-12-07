@@ -83,3 +83,14 @@ Findings give file/line/kind only, never the matched text. Secrets are also matc
 * x264 `ultrafast` keeps the 1080p59.94 studio real-time on a 4-core CI runner. All scenarios run one
   after another, so total time is roughly 6 x 25 s plus start-up.
 * CI runs this as the `integration` job in `.github/workflows/ci.yml` (project `ci-int`, 20 min timeout).
+
+## Re-published stream does not overwrite a recording (`resegment.mjs`)
+
+```
+INT_PROJECT=wt-rec HOST_PORT_BASE=23500 node test/integration/resegment.mjs
+```
+Starts OME (v0.21.0) with `compose.resegment.yml` (records into a host temp dir), publishes `cam1` and
+`pgm-main`, records both through the real console recording service, kills and restarts the publishers
+mid-take, stops, and asserts every segment (`..._s0.ts`, `..._s1.ts`) is its own file with a plausible
+ffprobe duration and that segment 0 is byte-identical to before the restart. Cleans up its project and
+temp dir (`KEEP=1` keeps them).

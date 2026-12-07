@@ -11,7 +11,7 @@ Inputs (cameras) are discovered from the console automatically. Add or remove th
 
 ## Files
 
-Each recording is saved as `<shoot>/<input>/<clip>_T<take>_<date_time>.ts`. The take number auto-increments for every Start on the same shoot, input and clip.
+Each recording is saved as `<shoot>/<input>/<clip>_T<take>_<date_time>_s0.ts`. If the camera drops and reconnects mid-take the recording continues in `_s1.ts`, `_s2.ts`, ... (nothing is overwritten). The take number auto-increments for every Start on the same shoot, input and clip.
 
 ## Actions
 

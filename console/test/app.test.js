@@ -47,13 +47,13 @@ test('status reports live/none, clip, next take and next file', async () => {
   assert.equal(cam1.signal, 'live');
   assert.equal(cam1.clip, 'interview');
   assert.equal(cam1.nextTake, 1);
-  assert.equal(cam1.nextFile, 'Day1/cam1/interview_T001_<time>.ts');
+  assert.equal(cam1.nextFile, 'Day1/cam1/interview_T001_<time>_s0.ts');
   assert.equal(s.inputs.find((i) => i.name === 'cam2').signal, 'none');
 });
 
 test('takes auto-increment per shoot/input/clip and can be reset', async () => {
   const a = await data(t.post('/api/inputs/cam1/record/start', { clip: 'interview' }));
-  assert.match(a.outputFilePath, /^Day1\/cam1\/interview_T001_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.ts$/);
+  assert.match(a.outputFilePath, /^Day1\/cam1\/interview_T001_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_s0\.ts$/);
   assert.deepEqual(JSON.parse(t.ome.starts.at(-1).extra.metadata), { shoot: 'Day1', input: 'cam1', clip: 'interview', take: 1 });
   const status = await data(t.get('/api/inputs'));
   assert.equal(status[0].recording.take, 1);
@@ -100,7 +100,7 @@ test('refuses to overwrite an existing file', async () => {
   const t2 = await startTestApp({ clock: () => fixed });
   try {
     await mkdir(join(t2.recDir, 'Day1', 'cam1'), { recursive: true });
-    await writeFile(join(t2.recDir, 'Day1', 'cam1', 'untitled_T001_2026-11-24_17-00-00.ts'), 'x');
+    await writeFile(join(t2.recDir, 'Day1', 'cam1', 'untitled_T001_2026-11-24_17-00-00_s0.ts'), 'x');
     const r = await t2.post('/api/inputs/cam1/record/start');
     assert.equal(r.status, 409);
     assert.match((await r.json()).error, /already exists/);
