@@ -151,14 +151,14 @@ export function createPipelinesRoutes({ config, pipelines, egressClient, switche
   }
 
   // ctx: { req, pathname, authKind, ip, readJson }
-  async function handle({ req, pathname, authKind, ip, readJson }) {
+  async function handle({ req, pathname, authKind, ip, readJson, actor: who }) {
     const method = req.method;
     if (method === 'GET' && pathname === PREFIX) return done({ pipelines: await withStatus(pipelines.list()) });
     if (method === 'GET' && pathname === `${PREFIX}/formats`) return formats();
     if (!['POST', 'PUT', 'DELETE'].includes(method)) throw new HttpError(405, 'method not allowed');
 
     if (authKind === 'bearer' && !BEARER_OK.test(pathname)) throw new HttpError(403, 'API key may only start/stop pipelines and outputs and operate the switcher');
-    const actor = authKind === 'bearer' ? 'api-key' : (config.consoleUser || 'operator');
+    const actor = authKind === 'bearer' ? 'api-key' : (who ?? config.consoleUser ?? 'operator');
     if (authKind === 'basic' && req.headers['x-c2c-request'] !== '1') throw new HttpError(403, 'missing X-C2C-Request header');
     log.info(`[audit] ${authKind} ${ip} ${method} ${pathname}`);
 

@@ -301,7 +301,7 @@ async function refreshInputs() {
     // Input set changed (added/removed/edited elsewhere): reload settings for the setup panels.
     if (names !== lastInputNames) {
       lastInputNames = names;
-      await admin.refresh();
+      if (isAdmin) await admin.refresh();
     }
     lastInputs = inputs;
     removeStaleCards(new Set(inputs.map((i) => i.name)));
@@ -368,7 +368,25 @@ function tickClock() {
   $('#clock').textContent = new Date().toLocaleTimeString();
 }
 
+let isAdmin = true;
+
+// Who am I? Operators get the admin-only controls hidden (CSS: [data-admin]); the server enforces it either way.
+async function loadIdentity() {
+  try {
+    const me = await api('/api/me');
+    isAdmin = me.role === 'admin';
+    document.body.dataset.role = me.role;
+    const badge = $('#who');
+    badge.textContent = `${me.user} · ${me.role}`;
+    badge.hidden = false;
+  } catch {
+    isAdmin = false;
+    document.body.dataset.role = 'operator';
+  }
+}
+
 async function boot() {
+  await loadIdentity();
   tickClock();
   setInterval(tickClock, 1000);
   try {

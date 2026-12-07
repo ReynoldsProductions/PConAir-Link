@@ -51,6 +51,8 @@ services:
       - PUBLIC_HOST=${PUBLIC_HOST:-}
       - RECORDINGS_SHARE=${RECORDINGS_SHARE:-}
       - TRUST_PROXY=${C2C_TRUST_PROXY:-}
+      # One-off lost-password recovery: see docs/SECURITY.md (Migration).
+      - RESET_ADMIN=${C2C_RESET_ADMIN:-}
       - RECORDINGS_DIR=/recordings
       - MEDIA_DIR=/media
       - TZ=${TZ:-UTC}

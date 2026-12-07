@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { startTestApp, AUTH, API_KEY, PASS } from './helpers.js';
 import { createThrottle } from '../src/throttle.js';
 import { loadConfig } from '../src/config.js';
+import { parseTrustedList } from '../src/proxy-trust.js';
 
 const lines = { info: [], error: [] };
 const log = { info: (m) => lines.info.push(m), error: (m) => lines.error.push(m) };
@@ -74,7 +75,7 @@ test('X-Forwarded-For is ignored unless TRUST_PROXY is set', async () => {
     await direct.close();
   }
 
-  const proxied = await mk({ trustProxy: true });
+  const proxied = await mk({ trustProxy: true, trustedProxies: parseTrustedList('127.0.0.1') });
   try {
     await proxied.get('/api/status', spoof(1));
     await proxied.get('/api/status', spoof(1)); // client .1 is locked out...

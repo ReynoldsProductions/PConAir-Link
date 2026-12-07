@@ -18,6 +18,7 @@
       <button id="start-all" type="button" class="rec-all">● Start all</button>
       <button id="stop-all" type="button" class="secondary">■ Stop all</button>
     </div>
+    <span id="who" class="pill pill-muted" hidden></span>
     <span id="conn" class="pill pill-muted">connecting…</span>
     <span id="clock" class="clock"></span>
   </header>
@@ -30,7 +31,7 @@
     <section>
       <div class="section-head">
         <h2>Inputs <small id="save-root"></small></h2>
-        <button id="add-input" type="button">+ Add input</button>
+        <button id="add-input" type="button" data-admin>+ Add input</button>
       </div>
       <div id="inputs" class="grid"></div>
       <p id="no-inputs" class="muted" hidden>No inputs yet — use “Add input” to create one, then point a camera at it.</p>
@@ -55,7 +56,7 @@
     <section>
       <div class="section-head">
         <h2>Pipelines</h2>
-        <button id="add-pipeline" type="button">+ New pipeline</button>
+        <button id="add-pipeline" type="button" data-admin>+ New pipeline</button>
       </div>
       <p id="pipelines-note" class="muted small" role="status"></p>
       <div id="pipelines" class="grid pipeline-grid"></div>
@@ -75,8 +76,8 @@
       <div class="muted small fmt"></div>
       <div class="pl-actions">
         <button type="button" class="pl-toggle">Start</button>
-        <button type="button" class="pl-edit secondary">Edit</button>
-        <button type="button" class="pl-delete danger">Delete</button>
+        <button type="button" class="pl-edit secondary" data-admin>Edit</button>
+        <button type="button" class="pl-delete danger" data-admin>Delete</button>
       </div>
       <dl class="meta sources"></dl>
       <div class="sw" hidden>
@@ -155,7 +156,7 @@
         <div class="rec-detail muted"></div>
         <button class="rec-btn" type="button">● Start recording</button>
       </div>
-      <details class="camera-setup">
+      <details class="camera-setup" data-admin>
         <summary>Camera setup</summary>
         <dl class="meta">
           <dt>URL</dt><dd class="cam-url"></dd>

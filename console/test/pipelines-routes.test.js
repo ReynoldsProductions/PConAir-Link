@@ -72,7 +72,7 @@ test('validation and lookup errors', async () => {
     await t.post('/api/pipelines', body());
     assert.equal((await j(t.put('/api/pipelines/main', { name: 'other' }))).status, 400);
     assert.equal((await j(t.post('/api/pipelines/main/bogus', {}))).status, 404);
-    assert.equal((await j(t.put('/api/pipelines/main/start', {}))).status, 404);
+    assert.equal((await j(t.put('/api/pipelines/main/start', {}))).status, 405);
     assert.equal((await j(t.get('/api/pipelines', { Authorization: 'Basic eDp4' }))).status, 401);
   } finally {
     await t.close();

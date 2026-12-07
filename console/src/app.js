@@ -3,8 +3,13 @@
 
 import { readFile } from 'node:fs/promises';
 import { join, extname } from 'node:path';
-import { authenticate } from './auth.js';
+import { createAuthenticator, parseBasic } from './auth.js';
+import { createTrustMatcher } from './proxy-trust.js';
 import { HttpError } from './recording.js';
+import { UserError } from './users.js';
+import { matchRoute, pathKnown, authorize, describe } from './access.js';
+import { createAdminRoutes } from './routes/admin.js';
+import { secretsOf } from './pipelines/views.js';
 import { InputConfigError, generatePassphrase } from './inputs-config.js';
 import { parsePreviewPath, proxyPreview } from './preview.js';
 import { createThrottle } from './throttle.js';
@@ -25,6 +30,8 @@ const SECURITY_HEADERS = {
   'Cache-Control': 'no-store',
 };
 
+const NO_AUDIT = Object.freeze({ record: async () => {}, read: async () => [] });
+
 function send(res, status, body, headers = {}) {
   res.writeHead(status, { ...SECURITY_HEADERS, ...headers });
   res.end(body);
@@ -35,7 +42,18 @@ const json = (res, status, payload) =>
 const ok = (res, data) => json(res, 200, { success: true, data, error: null });
 const fail = (res, status, error) => json(res, status, { success: false, data: null, error });
 
+// The parsed body is remembered per request so the audit trail can read what a route consumed.
+const bodies = new WeakMap();
+const bodyOf = (req) => bodies.get(req);
+
 async function readJson(req) {
+  if (bodies.has(req)) return bodies.get(req);
+  const body = await parseJson(req);
+  bodies.set(req, body);
+  return body;
+}
+
+async function parseJson(req) {
   let size = 0;
   const chunks = [];
   for await (const chunk of req) {
@@ -63,16 +81,20 @@ const cameraSettings = (input, host) => ({
 });
 
 // Client address for throttling/audit. X-Forwarded-For is honoured (rightmost entry, i.e. the one
-// our own reverse proxy appended) only when TRUST_PROXY is set; otherwise anyone could spoof it.
-function clientIp(req, trustProxy) {
-  if (trustProxy) {
+// our own reverse proxy appended) only when the socket peer is a trusted proxy (TRUST_PROXY plus
+// C2C_TRUSTED_PROXIES); a client hitting the console directly can't spoof its address or the scheme.
+function clientIp(req, fromTrustedProxy) {
+  if (fromTrustedProxy) {
     const last = String(req.headers['x-forwarded-for'] ?? '').split(',').pop().trim();
     if (last) return last;
   }
   return req.socket?.remoteAddress || 'unknown';
 }
 
-export function createApp({ config, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle(), pipelines, egressClient, switcher, presets, capabilities, media, uploadLimiter }) {
+export function createApp({ config, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle(), pipelines, egressClient, switcher, presets, capabilities, media, uploadLimiter, users, audit = NO_AUDIT, authenticator, control = createThrottle({ maxFails: 120, windowMs: 60_000, lockMs: 20_000 }), userThrottle = createThrottle({ maxFails: 20, windowMs: 10 * 60_000, lockMs: 5 * 60_000 }), trust = config.trustProxy ? createTrustMatcher(config.trustedProxies ?? [], { log }) : null }) {
+  const viaTrustedProxy = (req) => Boolean(trust?.isTrusted(req.socket?.remoteAddress));
+  const authenticate = authenticator ?? createAuthenticator({ config, users });
+  const adminRoutes = createAdminRoutes({ users, audit });
   const mediaRoutes = media ? createMediaRoutes({ media, pipelines, limiter: uploadLimiter, log }) : null;
   const pipelineRoutes = pipelines ? createPipelinesRoutes({ config, pipelines, recording, egressClient, switcher, presets, capabilities, log }) : null;
 
@@ -170,18 +192,84 @@ export function createApp({ config, recording, inputs, state, listRecordings, pu
     return ok(res, { inputs: inputs.list() });
   }
 
-  async function routeApi(req, res, url, authKind, ip) {
+  const snapshot = (route, match, req, principal) => {
+    const raw = route.snap === 'self' ? principal.user : (route.nameFromBody ? bodyOf(req)?.name : match[1] && decodeURIComponent(match[1]));
+    if (typeof raw !== 'string') return { value: null, secrets: [] };
+    if (route.snap === 'pipeline') {
+      const p = pipelines?.find(raw) ?? null;
+      const brief = p && ['pipeline.power', 'pipeline.output'].includes(route.id);
+      return { value: brief ? { enabled: p.enabled, outputs: Object.fromEntries(Object.entries(p.outputs ?? {}).map(([k, o]) => [k, { enabled: o.enabled }])) } : p, secrets: p ? secretsOf(p) : [] };
+    }
+    if (route.snap === 'input') {
+      const i = inputs.find(raw);
+      return { value: i ?? null, secrets: i?.passphrase ? [i.passphrase] : [] };
+    }
+    return { value: users.view(raw), secrets: [] };
+  };
+
+  // Writes one audit line per mutating request: who, what, which target, status, and before/after for config.
+  async function audited(route, match, req, res, principal, ip, run) {
+    const before = route.snap ? snapshot(route, match, req, principal) : null;
+    let status = 200;
+    try {
+      await run();
+      status = res.statusCode;
+    } catch (err) {
+      status = err.status ?? (err instanceof InputConfigError ? 400 : 500);
+      throw err;
+    } finally {
+      const d = describe(route, match, bodyOf(req) ?? {});
+      const after = route.snap ? snapshot(route, match, req, principal) : null;
+      await audit.record({
+        actor: principal.user, role: principal.role, via: principal.kind, ip, action: d.action, target: d.target,
+        outcome: status < 400 ? 'ok' : (status === 403 || status === 401 ? 'denied' : 'error'), status,
+        ...(d.detail && Object.keys(d.detail).length ? { detail: d.detail } : {}),
+        ...(route.snap ? { before: before.value, after: after.value } : {}),
+      }, { secrets: [...(before?.secrets ?? []), ...(after?.secrets ?? [])] });
+    }
+  }
+
+  // Every /api route is authorized here, from the table in access.js (default deny).
+  async function gate(req, pathname, principal, ip) {
+    const hit = matchRoute(req.method, pathname);
+    if (!hit) throw new HttpError(pathKnown(pathname) ? 405 : 404, pathKnown(pathname) ? 'method not allowed' : 'not found');
+    const verdict = authorize(principal, hit.route);
+    if (!verdict.ok) {
+      await audit.record({ actor: principal.user, role: principal.role, via: principal.kind, ip, action: 'access.denied', target: pathname, outcome: 'denied', status: verdict.status, detail: { method: req.method, needs: hit.route.role } });
+      throw new HttpError(verdict.status, verdict.error);
+    }
+    if (req.method !== 'GET') {
+      // CSRF guard for ambient Basic credentials; Bearer clients are exempt.
+      if (principal.kind === 'basic' && req.headers['x-c2c-request'] !== '1') throw new HttpError(403, 'missing X-C2C-Request header');
+      const key = `${principal.kind}:${principal.user}`;
+      const wait = control.retryAfter(key);
+      if (wait) throw Object.assign(new HttpError(429, 'too many control requests - slow down'), { retryAfter: wait });
+      control.fail(key);
+    }
+    return hit;
+  }
+
+  async function routeApi(req, res, url, principal, ip) {
     const { pathname } = url;
-    // The API key exists for Companion (status + record control). It must not read or change the
-    // input registry: that API returns every camera's SRT passphrase.
-    if (authKind === 'bearer' && pathname.startsWith('/api/config/')) throw new HttpError(403, 'API key cannot access /api/config');
+    const hit = await gate(req, pathname, principal, ip);
+    if (req.method === 'GET') return dispatchApi(req, res, url, principal, ip, hit);
+    return audited(hit.route, hit.match, req, res, principal, ip, () => dispatchApi(req, res, url, principal, ip, hit));
+  }
+
+  async function dispatchApi(req, res, url, principal, ip, hit) {
+    const { pathname } = url;
+    const authKind = principal.kind;
+    if (adminRoutes.handles(hit.route)) {
+      const r = await adminRoutes.handle({ req, url, principal, route: hit.route, match: hit.match, readJson });
+      return json(res, r.status, { success: true, data: r.data, error: null });
+    }
     if (mediaRoutes?.matches(pathname)) {
       const r = await mediaRoutes.handle({ req, url, authKind, ip });
       if (r.raw) return send(res, r.raw.status, r.raw.body, { 'Content-Type': r.raw.type, ...r.raw.headers });
       return json(res, r.status, { success: true, data: r.data, error: null });
     }
     if (pipelineRoutes?.matches(pathname)) {
-      const r = await pipelineRoutes.handle({ req, pathname, authKind, ip, readJson });
+      const r = await pipelineRoutes.handle({ req, pathname, authKind, ip, readJson, actor: principal.user });
       return json(res, r.status, { success: true, data: r.data, error: null });
     }
     if (req.method === 'GET') {
@@ -193,11 +281,6 @@ export function createApp({ config, recording, inputs, state, listRecordings, pu
       throw new HttpError(404, 'not found');
     }
     if (req.method !== 'POST') throw new HttpError(405, 'method not allowed');
-
-    // CSRF guard for cookie-less Basic auth in browsers: a custom header can't be sent cross-site
-    // without a CORS preflight, which this server never approves. Bearer (API key) clients are
-    // not ambient-credential based, so they're exempt.
-    if (authKind === 'basic' && req.headers['x-c2c-request'] !== '1') throw new HttpError(403, 'missing X-C2C-Request header');
 
     log.info(`[audit] ${authKind} ${ip} ${req.method} ${pathname}`);
 
@@ -229,25 +312,32 @@ export function createApp({ config, recording, inputs, state, listRecordings, pu
 
     if (pathname === '/healthz') return ok(res, { status: 'ok' });
 
-    const ip = clientIp(req, config.trustProxy);
-    const wait = throttle.retryAfter(ip);
+    const ip = clientIp(req, viaTrustedProxy(req));
+    // Two limits: per client address, and per account name (a guess spread over many addresses still trips it).
+    const userKey = `user:${(parseBasic(req.headers.authorization)?.user ?? '').toLowerCase().slice(0, 64)}`;
+    const wait = Math.max(throttle.retryAfter(ip), userKey === 'user:' ? 0 : userThrottle.retryAfter(userKey));
     if (wait) return send(res, 429, 'too many failed logins — try again later', { 'Retry-After': String(wait) });
 
-    const authKind = authenticate(req.headers, config);
-    if (!authKind) {
+    const principal = await authenticate(req.headers);
+    if (!principal || principal.rejected) {
       // A request with no credentials is just the browser's first visit; only wrong credentials count.
-      if (req.headers.authorization) {
-        const locked = throttle.fail(ip);
+      if (principal?.rejected) {
+        const byIp = throttle.fail(ip);
+        const byUser = userKey !== 'user:' && userThrottle.fail(userKey);
+        const locked = byIp || byUser;
         log.error(`[auth] failed login from ${ip}${locked ? ' — locked out' : ''}`);
+        await audit.record({ actor: principal.user || '(none)', via: 'basic', ip, action: locked ? 'login.lockout' : 'login.failure', outcome: 'denied', status: 401 });
       }
       return send(res, 401, 'authentication required', { 'WWW-Authenticate': 'Basic realm="c2c-console", charset="UTF-8"' });
     }
     throttle.succeed(ip);
+    userThrottle.succeed(userKey);
+    const authKind = principal.kind;
 
     if (authKind === 'sync') return syncRoute(req, res, pathname, ip);
     if (pathname === '/api/relay/inputs') throw new HttpError(403, 'only the relay sync token may read the relay input list');
 
-    if (pathname.startsWith('/api/')) return routeApi(req, res, url, authKind, ip);
+    if (pathname.startsWith('/api/')) return routeApi(req, res, url, principal, ip);
 
     const preview = req.method === 'GET' && config.omePreviewUrl ? parsePreviewPath(pathname, config.omeApp ?? 'app') : null;
     if (preview) {
@@ -270,6 +360,7 @@ export function createApp({ config, recording, inputs, state, listRecordings, pu
         return fail(res, err.status, err.message);
       }
       if (err instanceof InputConfigError) return fail(res, 400, err.message);
+      if (err instanceof UserError) return fail(res, err.status, err.message);
       log.error(`[http] ${req.method} ${req.url} failed: ${err.stack ?? err.message}`);
       if (!res.headersSent) fail(res, err.status && err.status < 500 ? err.status : 502, 'request failed — see console logs');
     }
