@@ -3,7 +3,7 @@
 
 import { access, readdir } from 'node:fs/promises';
 import { dirname, basename, join } from 'node:path';
-import { summarizeInput, activeRecordFor, newRecordId } from './inputs.js';
+import { summarizeInput, activeRecordFor, newRecordId, ACTIVE_RECORD_STATES } from './inputs.js';
 import { sanitizeName, buildRecordingPaths, previewFileName, takeKey, targetKey, parseSegmentPath, RECORD_KINDS } from './naming.js';
 import { programStreamName, parseSourceRef, ContractError } from './pipelines/contract.js';
 
@@ -293,7 +293,10 @@ export function createRecordingService({ config, ome, state, inputs, pipelines =
     return state.update({ shoot, clearedAt: clock().toISOString() });
   }
 
+  // OME output paths of every running record (inputs and programs). Throws when OME can't be asked.
+  const activeTakes = async () => (await ome.listRecords()).filter((r) => ACTIVE_RECORD_STATES.has(r?.state) && r.outputFilePath).map((r) => r.outputFilePath);
+
   const isRecording = async (name) => Boolean(activeRecordFor(inputRecords(await ome.listRecords()), name));
 
-  return Object.freeze({ statuses, start, stop, toggle, startAll, stopAll, setClip, setNextTake, setShoot, isRecording, startRecording, stopRecording, recordingStatus, setRecordingClip, setRecordingNextTake });
+  return Object.freeze({ statuses, start, stop, toggle, startAll, stopAll, setClip, setNextTake, setShoot, isRecording, activeTakes, startRecording, stopRecording, recordingStatus, setRecordingClip, setRecordingNextTake });
 }

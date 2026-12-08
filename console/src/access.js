@@ -19,6 +19,11 @@ export const ROUTES = Object.freeze([
   { id: 'state', methods: GET, re: R('/api/state'), role: 'operator', key: true },
   // File download streams multi-GB bodies: operators and admins only, never the API key.
   { id: 'recordings.download', methods: GET, re: R('/api/recordings/download'), role: 'operator' },
+  // Deleting is admin only and never the API key. Delete moves to the trash; purge is the only call that erases.
+  { id: 'recordings.trash', methods: GET, re: R('/api/recordings/trash'), role: 'admin' },
+  { id: 'recordings.delete', methods: POST, re: R('/api/recordings/delete'), role: 'admin', action: 'recordings.delete', detail: true },
+  { id: 'recordings.restore', methods: POST, re: R('/api/recordings/trash/restore'), role: 'admin', action: 'recordings.restore', detail: true },
+  { id: 'recordings.purge', methods: POST, re: R('/api/recordings/trash/purge'), role: 'admin', action: 'recordings.purge', detail: true },
   { id: 'recordings.list', methods: GET, re: R('/api/recordings'), role: 'operator', key: true },
   { id: 'pipelines.list', methods: GET, re: R('/api/pipelines'), role: 'operator', key: true },
   { id: 'pipelines.formats', methods: GET, re: R('/api/pipelines/formats'), role: 'operator', key: true },

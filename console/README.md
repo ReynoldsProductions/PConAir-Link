@@ -37,7 +37,9 @@ No npm dependencies (Node built-ins only). hls.js 1.5.20 is vendored in `public/
 | `RELAY_STATUS_URL` | no | — | `http://c2c-relay:8090` |
 | `PUBLIC_HOST` | no | — | Host/IP cameras connect to (shown in "Camera setup") |
 | `RECORDINGS_SHARE` | no | — | Shown in the UI as where operators find files (e.g. an SMB URL) |
-| `RECORDINGS_DIR` | no | `/recordings` | OME FILE output, mounted read-only |
+| `RECORDINGS_DIR` | no | `/recordings` | OME FILE output, mounted read-only unless deleting is turned on |
+| `RECORDINGS_DELETE_ENABLED` | no | off | `1` lets admins delete recordings (to `<recordings>/.trash`). Needs a read-write mount and write access to OME's folders |
+| `TRASH_RETENTION_DAYS` | no | 30 | Days a deleted recording stays in the trash before it is removed automatically |
 | `TZ` | no | UTC | Local time used in file names |
 
 Relay: `INPUTS_FILE`, `RELAY_PORT_MIN/MAX`, `OME_SRT_HOST` (`ovenmediaengine`), `OME_SRT_PORT` (9999), `STATUS_PORT` (8090),
@@ -62,6 +64,10 @@ After 8 failed logins from one address in 10 minutes, that address gets 429 for 
 | POST | `/api/config/inputs/:name/regenerate-passphrase`, `…/delete` | |
 | POST | `/api/shoot` | `{ shoot }`. Refused while recording. Clears the list |
 | GET | `/api/recordings/download?path=<path from the list>` | Streams the file (`attachment`, single `Range` supported for resume). Operator or admin login only, **not** the API key. Refuses paths outside the recordings dir, symlinks that leave it, hidden folders, `tmp_` partials and non-video types. At most 4 at once (503 beyond). Audited as `recordings.download` |
+| POST | `/api/recordings/delete` | Admin only (not the API key). `{ path }`: moves the file and sidecar to `<recordings>/.trash/<id>/`. 403 while `RECORDINGS_DELETE_ENABLED` is off; 409 if the take is still recording or a replay clip is being cut from it; fails closed (502) when OME can't be asked |
+| GET | `/api/recordings/trash` | Admin only. `{ enabled, retentionDays, items: [{ id, path, deletedAt, deletedBy, sizeBytes, expiresAt }] }` |
+| POST | `/api/recordings/trash/restore` | Admin only. `{ id }`: back to the original path (409 if that path is taken) |
+| POST | `/api/recordings/trash/purge` | Admin only. `{ id }` erases one item, `{ all: true }` empties the trash; anything else is 400. The only call that erases data. Items also expire after `TRASH_RETENTION_DAYS` |
 | POST | `/api/recordings/clear` | hide entries (files are never deleted) |
 | POST | `/api/inputs/:name/clip` | `{ clip }` |
 | POST | `/api/inputs/:name/take` | `{ next }`: next take number |

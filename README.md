@@ -54,7 +54,7 @@ docker compose up -d --build
   `2026-11-24_Promo/cam1/interview_T003_2026-11-24_17-06-41_s0.ts`. Metadata goes in a sidecar `.xml`. Existing files are never overwritten. If the stream is re-published mid-take (camera reconnect, switcher restart) OME keeps the take open and starts a new file, so the take becomes `..._s0.ts`, `..._s1.ts`, ...; the status shows the segment count and record/stop lists every file.
 - **Signal health**: live / stalled / none, codec, resolution, fps and bitrate per input, plus relay connection state.
 - **Low-latency HLS preview** in the browser, behind the console login.
-- **Recordings list** with a **Download** link per finished file (HTTP, resumable, operator/admin login) and "clear between shoots" (hides only; files are never deleted).
+- **Recordings list** with a **Download** link per finished file (HTTP, resumable, operator/admin login) and "clear between shoots" (hides only). Optional admin **delete to trash** (off by default): second-click delete, restore, manual purge, automatic purge after 30 days. See [docs/OPERATIONS.md](docs/OPERATIONS.md).
 
 ### Program / preview workflow (pipelines)
 
@@ -84,6 +84,13 @@ Stills and loops for placeholders, pure-playback events and mid-stream ads (admi
 - **Playback**: there is no dedicated playback UI yet (no player or transport controls for clips; the Media page shows poster-frame thumbnails and the replay panel scrubs still frames). For now a ready clip plays only by being added to a pipeline under **Extra sources**, where it is a looping file source in the switcher: preview it on PVW, then take it. Live LL-HLS confidence monitoring is available for inputs and programs.
 
 ![Media library: the trimmed replay clip next to an uploaded loop, both ready](docs/screenshots/media-library.png)
+
+### Download and delete recordings
+
+Each finished recording has a **Download** link (HTTP, resumable). Admins can also turn on **delete to trash** (`C2C_RECORDINGS_DELETE=1`, off by default; see [docs/OPERATIONS.md](docs/OPERATIONS.md) for the mount and permission changes it needs). Delete takes a second click and only moves the file to a trash folder; the trash can be restored from, emptied by hand, and is purged automatically after 30 days.
+
+![Recordings list: Download link per file, second-click Delete](docs/screenshots/recordings-delete-armed.png)
+![Trash: restore, delete now, empty trash, auto-removal date](docs/screenshots/recordings-trash.png)
 
 ### Also
 
