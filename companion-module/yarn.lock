@@ -672,9 +672,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"companion-module-c2c-console@workspace:.":
+"companion-module-pcl-console@workspace:.":
   version: 0.0.0-use.local
-  resolution: "companion-module-c2c-console@workspace:."
+  resolution: "companion-module-pcl-console@workspace:."
   dependencies:
     "@companion-module/base": "npm:~2.2.2"
     "@companion-module/tools": "npm:^3.2.1"

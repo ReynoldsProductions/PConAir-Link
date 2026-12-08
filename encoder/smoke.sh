@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# c2c-encoder smoke test. Run inside the image:
-#   docker run --rm --gpus all --entrypoint smoke.sh c2c-encoder:legacy
-#   docker run --rm --entrypoint smoke.sh c2c-encoder:legacy --software-only     # CI, no GPU
+# pcl-encoder smoke test. Run inside the image:
+#   docker run --rm --gpus all --entrypoint smoke.sh pcl-encoder:legacy
+#   docker run --rm --entrypoint smoke.sh pcl-encoder:legacy --software-only     # CI, no GPU
 # Exit code is nonzero if any check fails. Prints a PASS/FAIL summary at the end.
 set -u
 
@@ -35,7 +35,7 @@ listed() { # listed <ffmpeg-list-flag> <regex>
 
 src() { echo "-f lavfi -i testsrc2=size=$1:rate=$FPS -frames:v $FRAMES"; }
 
-echo "== c2c-encoder smoke =="
+echo "== pcl-encoder smoke =="
 [ -r /opt/ff/BUILDINFO ] && cat /opt/ff/BUILDINFO
 ${FFMPEG:-ffmpeg} -hide_banner -version | head -n 1
 

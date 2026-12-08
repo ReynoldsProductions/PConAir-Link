@@ -1,5 +1,5 @@
 // Shared contract for pipelines: names, source references, protocols, and the state vocabularies
-// used by the console, c2c-egress, c2c-switcher and the Companion module. Pure, no I/O.
+// used by the console, pcl-egress, pcl-switcher and the Companion module. Pure, no I/O.
 // See docs/PIPELINES_API.md for the file format and HTTP shapes built on these.
 
 export const PIPELINE_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,23}$/;
@@ -26,11 +26,11 @@ export const PROTOCOLS = Object.freeze({
   'hls-push': Object.freeze(['https:', 'http:']),
 });
 
-// Output slot lifecycle, reported by c2c-egress.
+// Output slot lifecycle, reported by pcl-egress.
 export const SLOT_STATES = Object.freeze(['off', 'starting', 'live', 'retrying', 'error', 'source-missing']);
-// What is on air, reported by c2c-switcher (passthrough pipelines report PRIMARY or OFF).
+// What is on air, reported by pcl-switcher (passthrough pipelines report PRIMARY or OFF).
 export const ON_AIR_ROLES = Object.freeze(['OFF', 'PRIMARY', 'BACKUP', 'PLACEHOLDER', 'MANUAL']);
-// Pipeline lifecycle, reported by c2c-switcher / c2c-egress.
+// Pipeline lifecycle, reported by pcl-switcher / pcl-egress.
 export const PIPELINE_STATES = Object.freeze(['stopped', 'starting', 'on-air', 'stopping', 'error']);
 
 export class ContractError extends Error {}

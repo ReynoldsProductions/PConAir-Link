@@ -7,7 +7,7 @@ import { createAudit, maskDeep, scrub } from '../src/audit.js';
 import { createFailoverWatcher } from '../src/audit-watch.js';
 
 const quiet = { info() {}, error() {} };
-const dirOf = () => mkdtemp(join(tmpdir(), 'c2c-audit-'));
+const dirOf = () => mkdtemp(join(tmpdir(), 'pcl-audit-'));
 let tick = 0;
 const clock = () => new Date(Date.UTC(2026, 0, 1, 0, 0, tick++));
 

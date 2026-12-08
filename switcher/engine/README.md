@@ -1,6 +1,6 @@
-# c2c-switcher media engine
+# pcl-switcher media engine
 
-Production engine of `c2c-switcher` (one process per encode pipeline, spawned by the Node controller in
+Production engine of `pcl-switcher` (one process per encode pipeline, spawned by the Node controller in
 `../src/`). Started from spike 0.2b (`docs/findings/0.2b.md`); the production changes (heartbeat with frame
 times, frame-accurate cut with audio ramp, caps-based H.264/HEVC decode, SRT ACK output watch, Unix-socket
 control, built-in slate/bars/black) are described in [`../README.md`](../README.md#engine-enginesrc).

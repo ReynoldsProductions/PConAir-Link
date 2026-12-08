@@ -60,14 +60,14 @@
 			</SRT>
 		</Providers>
 		<Publishers>
-			<!-- LL-HLS for the c2c-console confidence preview (passthrough, no transcode).
+			<!-- LL-HLS for the pcl-console confidence preview (passthrough, no transcode).
 			     Port is NOT published to the host: the console proxies it behind its login.
 			     RTMP/WebRTC/HLSv3 remain disabled. -->
 			<LLHLS>
 				<Port>3333</Port>
 				<WorkerCount>1</WorkerCount>
 			</LLHLS>
-			<!-- SRT publisher: the tap that c2c-egress and c2c-switcher read from (docs/findings/0.1.md).
+			<!-- SRT publisher: the tap that pcl-egress and pcl-switcher read from (docs/findings/0.1.md).
 			     Consumers connect with streamid=default/app/<stream>. Internal docker network only:
 			     never publish this port to the host. -->
 			<SRT>
@@ -124,7 +124,7 @@
 						</OutputProfile>
 					</OutputProfiles>
 					<Providers>
-						<!-- Not camera-facing: fed only by c2c-relay over the internal network. -->
+						<!-- Not camera-facing: fed only by pcl-relay over the internal network. -->
 						<SRT />
 					</Providers>
 					<Publishers>

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Host-side wrapper: starts a local mediamtx RTMPS sink (self-signed cert) and runs smoke.sh in the image.
 #   encoder/run-smoke.sh [image] [--software-only]
-#   encoder/run-smoke.sh c2c-encoder:legacy              # GPU host: adds --gpus all
-#   encoder/run-smoke.sh c2c-encoder:legacy --software-only
+#   encoder/run-smoke.sh pcl-encoder:legacy              # GPU host: adds --gpus all
+#   encoder/run-smoke.sh pcl-encoder:legacy --software-only
 set -eu
-IMAGE="${1:-c2c-encoder:legacy}"
+IMAGE="${1:-pcl-encoder:legacy}"
 MODE="${2:-}"
 MTX_IMAGE="${MTX_IMAGE:-bluenviron/mediamtx:1.21.3}"
 NAME="smoke-$$"

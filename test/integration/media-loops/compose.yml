@@ -31,7 +31,7 @@ services:
   console:
     build:
       context: ../../../console
-    image: ${INT_PROJECT:-wt-3a}-c2c-console:itest
+    image: ${INT_PROJECT:-wt-3a}-pcl-console:itest
     environment:
       - CONSOLE_PASSWORD=TESTKEY-console-password-01
       - OME_API_URL=http://ome:8081
@@ -56,7 +56,7 @@ services:
     build:
       context: ../../..
       dockerfile: switcher/Dockerfile
-    image: ${INT_PROJECT:-wt-3a}-c2c-switcher:itest
+    image: ${INT_PROJECT:-wt-3a}-pcl-switcher:itest
     environment:
       - PIPELINES_FILE=/data/pipelines.json
       - MEDIA_DIR=/media

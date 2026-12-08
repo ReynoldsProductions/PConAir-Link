@@ -147,7 +147,7 @@ test('every route, every caller: lands on the declared role', async () => {
     for (const route of ROUTES) {
       const [method, path, body] = SAMPLES[route.id];
       for (const [who, auth] of Object.entries(CALLERS)) {
-        const headers = { 'X-C2C-Request': '1', 'Content-Type': 'application/json', ...(auth ? { Authorization: auth } : {}) };
+        const headers = { 'X-PCL-Request': '1', 'Content-Type': 'application/json', ...(auth ? { Authorization: auth } : {}) };
         const res = await fetch(t.base + path, { method, headers, body: method === 'GET' || method === 'DELETE' || body === undefined ? undefined : JSON.stringify(body) });
         const text = await res.text();
         const allowed = who === 'admin' || (route.role === 'operator' && (who === 'operator' || (who === 'apikey' && route.key)));
@@ -166,7 +166,7 @@ test('an /api path with no table entry is refused for everyone, even admin', asy
   const t = await startTestApp();
   try {
     for (const [method, path] of [['GET', '/api/secret-new-route'], ['POST', '/api/inputs/cam1/new-action'], ['GET', '/api/users/ghost'], ['PATCH', '/api/pipelines']]) {
-      const res = await fetch(t.base + path, { method, headers: { Authorization: AUTH, 'X-C2C-Request': '1' } });
+      const res = await fetch(t.base + path, { method, headers: { Authorization: AUTH, 'X-PCL-Request': '1' } });
       assert.ok([404, 405].includes(res.status), `${method} ${path} -> ${res.status}`);
     }
   } finally {

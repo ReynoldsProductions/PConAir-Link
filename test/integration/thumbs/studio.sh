@@ -1,6 +1,6 @@
 #!/bin/sh
 # Synthetic NVENC studio for the thumbnails rig: testsrc2/testsrc 1080p59.94 (moving clock and counter; the encoder image has no drawtext), H.264 on
-# the GPU (c2c-encoder image), GOP = GOP frames (default 120 = 2 s), published into OME over SRT like c2c-relay.
+# the GPU (pcl-encoder image), GOP = GOP frames (default 120 = 2 s), published into OME over SRT like pcl-relay.
 # Env: OME_HOST, PATTERN, STREAM, PASS, GOP, SIZE, RATE.
 set -eu
 SIZE=${SIZE:-1920x1080}

@@ -14,9 +14,9 @@ const quiet = { info() {}, error() {} };
 const basic = (u, p) => `Basic ${Buffer.from(`${u}:${p}`).toString('base64')}`;
 
 test('parse: IPs, CIDRs and host names; bad entries are rejected', () => {
-  assert.deepEqual(parseTrustedList('10.0.0.1, 192.168.0.0/16 ,c2c-proxy,::1,fd00::/8').map((e) => e.kind), ['ip', 'cidr', 'host', 'ip', 'cidr']);
+  assert.deepEqual(parseTrustedList('10.0.0.1, 192.168.0.0/16 ,pcl-proxy,::1,fd00::/8').map((e) => e.kind), ['ip', 'cidr', 'host', 'ip', 'cidr']);
   assert.deepEqual(parseTrustedList(''), []);
-  for (const bad of ['10.0.0.1/33', 'bad host', '10.0.0.0/x', 'a/b', '::1/129']) assert.throws(() => parseTrustedList(bad), /invalid C2C_TRUSTED_PROXIES/);
+  for (const bad of ['10.0.0.1/33', 'bad host', '10.0.0.0/x', 'a/b', '::1/129']) assert.throws(() => parseTrustedList(bad), /invalid PCL_TRUSTED_PROXIES/);
 });
 
 test('matcher: exact, CIDR, IPv4-mapped IPv6, unknown and malformed peers', () => {
@@ -30,7 +30,7 @@ test('matcher: host names resolve at start and are refreshed; failures are logge
   const errors = [];
   let tick;
   const stops = [];
-  const m = createTrustMatcher(parseTrustedList('c2c-proxy,missing'), {
+  const m = createTrustMatcher(parseTrustedList('pcl-proxy,missing'), {
     lookup: async (host) => { if (host === 'missing') throw Object.assign(new Error('x'), { code: 'ENOTFOUND' }); return answer; },
     log: { error: (e) => errors.push(e) },
     setIntervalImpl: (fn) => { tick = fn; return { unref() {} }; },
@@ -51,11 +51,11 @@ test('matcher: host names resolve at start and are refreshed; failures are logge
   assert.equal(stops.length, 1);
 });
 
-test('config: C2C_TRUSTED_PROXIES is parsed and validated', () => {
+test('config: PCL_TRUSTED_PROXIES is parsed and validated', () => {
   const env = { CONSOLE_PASSWORD: PASS, OME_API_URL: 'http://ome:8081', OME_ACCESS_TOKEN: 't' };
   assert.deepEqual(loadConfig(env).trustedProxies, []);
-  assert.equal(loadConfig({ ...env, C2C_TRUSTED_PROXIES: 'c2c-proxy,10.0.0.0/8' }).trustedProxies.length, 2);
-  assert.throws(() => loadConfig({ ...env, C2C_TRUSTED_PROXIES: '1.2.3.4/99' }), ConfigError);
+  assert.equal(loadConfig({ ...env, PCL_TRUSTED_PROXIES: 'pcl-proxy,10.0.0.0/8' }).trustedProxies.length, 2);
+  assert.throws(() => loadConfig({ ...env, PCL_TRUSTED_PROXIES: '1.2.3.4/99' }), ConfigError);
 });
 
 test('non-proxy socket: spoofed X-Forwarded-For is ignored, so rotating it cannot dodge the lockout', async () => {
@@ -119,7 +119,7 @@ test('per-account lockout: guesses from many addresses against one user are slow
 });
 
 test('upgrade: a short existing console password still seeds the admin (with a warning)', async () => {
-  const path = join(await mkdtemp(join(tmpdir(), 'c2c-short-')), 'users.json');
+  const path = join(await mkdtemp(join(tmpdir(), 'pcl-short-')), 'users.json');
   const errors = [];
   const s = createUsersStore(path, { log: { info() {}, error: (m) => errors.push(m) } });
   await s.load();
@@ -130,7 +130,7 @@ test('upgrade: a short existing console password still seeds the admin (with a w
   await assert.rejects(() => s.setPassword('engineer', 'short-pw'), /at least 12/);
   assert.equal(await s.ensureAdmin({ name: 'engineer', password: 'another-short', reset: true }), 'reset');
   await assert.rejects(() => createUsersStore(path, { log: quiet }).create({ name: 'x', password: 'short', role: 'operator' }), /at least 12/);
-  const empty = createUsersStore(join(await mkdtemp(join(tmpdir(), 'c2c-short-')), 'u.json'), { log: quiet });
+  const empty = createUsersStore(join(await mkdtemp(join(tmpdir(), 'pcl-short-')), 'u.json'), { log: quiet });
   await empty.load();
   await assert.rejects(() => empty.ensureAdmin({ name: 'engineer', password: '' }), /at least 12/);
 });

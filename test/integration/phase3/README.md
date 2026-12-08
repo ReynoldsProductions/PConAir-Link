@@ -1,4 +1,4 @@
-# Phase 3 exit test and soak (c2c-switcher, lane 3B)
+# Phase 3 exit test and soak (pcl-switcher, lane 3B)
 
 Master control on the GPU path, in its own compose project, never the live stack.
 
@@ -11,7 +11,7 @@ KEEP=1 ...                                                      # leave the rig 
 node --test test/integration/unit/phase3.test.mjs                # unit tests of the pure helpers (no Docker)
 ```
 
-Needs Docker with the NVIDIA runtime (the studios encode with NVENC: `c2c-encoder:legacy`, built from `encoder/`
+Needs Docker with the NVIDIA runtime (the studios encode with NVENC: `pcl-encoder:legacy`, built from `encoder/`
 if missing), node ≥ 22 and nvidia-smi on the host. Exit test: project `wt-3b-p3`, ports 127.0.0.1:23381 (OME API),
 23391 (egress), 23392 (switcher). Soak: project `wt-3b-soak`, ports 23371–23373. Work files in
 `test/integration/.work/<project>/` (git-ignored): `results.json`, `monitor.json`, `continuity.json`,
@@ -24,7 +24,7 @@ if missing), node ≥ 22 and nvidia-smi on the host. Exit test: project `wt-3b-p
 | `ome` | OvenMediaEngine v0.21.0 with `../ome/Server.xml`; records `pgm-main` through its REST API |
 | `studio-a/b/c` | NVENC 1080p59.94 studios (testsrc2 / testsrc / smptehdbars + tone) → OME SRT :9999 (`../netimp/studio.sh`). C is not in the pipeline at start |
 | `switcher` | the image under test, built from this checkout; `/media/loop.mp4` generated at start |
-| `egress` | `c2c-egress`, `pgm-main` → `sink-rtmp` (mediamtx) |
+| `egress` | `pcl-egress`, `pgm-main` → `sink-rtmp` (mediamtx) |
 | `probe` | ffmpeg toolbox: generates the loop (H.264 high 1080p59.94, GOP 2 s, no B-frames, AAC 48 kHz stereo, faststart) and analyses the recording |
 
 Pipeline `main`: primary `input:studioa`, backup `input:studiob`, placeholder `slate` (built-in), extra

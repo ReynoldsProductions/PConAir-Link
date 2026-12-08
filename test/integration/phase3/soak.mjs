@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Phase 3 soak for c2c-switcher (lane 3B). Run via soak.sh (compose project wt-3b-soak, ports 23371-23373).
+// Phase 3 soak for pcl-switcher (lane 3B). Run via soak.sh (compose project wt-3b-soak, ports 23371-23373).
 //
 // SOAK_MINUTES (60) of random operator and failure actions every 10-40 s (SOAK_SEED makes a run repeatable):
 // kill / restart studios (on air and off air), hot cuts, preview + TAKE, loop cuts, emergency, add / remove

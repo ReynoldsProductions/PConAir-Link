@@ -219,7 +219,7 @@ test('toView hides every secret', () => {
 });
 
 async function withStore(fn, opts = {}) {
-  const dir = await mkdtemp(join(tmpdir(), 'c2c-pl-'));
+  const dir = await mkdtemp(join(tmpdir(), 'pcl-pl-'));
   try {
     const path = join(dir, 'pipelines.json');
     await fn(createPipelinesStore(path, { ...range, getInputs: () => inputs, log: quiet, ...opts }), path);

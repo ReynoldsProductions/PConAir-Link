@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Stand-in for the c2c-switcher Node controller (spike 0.2b). Drives the real pure failover state machine
+// Stand-in for the pcl-switcher Node controller (spike 0.2b). Drives the real pure failover state machine
 // (switcher/src/failover.js) from the engine's event stream and applies its `cut` effects to the engine.
 //
 //   node controller.mjs [--engine http://127.0.0.1:20580] [--source-events]

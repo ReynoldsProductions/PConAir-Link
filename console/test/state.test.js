@@ -8,7 +8,7 @@ import { createStateStore } from '../src/state.js';
 const quiet = { error() {} };
 
 test('defaults when no file, persists updates atomically, reloads', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'c2c-state-'));
+  const dir = await mkdtemp(join(tmpdir(), 'pcl-state-'));
   try {
     const path = join(dir, 'sub', 'state.json');
     const s = createStateStore(path, { log: quiet });
@@ -25,7 +25,7 @@ test('defaults when no file, persists updates atomically, reloads', async () => 
 });
 
 test('corrupt or wrongly-typed file falls back to defaults', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'c2c-state-'));
+  const dir = await mkdtemp(join(tmpdir(), 'pcl-state-'));
   try {
     const path = join(dir, 'state.json');
     await writeFile(path, '{not json');
@@ -38,7 +38,7 @@ test('corrupt or wrongly-typed file falls back to defaults', async () => {
 });
 
 test('functional updates are serialized: concurrent increments are not lost', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'c2c-state-'));
+  const dir = await mkdtemp(join(tmpdir(), 'pcl-state-'));
   try {
     const s = createStateStore(join(dir, 'state.json'), { log: quiet });
     await s.load();

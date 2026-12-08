@@ -1,5 +1,5 @@
 {
-  "name": "c2c-console",
+  "name": "pcl-console",
   "version": "0.3.0",
   "description": "PConAir Link engineer console: SRT input monitoring and record control over OvenMediaEngine",
   "private": true,

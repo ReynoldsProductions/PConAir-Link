@@ -1,18 +1,18 @@
 # PConAir Link: console + SRT relay
 
-(Component and image names keep the `c2c-` prefix: `c2c-console`, `c2c-relay`, `c2c-switcher`, `c2c-egress`.)
+(Component and image names use the `pcl-` prefix: `pcl-console`, `pcl-relay`, `pcl-switcher`, `pcl-egress`.)
 
 Engineer console for SRT camera recording, backed by OvenMediaEngine (OME). The same codebase
 builds two images:
 
 | Image | Dockerfile | Role |
 |---|---|---|
-| `c2c-console` | `Dockerfile` | Web UI + JSON API: input management, signal health, record start/stop, shoot/clip/take naming, LL-HLS preview proxy |
-| `c2c-relay` | `Dockerfile.relay` | One encrypted SRT **listener per input**, forwarding to OME by stream copy (for cameras that can't send an SRT stream ID, e.g. Sony FX2) |
+| `pcl-console` | `Dockerfile` | Web UI + JSON API: input management, signal health, record start/stop, shoot/clip/take naming, LL-HLS preview proxy |
+| `pcl-relay` | `Dockerfile.relay` | One encrypted SRT **listener per input**, forwarding to OME by stream copy (for cameras that can't send an SRT stream ID, e.g. Sony FX2) |
 
 ```
-camera --AES SRT (caller)--> c2c-relay :<port per input> --copy--> OME app/<input> --> FILE (.ts) / LL-HLS
-browser / Companion --> c2c-console :3020 --REST--> OME API
+camera --AES SRT (caller)--> pcl-relay :<port per input> --copy--> OME app/<input> --> FILE (.ts) / LL-HLS
+browser / Companion --> pcl-console :3020 --REST--> OME API
 ```
 
 No npm dependencies (Node built-ins only). hls.js 1.5.20 is vendored in `public/vendor/`.
@@ -32,11 +32,11 @@ No npm dependencies (Node built-ins only). hls.js 1.5.20 is vendored in `public/
 | `SYNC_ALLOWED_IPS` | no | any | Comma list of addresses the sync token may be used from |
 | `OME_API_URL`, `OME_ACCESS_TOKEN` | yes | — | OME REST API (`http://ovenmediaengine:8081`) + its `<AccessToken>` |
 | `OME_PREVIEW_URL` | no | — | OME LL-HLS base (`http://ovenmediaengine:3333`) to enable the preview |
-| `INPUTS_FILE` | no | `/data/inputs.json` | Input registry (shared read-only with `c2c-relay`). Mode 0600 |
+| `INPUTS_FILE` | no | `/data/inputs.json` | Input registry (shared read-only with `pcl-relay`). Mode 0600 |
 | `STATE_FILE` | no | `/data/state.json` | Shoot, clip names, take counters, list-cleared time |
 | `INPUTS` | no | — | First-run seed only, e.g. `cam1:8897` (passphrases are generated) |
 | `RELAY_PORT_MIN` / `RELAY_PORT_MAX` | no | 8897 / 8996 | Port range for inputs. Must match the relay's published range |
-| `RELAY_STATUS_URL` | no | — | `http://c2c-relay:8090` |
+| `RELAY_STATUS_URL` | no | — | `http://pcl-relay:8090` |
 | `PUBLIC_HOST` | no | — | Host/IP cameras connect to (shown in "Camera setup") |
 | `RECORDINGS_SHARE` | no | — | Shown in the UI as where operators find files (e.g. an SMB URL) |
 | `RECORDINGS_DIR` | no | `/recordings` | OME FILE output, mounted read-only unless deleting is turned on |
@@ -52,7 +52,7 @@ no video, e.g. a camera in a lift) otherwise holds the port for a minute or more
 ## API
 
 All responses use `{ success, data, error }`. Auth: HTTP Basic (browser) or `Authorization: Bearer <API_KEY>`.
-Basic-auth POSTs must send `X-C2C-Request: 1` (CSRF guard). Bearer clients are exempt, but the API key gets 403 on every `/api/config/*` route.
+Basic-auth POSTs must send `X-PCL-Request: 1` (CSRF guard). Bearer clients are exempt, but the API key gets 403 on every `/api/config/*` route.
 After 8 failed logins from one address in 10 minutes, that address gets 429 for 5 minutes.
 
 | Method | Path | |

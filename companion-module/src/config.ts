@@ -17,7 +17,7 @@ export function GetConfigFields(): SomeCompanionConfigField[] {
 			id: 'info',
 			label: 'PConAir Link',
 			value:
-				"Controls the PConAir Link console. The API key is the console's API_KEY setting (C2C_API_KEY in its .env).",
+				"Controls the PConAir Link console. The API key is the console's API_KEY setting (PCL_API_KEY in its .env).",
 			width: 12,
 		},
 		{ type: 'textinput', id: 'host', label: 'Console IP / host', width: 8, default: '' },

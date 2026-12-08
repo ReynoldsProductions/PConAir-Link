@@ -1,4 +1,4 @@
-// Pure ffmpeg argument builders for c2c-egress: one stream-copy process per output slot.
+// Pure ffmpeg argument builders for pcl-egress: one stream-copy process per output slot.
 // Nothing here logs or spawns. The args carry secrets (stream keys, passphrases) in argv, which is
 // visible only inside the egress container; slotSecrets() lists them for redact().
 

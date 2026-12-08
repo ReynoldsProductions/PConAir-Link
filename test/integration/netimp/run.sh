@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Network-impairment acceptance test for c2c-switcher (lane 3S). Own compose project, 127.0.0.1 ports 23100-23199,
+# Network-impairment acceptance test for pcl-switcher (lane 3S). Own compose project, 127.0.0.1 ports 23100-23199,
 # TEST-ONLY secrets. Never touches the live stack.
 #
 #   test/integration/netimp/run.sh                    # all stages, RTT 60 ms, studio SRT latency 200 ms
@@ -69,7 +69,7 @@ until ready; do (( $(now_ms) > end )) && { echo "FAIL rig never became ready: $(
 echo "== ready: PRIMARY on air, both studios healthy"
 
 # Monitors: engine status (inside the switcher container) and controller status (host).
-"${DC[@]}" exec -T -d switcher python3 /netimp/engpoll.py /tmp/c2c-switcher/main.sock /mon/engine.jsonl /mon/stop
+"${DC[@]}" exec -T -d switcher python3 /netimp/engpoll.py /tmp/pcl-switcher/main.sock /mon/engine.jsonl /mon/stop
 node -e '
   const fs = require("fs"); const [url, dir] = process.argv.slice(1); const out = fs.createWriteStream(`${dir}/ctl.jsonl`);
   (async () => { while (!fs.existsSync(`${dir}/stop`)) {

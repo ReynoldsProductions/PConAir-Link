@@ -2,7 +2,7 @@
 
     python3 tapmon.py <out-file> <srt-uri> <streamid> [<stream>...]
 
-Runs in the c2c-switcher image (same GStreamer/libsrt as the engine) but in its own process and container,
+Runs in the pcl-switcher image (same GStreamer/libsrt as the engine) but in its own process and container,
 so a stall seen here and in the engine at the same time is upstream of the engine (OME or the network);
 a stall seen only in the engine is inside the engine. Reconnects at once when the tap drops.
 Output lines: "<wall ms> <stream>" per access unit, "<wall ms> <stream> CONNECT|EOS|ERROR <detail>".

@@ -25,7 +25,7 @@ now_ms() { date +%s%3N; }
 js() {
   node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);const v=eval(process.argv[1]);console.log(v==null?"":typeof v==="object"?JSON.stringify(v):v)}catch{console.log("")}})' "$1"
 }
-api() { curl -s -u "$AUTH" -H 'X-C2C-Request: 1' -H 'content-type: application/json' "$@"; }
+api() { curl -s -u "$AUTH" -H 'X-PCL-Request: 1' -H 'content-type: application/json' "$@"; }
 swf() { curl -fs "$SW/status" | js "$1"; }
 wait_for() { local end=$(( $(now_ms) + $1 * 1000 )); shift; while (( $(now_ms) < end )); do "$@" && return 0; sleep 0.25; done; return 1; }
 cleanup() { if [[ ${KEEP:-0} == 1 ]]; then echo "KEEP=1: rig up, work dir $WORK"; else "${DC[@]}" down -v --remove-orphans >/dev/null 2>&1; fi; }
@@ -33,7 +33,7 @@ trap cleanup EXIT
 
 rm -rf "$WORK"; mkdir -p "$WORK"/{data,state,media,rec,clips}; chmod -R 777 "$WORK"
 "${DC[@]}" build console >"$WORK/build.log" 2>&1 || { tail -20 "$WORK/build.log"; exit 2; }
-IMG=$INT_PROJECT-c2c-console:itest
+IMG=$INT_PROJECT-pcl-console:itest
 ff() { docker run --rm --entrypoint ffmpeg -v "$WORK/clips:/clips" "$IMG" -v error -y "$@"; }
 if [[ -n ${CLIPS:-} ]]; then
   cp "$CLIPS"/* "$WORK/clips/"
@@ -49,7 +49,7 @@ wait_for 60 console_up
 check "console up" console_up
 
 echo "== upload"
-upload() { curl -s -u "$AUTH" -H 'X-C2C-Request: 1' -H 'content-type: application/octet-stream' --data-binary @"$1" "$CON/api/media?name=$(basename "$1")" | js 'j.data.name'; }
+upload() { curl -s -u "$AUTH" -H 'X-PCL-Request: 1' -H 'content-type: application/octet-stream' --data-binary @"$1" "$CON/api/media?name=$(basename "$1")" | js 'j.data.name'; }
 MOV=$(upload "$WORK/clips/prores.mov")
 MP4=$(upload "$WORK/clips/h264.mp4")
 check "uploads accepted ($MOV, $MP4)" bash -c '[[ -n $1 && -n $2 ]]' _ "$MOV" "$MP4"

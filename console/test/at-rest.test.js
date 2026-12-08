@@ -27,7 +27,7 @@ const pipe = () => ({
 });
 const hlsPipe = () => ({ name: 'web', mode: 'passthrough', sources: { primary: 'input:cam1' }, outputs: { primary: pipe().outputs.tertiary } });
 const addBoth = async (store) => { await store.add(pipe2()); await store.add(hlsPipe()); };
-const dirOf = () => mkdtemp(join(tmpdir(), 'c2c-rest-'));
+const dirOf = () => mkdtemp(join(tmpdir(), 'pcl-rest-'));
 const open = (path, box) => createPipelinesStore(path, { getInputs: () => [{ name: 'cam1' }], box, log: quiet, requireKey: () => false });
 
 test('box: round trip, random IV, tamper and wrong key detected, key formats', () => {
@@ -40,7 +40,7 @@ test('box: round trip, random IV, tamper and wrong key detected, key formats', (
   assert.throws(() => createSecretsBox(randomBytes(32).toString('base64')).decrypt(a), SecretsError);
   const raw = Buffer.from(a.slice(7), 'base64');
   raw[raw.length - 1] ^= 1;
-  assert.throws(() => box.decrypt(`enc:v1:${raw.toString('base64')}`), /wrong C2C_SECRETS_KEY or the file was modified/);
+  assert.throws(() => box.decrypt(`enc:v1:${raw.toString('base64')}`), /wrong PCL_SECRETS_KEY or the file was modified/);
   assert.equal(createSecretsBox(KEY2).decrypt(createSecretsBox(KEY2).encrypt('x')), 'x');
   assert.equal(parseKey(undefined), null);
   assert.equal(parseKey(''), null);
@@ -60,7 +60,7 @@ test('documents: encrypt/decrypt every secret shape; plaintext detection; idempo
   assert.deepEqual(decryptDocument(enc, box), doc);
   assert.equal(encryptDocument(doc, null), doc);
   assert.deepEqual(decryptDocument(doc, null), doc, 'plain files still read without a key');
-  assert.throws(() => decryptDocument(enc, null), /C2C_SECRETS_KEY is not set/);
+  assert.throws(() => decryptDocument(enc, null), /PCL_SECRETS_KEY is not set/);
   assert.deepEqual(encryptDocument({ other: 1 }, box), { other: 1 });
 });
 
@@ -107,8 +107,8 @@ test('store: encrypted file without the key, or with the wrong key, refuses to l
   const keyed = open(path, createSecretsBox(KEY));
   await keyed.load();
   await addBoth(keyed);
-  await assert.rejects(() => open(path).load(), (err) => /C2C_SECRETS_KEY is not set/.test(err.message) && !err.message.includes(SK));
-  await assert.rejects(() => open(path, createSecretsBox(KEY2)).load(), /wrong C2C_SECRETS_KEY/);
+  await assert.rejects(() => open(path).load(), (err) => /PCL_SECRETS_KEY is not set/.test(err.message) && !err.message.includes(SK));
+  await assert.rejects(() => open(path, createSecretsBox(KEY2)).load(), /wrong PCL_SECRETS_KEY/);
 });
 
 test('egress reader decrypts with the key and fails generically without it', async () => {
@@ -122,11 +122,11 @@ test('egress reader decrypts with the key and fails generically without it', asy
   await assert.rejects(() => createPipelinesFileReader(path, { box })(), /not valid JSON/);
 });
 
-test('config: C2C_SECRETS_KEY is validated at start-up', () => {
+test('config: PCL_SECRETS_KEY is validated at start-up', () => {
   const env = { CONSOLE_PASSWORD: 'a-long-password', OME_API_URL: 'http://ome:8081', OME_ACCESS_TOKEN: 't' };
   assert.equal(loadConfig(env).secretsKey, null);
-  assert.equal(loadConfig({ ...env, C2C_SECRETS_KEY: KEY }).secretsKey, KEY);
-  assert.throws(() => loadConfig({ ...env, C2C_SECRETS_KEY: 'nope' }), ConfigError);
+  assert.equal(loadConfig({ ...env, PCL_SECRETS_KEY: KEY }).secretsKey, KEY);
+  assert.throws(() => loadConfig({ ...env, PCL_SECRETS_KEY: 'nope' }), ConfigError);
   assert.equal(loadConfig({ ...env, AUDIT_KEEP: '3', AUDIT_MAX_BYTES: '1000' }).auditKeep, 3);
   assert.throws(() => loadConfig({ ...env, AUDIT_KEEP: '0' }), /AUDIT_KEEP/);
   assert.equal(loadConfig({ ...env, RESET_ADMIN: '1' }).resetAdmin, true);

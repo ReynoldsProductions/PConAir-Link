@@ -173,7 +173,7 @@ def _have_gst():
         return False
 
 
-@unittest.skipUnless(_have_gst(), "needs GStreamer (run in the c2c-switcher image, software encoder, no GPU)")
+@unittest.skipUnless(_have_gst(), "needs GStreamer (run in the pcl-switcher image, software encoder, no GPU)")
 class PlayOnceLiveTest(unittest.TestCase):
     """Real engine, software encoder: a 2 s clip with loop:false ends once and the program keeps producing."""
     PORT = 18080

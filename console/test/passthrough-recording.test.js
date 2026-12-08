@@ -8,7 +8,7 @@ import { createRecordingService } from '../src/recording.js';
 import { fakeOme, quietLog } from './helpers.js';
 
 async function setupPassthrough(source = 'input:cam1') {
-  const dir = await mkdtemp(join(tmpdir(), 'c2c-pt-'));
+  const dir = await mkdtemp(join(tmpdir(), 'pcl-pt-'));
   const state = createStateStore(join(dir, 'state.json'), { log: quietLog });
   await state.load();
   await state.update({ shoot: 'Day1' });

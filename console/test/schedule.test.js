@@ -7,7 +7,7 @@ const pipeBody = (over = {}) => ({
   outputs: { primary: { protocol: 'rtmps', url: 'rtmps://a.rtmps.youtube.com:443/live2', streamKey: 'TESTKEY-abcd1234wxyz', enabled: true } },
   ...over,
 });
-const OP = { Authorization: OP_AUTH, 'X-C2C-Request': '1', 'Content-Type': 'application/json' };
+const OP = { Authorization: OP_AUTH, 'X-PCL-Request': '1', 'Content-Type': 'application/json' };
 const BEARER = { Authorization: `Bearer ${API_KEY}`, 'Content-Type': 'application/json' };
 const GOOD = 'abcdef012345-ad.mp4';
 const cue = (over = {}) => ({ id: 'ad1', label: 'Ad', kind: 'cut', trigger: { type: 'manual' }, items: [{ source: 'media:' + GOOD }], ...over });

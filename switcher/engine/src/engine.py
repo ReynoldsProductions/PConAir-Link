@@ -1,6 +1,6 @@
-"""c2c-switcher media engine: one process per encode pipeline.
+"""pcl-switcher media engine: one process per encode pipeline.
 
-    python3 engine.py --config /run/c2c-switcher/<pipeline>.json [--encoder nvenc|software]
+    python3 engine.py --config /run/pcl-switcher/<pipeline>.json [--encoder nvenc|software]
 
 Media only. The Node controller (switcher/src/) owns pipelines.json, the failover state machine, admission
 control and persistence; it spawns this process, talks to it over a Unix socket (control.py) and judges source

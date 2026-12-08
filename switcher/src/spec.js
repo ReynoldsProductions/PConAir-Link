@@ -208,7 +208,7 @@ export function buildSpec(pipeline, opts = {}) {
   });
 }
 
-/** The OME publish output for a program stream (backhaul passphrase from env, like c2c-relay). */
+/** The OME publish output for a program stream (backhaul passphrase from env, like pcl-relay). */
 export function programOutput(stream, { host = 'ovenmediaengine', port = 9999, app = 'app', passphrase = '', latencyMs = 200 } = {}) {
   return {
     name: 'program',

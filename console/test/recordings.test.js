@@ -14,7 +14,7 @@ test('parseInfoXml extracts OME sidecar fields', () => {
 });
 
 test('listRecordings walks transaction dirs, newest first, tolerates missing sidecars', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'c2c-rec-'));
+  const dir = await mkdtemp(join(tmpdir(), 'pcl-rec-'));
   try {
     await mkdir(join(dir, 'tx1'));
     await mkdir(join(dir, 'tx2'));
@@ -40,7 +40,7 @@ test('listRecordings walks transaction dirs, newest first, tolerates missing sid
 });
 
 test('listRecordings errors clearly on unreadable dir', async () => {
-  await assert.rejects(listRecordings('/nonexistent-c2c'), /cannot read recordings dir/);
+  await assert.rejects(listRecordings('/nonexistent-pcl'), /cannot read recordings dir/);
 });
 
 test('parseInfoXml reads clip/shoot from JSON metadata and ignores junk', () => {

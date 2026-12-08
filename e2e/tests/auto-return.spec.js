@@ -5,7 +5,7 @@ test.describe.configure({ mode: 'serial' });
 
 const SW = `http://127.0.0.1:${Number(process.env.E2E_SWITCHER_PORT || Number(process.env.E2E_PORT || 20810) + 1)}`;
 const SHOTS = '../docs/findings/3G/';
-const CSRF = { 'X-C2C-Request': '1' };
+const CSRF = { 'X-PCL-Request': '1' };
 const ADMIN = { username: 'engineer', password: process.env.E2E_PASSWORD || 'e2e-password-123' };
 const OPERATOR = { username: 'ar-op', password: 'operator-e2e-pass-3' };
 

@@ -1,11 +1,11 @@
 import { test, expect } from '@playwright/test';
 
-// Schedule panel on master control (#/mc/<pipeline>) against the console with the fake c2c-switcher schedule
+// Schedule panel on master control (#/mc/<pipeline>) against the console with the fake pcl-switcher schedule
 // backend (support/stack.js): create a break, create a 2-clip playlist, run now, abort, delete.
 test.describe.configure({ mode: 'serial' });
 
 const SW = `http://127.0.0.1:${Number(process.env.E2E_SWITCHER_PORT || Number(process.env.E2E_PORT || 20810) + 1)}`;
-const CSRF = { 'X-C2C-Request': '1' };
+const CSRF = { 'X-PCL-Request': '1' };
 const ADMIN = { username: 'engineer', password: process.env.E2E_PASSWORD || 'e2e-password-123' };
 // Passes the e2e ffprobe stand-in (starts like an MP4/MOV); the ffmpeg stand-in conforms it instantly.
 const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypqt  '), Buffer.alloc(64)]);

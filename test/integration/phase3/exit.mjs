@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Phase 3 exit test for c2c-switcher (lane 3B). Run via run.sh (compose project wt-3b-p3, ports 23381/23391/23392).
+// Phase 3 exit test for pcl-switcher (lane 3B). Run via run.sh (compose project wt-3b-p3, ports 23381/23391/23392).
 //
 // Pipeline main: primary input:studioa, backup input:studiob, placeholder slate, extra [media:loop.mp4, bars].
 //   live -> loop (preview + TAKE) -> studio B (hot cut) -> live (preview + TAKE) -> emergency -> live -> bars -> live

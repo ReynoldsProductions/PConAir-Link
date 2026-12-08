@@ -12,7 +12,7 @@ const FILE = 'Day1/cam1/clip_T001_2026-12-08_10-00-00_s0.ts';
 const exists = (p) => stat(p).then(() => true, () => false);
 
 async function rig(opts = {}) {
-  const root = await mkdtemp(join(tmpdir(), 'c2c-trash-'));
+  const root = await mkdtemp(join(tmpdir(), 'pcl-trash-'));
   await mkdir(join(root, 'Day1', 'cam1'), { recursive: true });
   await writeFile(join(root, FILE), 'video-bytes');
   await writeFile(join(root, FILE.replace('.ts', '.xml')), '<files/>');
@@ -122,7 +122,7 @@ test('an unwritable recordings folder is reported plainly and leaves the file al
 });
 
 // ---- through the HTTP API ----
-const post = (t, path, body, auth = AUTH) => t.post(path, body, { Authorization: auth, 'X-C2C-Request': '1', 'Content-Type': 'application/json' });
+const post = (t, path, body, auth = AUTH) => t.post(path, body, { Authorization: auth, 'X-PCL-Request': '1', 'Content-Type': 'application/json' });
 
 async function withApp(fn, { enabled = true, activeTakes } = {}) {
   const t0 = await startTestApp();

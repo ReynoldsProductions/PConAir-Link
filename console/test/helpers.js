@@ -39,7 +39,7 @@ export function fakeOme(ome) {
 }
 
 export async function startTestApp({ clock, listRecordings = async () => [], relayStatus, throttle, log = quietLog, configExtra = {}, egressClient = { status: async () => ({ ok: true, pipelines: {}, error: null }) }, switcher, presets, media, uploadLimiter, schedule, control, userThrottle, thumbs, statics, trash, relayInfo } = {}) {
-  const dir = await mkdtemp(join(tmpdir(), 'c2c-app-'));
+  const dir = await mkdtemp(join(tmpdir(), 'pcl-app-'));
   const publicDir = join(dir, 'public');
   const recDir = join(dir, 'rec');
   await Promise.all([import('node:fs/promises').then((f) => f.mkdir(publicDir)), import('node:fs/promises').then((f) => f.mkdir(recDir))]);
@@ -69,9 +69,9 @@ export async function startTestApp({ clock, listRecordings = async () => [], rel
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const get = (path, headers = { Authorization: AUTH }) => fetch(base + path, { headers });
-  const post = (path, body, headers = { Authorization: AUTH, 'X-C2C-Request': '1', 'Content-Type': 'application/json' }) =>
+  const post = (path, body, headers = { Authorization: AUTH, 'X-PCL-Request': '1', 'Content-Type': 'application/json' }) =>
     fetch(base + path, { method: 'POST', headers, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body) });
-  const send = (method) => (path, body, headers = { Authorization: AUTH, 'X-C2C-Request': '1', 'Content-Type': 'application/json' }) =>
+  const send = (method) => (path, body, headers = { Authorization: AUTH, 'X-PCL-Request': '1', 'Content-Type': 'application/json' }) =>
     fetch(base + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   const put = send('PUT');
   const del = send('DELETE');

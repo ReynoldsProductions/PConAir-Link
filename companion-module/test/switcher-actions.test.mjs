@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { autoReturnTarget, lockTarget, switcherActions } from '../dist/actions.js'
-import { C2CError } from '../dist/api.js'
+import { PclError } from '../dist/api.js'
 
 test('lock modes: on, off and toggle against the current lock', () => {
 	assert.equal(lockTarget('on', true), true)
@@ -10,7 +10,7 @@ test('lock modes: on, off and toggle against the current lock', () => {
 	assert.equal(lockTarget('toggle', true), false)
 	assert.throws(
 		() => lockTarget('x', false),
-		(e) => e instanceof C2CError && e.status === 400,
+		(e) => e instanceof PclError && e.status === 400,
 	)
 })
 

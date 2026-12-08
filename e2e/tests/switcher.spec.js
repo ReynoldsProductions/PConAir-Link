@@ -1,11 +1,11 @@
 import { test, expect } from '@playwright/test';
 
 // Runs after pipelines.spec.js on the same console: reuses its encode pipeline "enc" (primary input:cam2).
-// The fake c2c-switcher (support/stack.js) is driven over its /__set and /__calls endpoints.
+// The fake pcl-switcher (support/stack.js) is driven over its /__set and /__calls endpoints.
 test.describe.configure({ mode: 'serial' });
 
 const SW = `http://127.0.0.1:${Number(process.env.E2E_SWITCHER_PORT || Number(process.env.E2E_PORT || 20810) + 1)}`;
-const CSRF = { 'X-C2C-Request': '1' };
+const CSRF = { 'X-PCL-Request': '1' };
 const status = (over = {}) => ({
   state: 'on-air', role: 'PRIMARY', onAir: 'input:cam2', preview: null, failoverActive: false, locked: false,
   sources: { 'input:cam2': { healthy: true, lastFrameAgeMs: 20 } }, ...over,

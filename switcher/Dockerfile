@@ -1,7 +1,7 @@
-# c2c-switcher: Node controller (zero npm deps) + one GStreamer engine process per encode pipeline.
+# pcl-switcher: Node controller (zero npm deps) + one GStreamer engine process per encode pipeline.
 #
 # Build context is the repository root (the controller imports the shared contract from console/src):
-#   docker build -f switcher/Dockerfile -t c2c-switcher:dev .
+#   docker build -f switcher/Dockerfile -t pcl-switcher:dev .
 # switcher/Dockerfile.dockerignore keeps the context to the few paths copied below.
 #
 # Base: Debian trixie (pinned digest): GStreamer 1.26 with the nvcodec plugin (gstreamer1.0-plugins-bad),
@@ -35,7 +35,7 @@ ENV NVIDIA_DRIVER_CAPABILITIES=compute,video,utility \
     PYTHONDONTWRITEBYTECODE=1 \
     HOME=/tmp XDG_CACHE_HOME=/tmp/.cache \
     NODE_ENV=production \
-    STATE_DIR=/state MEDIA_DIR=/media RUN_DIR=/tmp/c2c-switcher
+    STATE_DIR=/state MEDIA_DIR=/media RUN_DIR=/tmp/pcl-switcher
 
 WORKDIR /app
 COPY console/src/pipelines/contract.js /app/console/src/pipelines/contract.js

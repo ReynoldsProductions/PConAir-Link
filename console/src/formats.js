@@ -1,5 +1,5 @@
 // SMPTE progressive format table, default bitrates and codec/protocol compatibility.
-// Shared contract for the console, c2c-egress and c2c-switcher. Pure data + helpers, no I/O.
+// Shared contract for the console, pcl-egress and pcl-switcher. Pure data + helpers, no I/O.
 // Frame rates are exact rationals ("60000/1001"); never floats.
 
 export const SIZES = Object.freeze({

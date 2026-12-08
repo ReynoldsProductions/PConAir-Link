@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# c2c-egress integration run (compose project wt-1b, host port 20701 only, TEST-ONLY secrets). Reads from a real
+# pcl-egress integration run (compose project wt-1b, host port 20701 only, TEST-ONLY secrets). Reads from a real
 # OME through its SRT publisher. Override with INT_PROJECT=wt-01 EGRESS_STATUS_PORT=20310 for another lane's block.
 #   test/integration/egress/run.sh            # full run, tears down at the end
 #   KEEP=1 test/integration/egress/run.sh     # leave the rig up (and the work dir) for inspection

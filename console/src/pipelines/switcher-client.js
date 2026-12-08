@@ -1,4 +1,4 @@
-// Console-side client for c2c-switcher's internal HTTP API (docs/PIPELINES_API.md, "c2c-switcher status").
+// Console-side client for pcl-switcher's internal HTTP API (docs/PIPELINES_API.md, "pcl-switcher status").
 // status() and capabilities() never throw: an unreachable switcher means "unknown". command() reports
 // the switcher's own answer ({ ok, status, data }) and uses status 0 for "could not reach it".
 
@@ -9,7 +9,7 @@ const reason = (err) => (err.name === 'TimeoutError' || err.name === 'AbortError
 // A command can load a parked clip into the engine first (up to its 10 s load limit).
 export const COMMAND_TIMEOUT_MS = 15_000;
 
-export const ACTOR_HEADER = 'x-c2c-actor';
+export const ACTOR_HEADER = 'x-pcl-actor';
 const ACTOR_MAX = 100;
 
 // Header values must be Latin-1 for fetch to send them, so anything else is dropped along with
@@ -31,7 +31,7 @@ export function createSwitcherClient({ url, fetchImpl = fetch, timeoutMs = 1500,
   }
 
   // Same contract as command(): the switcher's answer, or status 0 when it could not be reached.
-  // An actor, when given, travels as the x-c2c-actor header (see sanitizeActor).
+  // An actor, when given, travels as the x-pcl-actor header (see sanitizeActor).
   async function scheduleRequest(method, path, body, actor) {
     if (!base) return { ok: false, status: 0, data: { error: 'switcher URL not configured' } };
     try {

@@ -1,9 +1,9 @@
 {
 	"$schema": "../node_modules/@companion-module/base/assets/manifest.schema.json",
 	"type": "connection",
-	"id": "c2c-console",
+	"id": "pcl-console",
 	"name": "PConAir Link",
-	"shortname": "c2c",
+	"shortname": "pcl",
 	"description": "Start/stop recording, shoot & clip naming, take numbers and signal tally for the PConAir Link console",
 	"version": "0.1.0",
 	"license": "MIT",
@@ -20,7 +20,7 @@
 		"apiVersion": "0.0.0",
 		"entrypoint": "../dist/main.js"
 	},
-	"legacyIds": [],
+	"legacyIds": ["c2c-console"],
 	"manufacturer": "Reynolds Productions",
 	"products": ["PConAir Link"],
 	"keywords": ["srt", "recording", "ovenmediaengine", "sony", "camera"]

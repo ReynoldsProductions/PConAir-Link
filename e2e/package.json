@@ -1,5 +1,5 @@
 {
-  "name": "srt-recorder-e2e",
+  "name": "pconair-link-e2e",
   "version": "1.0.0",
   "private": true,
   "description": "Playwright end-to-end tests for the console UI (kept separate so the console has no dependencies)",

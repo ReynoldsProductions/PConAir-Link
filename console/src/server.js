@@ -96,8 +96,8 @@ const handler = createApp({ trust, relayInfo: relayPoller.get, config, recording
 createFailoverWatcher({ switcher, audit }).start();
 
 if (config.trustProxy && !config.trustedProxies.length) {
-  console.error('[config] TRUST_PROXY is on but C2C_TRUSTED_PROXIES is empty: forwarded headers are ignored from every peer. Set C2C_TRUSTED_PROXIES (e.g. c2c-proxy).');
+  console.error('[config] TRUST_PROXY is on but PCL_TRUSTED_PROXIES is empty: forwarded headers are ignored from every peer. Set PCL_TRUSTED_PROXIES (e.g. pcl-proxy).');
 }
 createServer(handler).listen(config.port, () => {
-  console.info(`[c2c-console] listening on :${config.port} — inputs: ${inputs.list().map((i) => `${i.name}:${i.port}`).join(', ') || 'none'} — shoot: ${state.get().shoot} — preview: ${config.omePreviewUrl ? 'on' : 'off'} — api key: ${config.apiKey ? 'on' : 'off'}`);
+  console.info(`[pcl-console] listening on :${config.port} — inputs: ${inputs.list().map((i) => `${i.name}:${i.port}`).join(', ') || 'none'} — shoot: ${state.get().shoot} — preview: ${config.omePreviewUrl ? 'on' : 'off'} — api key: ${config.apiKey ? 'on' : 'off'}`);
 });

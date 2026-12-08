@@ -1,6 +1,6 @@
 import type { CompanionActionDefinitions, DropdownChoice } from '@companion-module/base'
 import type ModuleInstance from './main.js'
-import { C2CError, CUE_ID_RE, CUT_TARGETS, OUTPUT_SLOTS, type OutputSlot, type PipelineView } from './api.js'
+import { PclError, CUE_ID_RE, CUT_TARGETS, OUTPUT_SLOTS, type OutputSlot, type PipelineView } from './api.js'
 import {
 	pipelineAutoReturn,
 	pipelineLocked,
@@ -44,13 +44,13 @@ export type ActionsSchema = {
 // Looks a pipeline up in the last polled status; actions that toggle need its current state.
 function knownPipeline(self: ModuleInstance, name: string): PipelineView {
 	const p = self.pipeline(name)
-	if (!p) throw new C2CError(`unknown pipeline: ${name}`, 404)
+	if (!p) throw new PclError(`unknown pipeline: ${name}`, 404)
 	return p
 }
 
 function slotOf(value: string): OutputSlot {
 	if ((OUTPUT_SLOTS as readonly string[]).includes(value)) return value as OutputSlot
-	throw new C2CError(`unknown output slot: ${value}`, 400)
+	throw new PclError(`unknown output slot: ${value}`, 400)
 }
 
 export function inputChoices(names: readonly string[], withAll: boolean): DropdownChoice<string>[] {
@@ -333,14 +333,14 @@ export function lockTarget(mode: string, currentlyLocked: boolean): boolean {
 	if (mode === 'on') return true
 	if (mode === 'off') return false
 	if (mode === 'toggle') return !currentlyLocked
-	throw new C2CError(`unknown lock mode: ${mode}`, 400)
+	throw new PclError(`unknown lock mode: ${mode}`, 400)
 }
 
 export function autoReturnTarget(mode: string, currentlyOn: boolean): boolean {
 	if (mode === 'on') return true
 	if (mode === 'off') return false
 	if (mode === 'toggle') return !currentlyOn
-	throw new C2CError(`unknown auto-return mode: ${mode}`, 400)
+	throw new PclError(`unknown auto-return mode: ${mode}`, 400)
 }
 
 // Switcher controls for encode pipelines. New ids only; the console checks the pipeline is on air.
@@ -362,7 +362,7 @@ export function switcherActions(self: ModuleInstance): CompanionActionDefinition
 			callback: async ({ options }) =>
 				self.run('cut pipeline', async () => {
 					if (!(CUT_TARGETS as readonly string[]).includes(options.to))
-						throw new C2CError(`unknown cut target: ${options.to}`, 400)
+						throw new PclError(`unknown cut target: ${options.to}`, 400)
 					await self.client().pipelineCut(options.pipeline, options.to)
 				}),
 		},
@@ -464,7 +464,7 @@ export type ScheduleActionsSchema = Pick<ActionsSchema, 'schedule_run' | 'schedu
 // A cue id from an option value, checked against the console's id rule before it goes into a URL path.
 export function cueIdOf(value: string): string {
 	const id = String(value ?? '').trim()
-	if (!CUE_ID_RE.test(id)) throw new C2CError(`invalid cue id: ${id || '(empty)'}`, 400)
+	if (!CUE_ID_RE.test(id)) throw new PclError(`invalid cue id: ${id || '(empty)'}`, 400)
 	return id
 }
 

@@ -42,7 +42,7 @@ const store = {
 async function api(path, { method = 'GET', body } = {}) {
   const res = await fetch(path, {
     method,
-    headers: { 'X-C2C-Request': '1', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    headers: { 'X-PCL-Request': '1', ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   const payload = await res.json().catch(() => ({ success: false, error: `HTTP ${res.status}` }));

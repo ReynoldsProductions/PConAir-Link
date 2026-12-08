@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { cueIdOf, scheduleActions } from '../dist/actions.js'
-import { C2CClient, C2CError, loadSchedules, toPipelineSchedule } from '../dist/api.js'
+import { PclClient, PclError, loadSchedules, toPipelineSchedule } from '../dist/api.js'
 import {
 	pipelineValuesAll,
 	pipelineDisconnectedValues,
@@ -24,7 +24,7 @@ function recordingClient(handler) {
 		})
 		return handler(url, init)
 	}
-	return { c: new C2CClient({ host: '10.0.0.5', port: 3020, apiKey: 'k'.repeat(32), fetchImpl }), calls }
+	return { c: new PclClient({ host: '10.0.0.5', port: 3020, apiKey: 'k'.repeat(32), fetchImpl }), calls }
 }
 
 const cue = (id, label = id) => ({ id, label, enabled: true, kind: 'break' })
@@ -88,10 +88,10 @@ test('console 4xx and unreachable errors reach the action wrapper', async () => 
 		{},
 		{
 			scheduleRun: async () => {
-				throw new C2CError('cue already running', 409)
+				throw new PclError('cue already running', 409)
 			},
 			scheduleAbort: async () => {
-				throw new C2CError('console unreachable: refused', 0)
+				throw new PclError('console unreachable: refused', 0)
 			},
 		},
 	)
@@ -147,7 +147,7 @@ test('client: a 409 on run keeps its message; unreachable is status 0', async ()
 		c.scheduleRun('main', 'mid-1'),
 		(e) => e.status === 409 && e.message === 'mid-1 is already running',
 	)
-	const down = new C2CClient({
+	const down = new PclClient({
 		host: '10.0.0.5',
 		port: 3020,
 		apiKey: 'k',
@@ -155,7 +155,7 @@ test('client: a 409 on run keeps its message; unreachable is status 0', async ()
 			throw new TypeError('fetch failed')
 		},
 	})
-	await assert.rejects(down.scheduleAbort('main'), (e) => e instanceof C2CError && e.status === 0)
+	await assert.rejects(down.scheduleAbort('main'), (e) => e instanceof PclError && e.status === 0)
 })
 
 test('toPipelineSchedule reads cues and running/next from the GET answer', () => {
@@ -171,10 +171,10 @@ test('loadSchedules: encode pipelines are read, passthrough skipped, failures be
 	const client = {
 		pipelineSchedule: async (name) => {
 			seen.push(name)
-			if (name === 'gone') throw new C2CError('unknown pipeline', 404)
-			if (name === 'busy') throw new C2CError('switcher is unreachable', 503)
-			if (name === 'down') throw new C2CError('console unreachable', 0)
-			if (name === 'passthrough') throw new C2CError('is a passthrough pipeline', 409)
+			if (name === 'gone') throw new PclError('unknown pipeline', 404)
+			if (name === 'busy') throw new PclError('switcher is unreachable', 503)
+			if (name === 'down') throw new PclError('console unreachable', 0)
+			if (name === 'passthrough') throw new PclError('is a passthrough pipeline', 409)
 			return { cues: [cue(name)], running: null, next: null }
 		},
 	}

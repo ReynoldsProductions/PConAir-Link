@@ -1,4 +1,4 @@
-// Reads pipelines.json only when its mtime or size changed (same rule as c2c-egress). Errors are generic on
+// Reads pipelines.json only when its mtime or size changed (same rule as pcl-egress). Errors are generic on
 // purpose: JSON.parse messages quote file content, which holds stream keys.
 
 import { readFile, stat } from 'node:fs/promises';

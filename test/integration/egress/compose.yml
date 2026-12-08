@@ -5,7 +5,7 @@
 #   src      : serves a *reference* copy of the synthetic streams as HLS (serve-hls.mjs). run.sh decodes it only
 #              to compare the sinks against the source (bit-exactness); egress does not read it.
 #   synth    : 1080p59.94 testsrc2 + tone, H.264/AAC, one encode, sent over SRT to OME as pgm-a and synthb
-#              (like c2c-relay) and written as the reference HLS streams.
+#              (like pcl-relay) and written as the reference HLS streams.
 #   sink-rtmp / sink-rtmps : local mediamtx sinks (RTMP, and self-signed RTMPS).
 #   egress   : the image under test.  probe: ffmpeg/ffprobe toolbox on the same network.
 name: ${INT_PROJECT:-wt-1b}
@@ -107,7 +107,7 @@ services:
     build:
       context: ../../../console
       dockerfile: Dockerfile.egress
-    image: ${INT_PROJECT:-wt-1b}-c2c-egress:itest
+    image: ${INT_PROJECT:-wt-1b}-pcl-egress:itest
     environment:
       - PIPELINES_FILE=/data/pipelines.json
       - EGRESS_PORT_MIN=9100

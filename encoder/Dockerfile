@@ -1,4 +1,4 @@
-# c2c-encoder: ffmpeg built from official source with NVENC/NVDEC/CUDA filters, libx264, libsrt and GnuTLS.
+# pcl-encoder: ffmpeg built from official source with NVENC/NVDEC/CUDA filters, libx264, libsrt and GnuTLS.
 #
 # TLS is GnuTLS on purpose: ffmpeg + OpenSSL fails every RTMPS publish ("tls: bad record MAC" at the server,
 # 0/10 on ffmpeg 7.1.1, 8.0.1, 9.0.2); ffmpeg + GnuTLS succeeds. libsrt is built against GnuTLS too.
@@ -7,8 +7,8 @@
 # tops out at driver branch R580, so the host driver (550.163) can't run those builds. nv-codec-headers
 # pins the minimum driver, so we choose the headers at build time:
 #
-#   docker build -t c2c-encoder:legacy encoder/                                         # n12.2.72.0, driver >= 550
-#   docker build -t c2c-encoder:current --build-arg NVCODEC_HEADERS=n13.1.15.0 encoder/ # driver >= 610
+#   docker build -t pcl-encoder:legacy encoder/                                         # n12.2.72.0, driver >= 550
+#   docker build -t pcl-encoder:current --build-arg NVCODEC_HEADERS=n13.1.15.0 encoder/ # driver >= 610
 #
 # scale_cuda is compiled with clang (--enable-cuda-llvm), so the proprietary CUDA toolkit is not needed.
 # libnpp (scale_npp) is non-free and deliberately not used.

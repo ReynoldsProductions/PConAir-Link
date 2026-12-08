@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { C2CClient, C2CError, isNotImplemented, isNotFound } from '../dist/api.js'
+import { PclClient, PclError, isNotImplemented, isNotFound } from '../dist/api.js'
 
 function client(handler) {
 	const calls = []
@@ -8,7 +8,7 @@ function client(handler) {
 		calls.push({ url, init, body: init.body ? JSON.parse(init.body) : undefined })
 		return handler(url, init)
 	}
-	return { c: new C2CClient({ host: '10.0.0.5', port: 3020, apiKey: 'k'.repeat(32), fetchImpl }), calls }
+	return { c: new PclClient({ host: '10.0.0.5', port: 3020, apiKey: 'k'.repeat(32), fetchImpl }), calls }
 }
 const ok = (data) => new Response(JSON.stringify({ success: true, data, error: null }), { status: 200 })
 
@@ -45,7 +45,7 @@ test('action endpoints and bodies', async () => {
 test('maps errors: 401, API error message, unreachable, non-JSON', async () => {
 	await assert.rejects(
 		client(() => new Response('no', { status: 401 })).c.status(),
-		(e) => e instanceof C2CError && e.status === 401 && /API key/.test(e.message),
+		(e) => e instanceof PclError && e.status === 401 && /API key/.test(e.message),
 	)
 	await assert.rejects(
 		client(
@@ -104,8 +104,8 @@ test('501 from the record routes is recognised, not a crash', async () => {
 	)
 	await assert.rejects(c.pipelineRecordStart('main'), (e) => isNotImplemented(e) && e.status === 501)
 	assert.equal(isNotImplemented(new Error('x')), false)
-	assert.equal(isNotFound(new C2CError('x', 404)), true)
-	assert.equal(isNotFound(new C2CError('x', 501)), false)
+	assert.equal(isNotFound(new PclError('x', 404)), true)
+	assert.equal(isNotFound(new PclError('x', 501)), false)
 })
 
 test('switcher action endpoints and bodies', async () => {
