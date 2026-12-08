@@ -54,8 +54,10 @@ function scheduleRoute(req, res, body) {
   const [name, second, run] = [decodeURIComponent(m[1]), m[2] && decodeURIComponent(m[2]), m[3]];
   const sch = scheduleOf(name);
   const fail = (status, error) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify({ error }));
-  if (req.method === 'GET' && !second) return json(res, sch);
+  if (req.method === 'GET' && !second) return json(res, sch); // no per-cue `state`: the S4 route's whole-schedule check rejects it until S3b/S4 agree
   if (req.method === 'PUT' && second && !run) {
+    // like the real validator: no read-only `state`, no item `inMs`
+    if ('state' in body || (body.items ?? []).some((i) => 'inMs' in i)) return fail(400, 'unknown field state or inMs');
     sch.cues = [...sch.cues.filter((c) => c.id !== second), body];
     return json(res, { cue: body });
   }

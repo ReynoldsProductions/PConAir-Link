@@ -4,7 +4,7 @@
 // its error text is shown as is.
 
 import {
-  KIND_LABEL, STATE_LABEL, BUILTIN_SOURCES, emptyForm, cueToForm, formToCue, moveItem, removeItem, addItem, mediaIndex, totalDuration,
+  KIND_LABEL, STATE_LABEL, cueForPut, BUILTIN_SOURCES, emptyForm, cueToForm, formToCue, moveItem, removeItem, addItem, mediaIndex, totalDuration,
   itemDurationMs, sourceLabel, cueStateFromStatus, describeTrigger, runningInfo, alertLines, sortCues, timelineLayout, controls,
   fmtMs, fmtRelative, startMs, parseDurationMs, localZone, isTimeZone,
 } from './schedule-form.js';
@@ -81,7 +81,7 @@ export function createSchedulePanel({ api, view, getRole = () => document.body.d
     if (!confirm(`Delete cue "${cue.label}"?`)) return undefined;
     return act(() => api(path(cue.id), { method: 'DELETE' }), `Could not delete "${cue.label}"`);
   };
-  const toggleEnabled = (cue, enabled) => act(() => api(path(cue.id), { method: 'PUT', body: { ...cue, enabled } }), `Could not update "${cue.label}"`);
+  const toggleEnabled = (cue, enabled) => act(() => api(path(cue.id), { method: 'PUT', body: { ...cueForPut(cue), enabled } }), `Could not update "${cue.label}"`);
 
   // ---- list ----
   function stateOf(cue) { return cueStateFromStatus(cue, data.schedule); }
@@ -252,7 +252,7 @@ export function createSchedulePanel({ api, view, getRole = () => document.body.d
         f.addEventListener('input', () => { form = { ...form, items: form.items.map((x, j) => (j === i ? { ...x, [key]: f.value } : x)) }; updateTotal(); });
         return f;
       };
-      li.append(title, inp('inText', 'in 0:00', 'In point'), inp('outText', 'out', 'Out point'),
+      li.append(title, inp('outText', 'out (optional)', 'Out point'),
         button('↑', 'secondary small-btn', () => { form = { ...form, items: moveItem(form.items, i, -1) }; renderItems(); }, { label: `Move item ${i + 1} up`, disabled: i === 0 }),
         button('↓', 'secondary small-btn', () => { form = { ...form, items: moveItem(form.items, i, 1) }; renderItems(); }, { label: `Move item ${i + 1} down`, disabled: i === form.items.length - 1 }),
         button('Remove', 'secondary small-btn', () => { form = { ...form, items: removeItem(form.items, i) }; renderItems(); }, { label: `Remove item ${i + 1}` }));
@@ -263,13 +263,13 @@ export function createSchedulePanel({ api, view, getRole = () => document.body.d
 
   function updateTotal() {
     const idx = mediaIndex(media);
-    const items = form.items.map((it) => ({ source: it.source, inMs: parseDurationMs(it.inText) || undefined, outMs: parseDurationMs(it.outText) || undefined }));
+    const items = form.items.map((it) => ({ source: it.source, outMs: parseDurationMs(it.outText) || undefined }));
     const t = totalDuration(items, idx);
     $('.sf-total', formEl).textContent = items.length ? `Total ${fmtMs(t.ms) || '0:00'}${t.complete ? '' : ' (stills and live sources have no fixed length)'}` : '';
   }
 
   function pick(ref) {
-    form = { ...form, items: form.kind === 'cut' ? [{ source: ref, inText: '', outText: '' }] : addItem(form.items, ref) };
+    form = { ...form, items: form.kind === 'cut' ? [{ source: ref, outText: '' }] : addItem(form.items, ref) };
     renderItems();
   }
 

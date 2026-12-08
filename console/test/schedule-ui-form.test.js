@@ -4,12 +4,12 @@ import { validateCue, validateSchedule } from '../src/schedule-model.js';
 import {
   isTimeZone, tzOffsetMs, instantToZoned, zonedToInstant, fmtInstant, parseDurationMs, fmtMs, fmtRelative, cueProblem, slugId,
   emptyForm, cueToForm, formToCue, moveItem, removeItem, addItem, mediaIndex, itemDurationMs, totalDuration, sourceLabel,
-  cueStateFromStatus, startMs, describeTrigger, runningInfo, alertLines, sortCues, timelineLayout, controls, isSourceRef, localZone,
+  cueStateFromStatus, cueForPut, startMs, describeTrigger, runningInfo, alertLines, sortCues, timelineLayout, controls, isSourceRef, localZone,
 } from '../public/schedule-form.js';
 
 const at = (over = {}) => ({ type: 'at', at: '2026-12-08T20:00:00Z', tz: 'Europe/London', ...over });
 const brk = (over = {}) => ({ id: 'b1', label: 'Mid-roll', kind: 'break', trigger: at(), items: [{ source: 'media:ad.mp4' }], ...over });
-const pl = (over = {}) => brk({ id: 'p1', label: 'Show', kind: 'playlist', items: [{ source: 'media:a.mp4' }, { source: 'media:b.mp4', inMs: 1000, outMs: 5000 }], ...over });
+const pl = (over = {}) => brk({ id: 'p1', label: 'Show', kind: 'playlist', items: [{ source: 'media:a.mp4' }, { source: 'media:b.mp4', outMs: 5000 }], ...over });
 
 // Same table through the server's validator and the page's mirror: they must agree on accept/reject.
 const TABLE = [
@@ -26,8 +26,8 @@ const TABLE = [
   ['no items', brk({ items: [] })], ['cut two items', brk({ kind: 'cut', items: [{ source: 'bars' }, { source: 'black' }] })],
   ['cut one item', brk({ kind: 'cut', items: [{ source: 'input:1' }] })], ['51 items', brk({ items: Array.from({ length: 51 }, () => ({ source: 'bars' })) })],
   ['bad source', brk({ items: [{ source: 'media:../x' }] })], ['pgm source', brk({ items: [{ source: 'pgm:main' }] })],
-  ['in >= out', brk({ items: [{ source: 'bars', inMs: 5, outMs: 5 }] })], ['in only', brk({ items: [{ source: 'bars', inMs: 5 }] })],
-  ['negative in', brk({ items: [{ source: 'bars', inMs: -1 }] })], ['end hold', brk({ end: { mode: 'hold' } })],
+  ['out point', brk({ items: [{ source: 'bars', outMs: 5000 }] })], ['negative out', brk({ items: [{ source: 'bars', outMs: -1 }] })],
+  ['end hold', brk({ end: { mode: 'hold' } })],
   ['end source ok', brk({ end: { mode: 'source', source: 'bars' } })], ['end source missing', brk({ end: { mode: 'source' } })],
   ['end source extra', brk({ end: { mode: 'loop', source: 'bars' } })], ['end afterMs 0', brk({ end: { mode: 'return', afterMs: 0 } })],
   ['end afterMs ok', brk({ end: { mode: 'return', afterMs: 30000 } })], ['end bad mode', brk({ end: { mode: 'x' } })],
@@ -109,10 +109,10 @@ test('formToCue builds a cue the server accepts', () => {
 
 test('formToCue: playlist with in/out, offset trigger, source end, errors', () => {
   const base = { ...emptyForm({ now: 0, tz: 'UTC' }), label: 'Two clips', kind: 'playlist' };
-  const items = [{ source: 'media:a.mp4', inText: '', outText: '' }, { source: 'media:b.mp4', inText: '1', outText: '0:05' }];
+  const items = [{ source: 'media:a.mp4', outText: '' }, { source: 'media:b.mp4', outText: '0:05' }];
   const ok = formToCue({ ...base, items, endMode: 'source', endSource: 'bars', endAfter: '60', catchUp: true, failover: 'allow' });
   assert.equal(ok.error, undefined);
-  assert.equal(ok.cue.items[1].inMs, 1000);
+  assert.equal(ok.cue.items[1].inMs, undefined);
   assert.equal(ok.cue.items[1].outMs, 5000);
   assert.deepEqual(ok.cue.end, { mode: 'source', source: 'bars', afterMs: 60000 });
   assert.equal(validateCue(ok.cue).ok, true);
@@ -124,8 +124,7 @@ test('formToCue: playlist with in/out, offset trigger, source end, errors', () =
   assert.match(err({ at: '2026-03-29T01:30', tz: 'Europe/London' }), /does not exist/);
   assert.match(err({ triggerType: 'offset', offset: 'x' }), /offset/);
   assert.match(err({ triggerType: 'offset', after: 'nope' }), /does not exist/);
-  assert.match(err({ items: [{ source: 'bars', inText: 'x', outText: '' }] }), /Item 1: in point/);
-  assert.match(err({ items: [{ source: 'bars', inText: '', outText: 'x' }] }), /out point/);
+  assert.match(err({ items: [{ source: 'bars', outText: 'x' }] }), /Item 1: out point/);
   assert.match(err({ endAfter: 'x' }), /Maximum duration/);
   assert.match(err({ lateSkip: 'x' }), /Skip-if-late/);
   assert.match(err({ items: [] }), /at least one/);
@@ -149,6 +148,21 @@ test('cueToForm / formToCue round trip keeps the cue; recurrence is preserved', 
   assert.equal(cueToForm(brk({ trigger: at({ at: '2026-12-08T20:00:07Z' }) })).at, '2026-12-08T20:00:07');
 });
 
+test('cueForPut drops state and legacy inMs; the form never emits inMs', () => {
+  const stored = { ...pl(), state: 'scheduled', items: [{ source: 'media:a.mp4', inMs: 500, outMs: 5000 }] };
+  const out = cueForPut(stored);
+  assert.equal('state' in out, false);
+  assert.deepEqual(out.items, [{ source: 'media:a.mp4', outMs: 5000 }]);
+  assert.equal('inMs' in formToCue(cueToForm(stored)).cue.items[0], false);
+  assert.equal('state' in formToCue(cueToForm(stored)).cue, false);
+  assert.equal(cueForPut({ id: 'x' }).items.length, 0);
+});
+
+test('server-provided state is preferred, including disabled', () => {
+  assert.equal(cueStateFromStatus({ ...brk(), state: 'disabled' }, {}, NOW), 'disabled');
+  assert.equal(cueStateFromStatus({ ...brk(), state: 'bogus' }, {}, NOW), 'scheduled');
+});
+
 test('item list edits are immutable', () => {
   const a = addItem(addItem([], 'bars'), 'black');
   assert.deepEqual(a.map((i) => i.source), ['bars', 'black']);
@@ -162,8 +176,7 @@ test('item list edits are immutable', () => {
 test('durations of items and playlists', () => {
   const idx = mediaIndex([{ name: 'a.mp4', kind: 'loop', duration: 30 }, { name: 's.png', kind: 'image', duration: null }]);
   assert.equal(itemDurationMs({ source: 'media:a.mp4' }, idx), 30000);
-  assert.equal(itemDurationMs({ source: 'media:a.mp4', inMs: 10000 }, idx), 20000);
-  assert.equal(itemDurationMs({ source: 'media:a.mp4', inMs: 1000, outMs: 4000 }, idx), 3000);
+  assert.equal(itemDurationMs({ source: 'media:a.mp4', outMs: 3000 }, idx), 3000);
   assert.equal(itemDurationMs({ source: 'media:s.png' }, idx), null);
   assert.equal(itemDurationMs({ source: 'bars' }, idx), null);
   assert.deepEqual(totalDuration([{ source: 'media:a.mp4' }, { source: 'media:a.mp4', outMs: 5000 }], idx), { ms: 35000, complete: true });

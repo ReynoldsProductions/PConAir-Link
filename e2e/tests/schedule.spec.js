@@ -75,6 +75,8 @@ test('create a two-clip playlist, reorder the clips, manual trigger', async () =
   await pickClip('Ad-Two.mp4');
   await page.getByRole('button', { name: 'Move item 2 up' }).click();
   await expect(page.locator('.sf-items li').first()).toContainText('Ad-Two.mp4');
+  await expect(dlg().getByLabel('Out point for item 1')).toHaveCount(1);
+  await expect(dlg().getByLabel('In point for item 1')).toHaveCount(0); // the engine cannot seek: no in point
   await dlg().locator('[name=endMode]').selectOption('hold');
   await page.getByRole('button', { name: 'Save cue' }).click();
   await expect(page.locator('#schedule-drawer')).toBeHidden();
