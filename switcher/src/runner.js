@@ -22,6 +22,8 @@
 
 import { ConfigError, init, reduce, restore, serialize, validateConfig, view } from './failover.js';
 import { MAX_LAZY_LOADED, planReconfig } from './spec.js';
+import { CommandError, cleanActor } from './errors.js';
+import { createScheduleRuntime } from './schedule-runtime.js';
 
 // Lazy clips (spec source `lazy: true`, media extras) are put into the engine on demand and removed again after
 // LAZY_IDLE_MS off air and out of preview; at most MAX_LAZY_LOADED are loaded at once.
@@ -37,12 +39,7 @@ export const MAX_ALERTS = 20;
 export const DESYNC_MS = 1000;
 const ROLE_WORDS = new Set(['primary', 'backup', 'placeholder']);
 
-export class CommandError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
+export { CommandError };
 
 export const fileSigOf = (failoverInput) => JSON.stringify(validateConfig(failoverInput));
 
@@ -67,8 +64,14 @@ export function createRunner({
   const loading = new Map(); // lazy clip name -> promise of the load in progress
   const waiters = new Map(); // lazy clip name -> [fn] called on engine source/heartbeat news
   let idleWatch = null;
+  const onceRefs = new Set(); // lazy clips loaded as play-once by the scheduler (engine loop:false)
+  const endedRefs = new Set(); // play-once clips that reported `ended` and sit on their last frame
+  let schedule = null;
   const isLazySpec = (s) => s.lazy === true;
-  const toEngine = (s) => { const { lazy: _lazy, ...rest } = s; return rest; };
+  const toEngine = (s) => {
+    const { lazy: _lazy, ...rest } = s;
+    return onceRefs.has(s.name) && rest.type === 'file' ? { ...rest, loop: false } : rest;
+  };
   const lazySpecOf = (n) => spec.engine.sources.find((s) => s.name === n && isLazySpec(s));
   const engineSourceList = () => [
     ...spec.engine.sources.filter((s) => !isLazySpec(s) || loaded.has(s.name)).map(toEngine),
@@ -175,6 +178,7 @@ export function createRunner({
         const id = engineCut(e);
         lastCut = { id, from: e.from, to: e.to, fromRole: e.fromRole, toRole: e.toRole, reason: e.reason, actor: e.actor, time: wallClock().toISOString() };
         log.info(`${tag} as-run cut ${e.from} -> ${e.to} (${e.toRole}, ${e.reason}, ${e.actor})`);
+        if (!String(e.actor).startsWith('schedule:')) schedule?.onForeignCut(e.actor);
       } else if (e.type === 'alert') {
         pushAlert(e);
       } else {
@@ -184,10 +188,11 @@ export function createRunner({
   }
 
   function persist() {
-    const key = persistKey(fo);
+    const sched = schedule?.snapshot() ?? snapshot?.schedule ?? null;
+    const key = persistKey(fo) + JSON.stringify(sched);
     if (key === lastKey) return;
     lastKey = key;
-    onPersist(name, { failover: serialize(fo), fileSig });
+    onPersist(name, { failover: serialize(fo), fileSig, ...(sched ? { schedule: sched } : {}) });
   }
 
   function dispatch(event) {
@@ -229,7 +234,7 @@ export function createRunner({
       if (!fo.sources[source] || (lazySpecOf(source) && !loaded.has(source))) continue;
       // A play-once clip that ended holds its last frame on purpose: it is not lost. Count every heartbeat as a
       // frame so failover never times it out (the scheduler, lane S3, decides what happens to it).
-      if (s.state === 'ended') { frames.push({ source, now: ev.nowMonoMs + offset }); continue; }
+      if (s.state === 'ended') { endedRefs.add(source); frames.push({ source, now: ev.nowMonoMs + offset }); continue; }
       const seen = lastSeen[source] ?? -Infinity;
       for (const t of s.frameTimes ?? []) {
         if (Number.isFinite(t) && t > seen) frames.push({ source, now: t + offset });
@@ -289,6 +294,10 @@ export function createRunner({
         else if (ev.state === 'retrying' || ev.state === 'error') dispatch({ type: 'sourceDown', source: ev.source, now });
         break;
       }
+      case 'ended':
+        if (!lazySpecOf(ev.source) || loaded.has(ev.source)) endedRefs.add(ev.source);
+        schedule?.onEnded(ev.source);
+        break;
       case 'caps':
         engineSources[ev.source] = { ...engineSources[ev.source], fastPath: ev.fastPath };
         break;
@@ -317,6 +326,7 @@ export function createRunner({
       desyncAlerted = false;
       cutSeq += 1;
       sendCut(fo.onAir, `${name}-sync-${Date.now().toString(36)}`, cutSeq);
+      schedule?.start();
     } else if (ev.type === 'exit' && !stopping) {
       pushAlert({ level: 'error', code: 'engine-exit', message: `engine exited (${ev.signal ?? `code ${ev.code}`}); restarting on ${fo.onAir}`, pipeline: name });
     }
@@ -357,6 +367,7 @@ export function createRunner({
 
   const sup = makeSupervisor({ name, onEvent: onEngineEvent, onLifecycle });
   boot();
+  if (snapshot?.schedule?.lockedBy && fo.locked) dispatch({ type: 'lock', locked: false, now: failoverNow(), actor: 'schedule' }); // a lock left by a cue that died with the process
 
   function resolveSource(ref, field) {
     if (typeof ref !== 'string' || !ref.trim()) throw new CommandError(400, `"${field}" must be a source reference or primary/backup/placeholder`);
@@ -367,11 +378,7 @@ export function createRunner({
   }
 
   function actorOf(body) {
-    if (body.actor === undefined || body.actor === null) return 'operator';
-    if (typeof body.actor !== 'string') throw new CommandError(400, '"actor" must be a string');
-    // Free text from the console (user name or "api-key"): keep it log-safe rather than refusing the cut.
-    const clean = body.actor.replace(/[^\w .@:+-]/g, '_').slice(0, 64).trim();
-    return clean || 'operator';
+    return cleanActor(body.actor);
   }
 
   function rejectFrom(effects, codes) {
@@ -406,6 +413,8 @@ export function createRunner({
   function unload(ref, why) {
     if (!loaded.has(ref)) return;
     loaded.delete(ref);
+    onceRefs.delete(ref);
+    endedRefs.delete(ref);
     delete engineSources[ref];
     delete lastSeen[ref];
     dispatch({ type: 'park', source: ref, now: failoverNow() });
@@ -425,13 +434,21 @@ export function createRunner({
   }
 
   /** Load a parked clip into the engine and wait until it is up. Resolves when live; rejects CommandError(409). */
-  function ensureLoaded(ref, replacingPreview = false) {
+  function ensureLoaded(ref, replacingPreview = false, { once = false } = {}) {
     if (loading.has(ref)) return loading.get(ref);
     if (loaded.has(ref)) {
       loaded.set(ref, monotonic());
+      const isFile = lazySpecOf(ref)?.type === 'file';
+      if (isFile && (once !== onceRefs.has(ref) || (once && endedRefs.has(ref)))) {
+        // other loop mode, or a play-once clip that already ended: put it again so it plays from 0
+        if (once) onceRefs.add(ref); else onceRefs.delete(ref);
+        endedRefs.delete(ref);
+        return enqueue(`restart ${ref}`, () => sup.putSource(toEngine(lazySpecOf(ref)))).then(() => {});
+      }
       return Promise.resolve();
     }
     makeRoom(ref, replacingPreview);
+    if (once && lazySpecOf(ref)?.type === 'file') onceRefs.add(ref);
     loaded.set(ref, monotonic());
     dispatch({ type: 'load', source: ref, now: failoverNow() });
     const clip = toEngine(lazySpecOf(ref));
@@ -461,6 +478,41 @@ export function createRunner({
     }
   }
 
+  // ---------------------------------------------------------------- scheduled playout (schedule-runtime.js)
+  const scheduleHost = {
+    maxLoaded: MAX_LAZY_LOADED,
+    onAir: () => fo.onAir,
+    hasSource: (ref) => !!fo.sources[ref],
+    loadedList: () => [...loaded.entries()].sort((a, b) => a[1] - b[1]).map(([n]) => n),
+    roles: () => ({ primary: fo.config.primary, backup: fo.config.backup, placeholder: fo.config.placeholder }),
+    async prepare(ref, { once }) {
+      if (lazySpecOf(ref)) await ensureLoaded(ref, false, { once });
+    },
+    async preload(ref, evict) {
+      if (!lazySpecOf(ref)) return;
+      if (evict && evict !== fo.onAir && evict !== fo.preview && loaded.has(evict) && !loading.has(evict)) unload(evict, 'evicted for a scheduled clip');
+      await ensureLoaded(ref, false, { once: true });
+    },
+    cut(to, actor) {
+      if (fo.onAir === to) return;
+      rejectFrom(dispatch({ type: 'cut', to, actor, now: failoverNow() }), ['cut-rejected']);
+    },
+    pause() {
+      if (fo.locked || fo.manual) return false;
+      dispatch({ type: 'lock', locked: true, now: failoverNow(), actor: 'schedule' });
+      return true;
+    },
+    resume() {
+      const now = failoverNow();
+      if (fo.locked) dispatch({ type: 'lock', locked: false, now, actor: 'schedule' });
+      dispatch({ type: 'tick', now }); // a primary that died during the cue fails over now
+    },
+  };
+  schedule = createScheduleRuntime({
+    name, host: scheduleHost, timers, wallNow: () => wallClock().getTime(), log, snapshot: snapshot?.schedule ?? null,
+    onChange: persist, onAlert: (a) => pushAlert({ ...a, pipeline: name }),
+  });
+
   /**
    * Operator commands. Sync (returns nothing, throws CommandError 400/409) except cut / preview of a lazy clip that
    * is not loaded yet: that returns a promise that resolves once the clip is up and the command is applied.
@@ -470,8 +522,10 @@ export function createRunner({
       const field = type === 'cut' ? 'to' : 'source';
       const ref = resolveSource(body[field], field);
       if (lazySpecOf(ref) && fo.sources[ref]) {
-        if (loaded.has(ref) && !loading.has(ref)) loaded.set(ref, monotonic());
-        else return ensureLoaded(ref, type === 'preview').then(() => exec(type, body));
+        if (loaded.has(ref) && !loading.has(ref)) {
+          loaded.set(ref, monotonic());
+          if (onceRefs.has(ref) && !schedule?.running()) return ensureLoaded(ref).then(() => exec(type, body)); // back to looping
+        } else return ensureLoaded(ref, type === 'preview').then(() => exec(type, body));
       }
     }
     return exec(type, body);
@@ -658,6 +712,7 @@ export function createRunner({
       engine: { state: s.state, pid: s.pid, restarts: s.restarts, lastExit: s.lastExit, lastError: s.lastError },
       lastCut,
       alerts,
+      schedule: schedule.status(),
     };
   }
 
@@ -675,9 +730,20 @@ export function createRunner({
       timers.clearInterval(gapWatch);
       timers.clearInterval(idleWatch);
       timer = gapWatch = idleWatch = null;
+      schedule.stop();
       await sup.stop();
     },
     command,
+    schedule: Object.freeze({
+      list: () => ({ cues: schedule.cues(), schedule: schedule.status() }),
+      put: (id, cue) => schedule.put(id, cue),
+      remove: (id) => schedule.remove(id),
+      run: (id, actor) => {
+        if (!sup.status().connected) throw new CommandError(409, `pipeline ${name} is not on air`);
+        return schedule.run(id, actor);
+      },
+      abort: (actor) => schedule.abort(actor),
+    }),
     updateFailover,
     reconfigure,
     status,

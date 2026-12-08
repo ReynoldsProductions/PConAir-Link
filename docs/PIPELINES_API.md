@@ -277,7 +277,7 @@ feedback or option id changed, so no upgrade script was needed. The audit watche
 
 Design: [SCHEDULE_PLAN.md](SCHEDULE_PLAN.md). The contract below is enforced by `schedule-model.js`, a pure module
 that exists as two byte-identical copies (`console/src/` and `switcher/src/`, checked by a console test). Both sides
-validate with it; nothing here is implemented in the runner yet.
+validate with it. The switcher routes and runner (lane S3) are implemented; times in `/status` `schedule` are ISO 8601 strings. The actor for as-run entries comes from the `x-c2c-actor` request header (default `operator`).
 
 ### Cue shape
 
