@@ -327,6 +327,23 @@ function cell(text, cls) {
   return td;
 }
 
+// A finished file gets a plain link (the browser sends the console login with it and saves the file as it arrives);
+// a take still being written (no finish time yet and touched in the last 30 s) shows a note instead.
+function downloadCell(r) {
+  const td = document.createElement('td');
+  if (!r.recordTimeMs && Date.now() - Date.parse(r.modified) < 30_000) {
+    td.textContent = 'recording…';
+    td.className = 'muted';
+    return td;
+  }
+  const a = document.createElement('a');
+  a.href = `/api/recordings/download?path=${encodeURIComponent(r.path)}`;
+  a.textContent = 'Download';
+  a.setAttribute('download', '');
+  td.append(a);
+  return td;
+}
+
 async function refreshRecordings() {
   const tbody = $('#recordings');
   const all = $('#show-all').checked;
@@ -342,13 +359,14 @@ async function refreshRecordings() {
         cell(r.recordTimeMs ? fmtDuration(r.recordTimeMs) : 'in progress'),
         cell(fmtBytes(r.sizeBytes)),
         cell(r.path, 'muted'),
+        downloadCell(r),
       );
       return tr;
     });
     if (!rows.length) {
       const tr = document.createElement('tr');
       tr.append(cell(all ? 'No recordings' : 'No recordings since the list was cleared', 'muted'));
-      tr.firstChild.colSpan = 7;
+      tr.firstChild.colSpan = 8;
       rows.push(tr);
     }
     tbody.replaceChildren(...rows);

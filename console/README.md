@@ -61,6 +61,7 @@ After 8 failed logins from one address in 10 minutes, that address gets 429 for 
 | POST | `/api/config/inputs/:name` | edit (relay-affecting fields refused while recording) |
 | POST | `/api/config/inputs/:name/regenerate-passphrase`, `…/delete` | |
 | POST | `/api/shoot` | `{ shoot }`. Refused while recording. Clears the list |
+| GET | `/api/recordings/download?path=<path from the list>` | Streams the file (`attachment`, single `Range` supported for resume). Operator or admin login only, **not** the API key. Refuses paths outside the recordings dir, symlinks that leave it, hidden folders, `tmp_` partials and non-video types. At most 4 at once (503 beyond). Audited as `recordings.download` |
 | POST | `/api/recordings/clear` | hide entries (files are never deleted) |
 | POST | `/api/inputs/:name/clip` | `{ clip }` |
 | POST | `/api/inputs/:name/take` | `{ next }`: next take number |

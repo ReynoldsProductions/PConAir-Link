@@ -15,6 +15,7 @@ const SAMPLES = {
   'inputs.list': ['GET', '/api/inputs'],
   state: ['GET', '/api/state'],
   'recordings.list': ['GET', '/api/recordings'],
+  'recordings.download': ['GET', '/api/recordings/download'],
   'pipelines.list': ['GET', '/api/pipelines'],
   'pipelines.formats': ['GET', '/api/pipelines/formats'],
   'thumbs.list': ['GET', '/api/thumbs'],

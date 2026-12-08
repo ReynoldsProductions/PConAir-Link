@@ -17,6 +17,8 @@ export const ROUTES = Object.freeze([
   { id: 'status', methods: GET, re: R('/api/status'), role: 'operator', key: true },
   { id: 'inputs.list', methods: GET, re: R('/api/inputs'), role: 'operator', key: true },
   { id: 'state', methods: GET, re: R('/api/state'), role: 'operator', key: true },
+  // File download streams multi-GB bodies: operators and admins only, never the API key.
+  { id: 'recordings.download', methods: GET, re: R('/api/recordings/download'), role: 'operator' },
   { id: 'recordings.list', methods: GET, re: R('/api/recordings'), role: 'operator', key: true },
   { id: 'pipelines.list', methods: GET, re: R('/api/pipelines'), role: 'operator', key: true },
   { id: 'pipelines.formats', methods: GET, re: R('/api/pipelines/formats'), role: 'operator', key: true },

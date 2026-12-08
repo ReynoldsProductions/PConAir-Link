@@ -14,6 +14,7 @@ import { InputConfigError, generatePassphrase } from './inputs-config.js';
 import { parsePreviewPath, proxyPreview } from './preview.js';
 import { createThrottle } from './throttle.js';
 import { createPipelinesRoutes } from './routes/pipelines.js';
+import { serveRecording, createDownloadLimiter } from './recording-download.js';
 import { createMediaRoutes } from './routes/media.js';
 import { createThumbsRoutes } from './routes/thumbs.js';
 
@@ -108,7 +109,7 @@ export function isHttps(req, trustProxy) {
   return Boolean(trustProxy) && String(req.headers['x-forwarded-proto'] ?? '').split(',').pop().trim().toLowerCase() === 'https';
 }
 
-export function createApp({ config, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle(), pipelines, egressClient, switcher, presets, capabilities, media, uploadLimiter, thumbs, statics, users, audit = NO_AUDIT, authenticator, control = createThrottle({ maxFails: 120, windowMs: 60_000, lockMs: 20_000 }), userThrottle = createThrottle({ maxFails: 20, windowMs: 10 * 60_000, lockMs: 5 * 60_000 }), trust = config.trustProxy ? createTrustMatcher(config.trustedProxies ?? [], { log }) : null }) {
+export function createApp({ config, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle(), pipelines, egressClient, switcher, presets, capabilities, media, uploadLimiter, downloadLimiter = createDownloadLimiter(), thumbs, statics, users, audit = NO_AUDIT, authenticator, control = createThrottle({ maxFails: 120, windowMs: 60_000, lockMs: 20_000 }), userThrottle = createThrottle({ maxFails: 20, windowMs: 10 * 60_000, lockMs: 5 * 60_000 }), trust = config.trustProxy ? createTrustMatcher(config.trustedProxies ?? [], { log }) : null }) {
   const viaTrustedProxy = (req) => Boolean(trust?.isTrusted(req.socket?.remoteAddress));
   const authenticate = authenticator ?? createAuthenticator({ config, users });
   const adminRoutes = createAdminRoutes({ users, audit });
@@ -299,6 +300,19 @@ export function createApp({ config, recording, inputs, state, listRecordings, pu
       if (pathname === '/api/inputs') return ok(res, await recording.statuses());
       if (pathname === '/api/status') return ok(res, { shoot: state.get().shoot, clearedAt: state.get().clearedAt, inputs: await recording.statuses() });
       if (pathname === '/api/state') return ok(res, { shoot: state.get().shoot, clearedAt: state.get().clearedAt, recordingsShare: config.recordingsShare || null });
+      if (pathname === '/api/recordings/download') {
+        const rel = url.searchParams.get('path') ?? '';
+        let status = 200;
+        try {
+          return await serveRecording({ req, res, root: config.recordingsDir, rel, headers: { ...SECURITY_HEADERS, 'Cache-Control': 'private, no-store' }, limiter: downloadLimiter });
+        } catch (err) {
+          status = err.status ?? 500;
+          throw err;
+        } finally {
+          if (status === 200) status = res.statusCode;
+          await audit.record({ actor: principal.user, role: principal.role, via: principal.kind, ip, action: 'recordings.download', target: rel, outcome: status < 400 ? 'ok' : 'error', status, detail: { range: req.headers.range ?? null } });
+        }
+      }
       if (pathname === '/api/recordings') return ok(res, await recordings(url.searchParams.get('all') === '1'));
       if (pathname === '/api/config/inputs') return ok(res, inputsConfigView());
       throw new HttpError(404, 'not found');

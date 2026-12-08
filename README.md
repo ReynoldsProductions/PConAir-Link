@@ -54,7 +54,7 @@ docker compose up -d --build
   `2026-11-24_Promo/cam1/interview_T003_2026-11-24_17-06-41_s0.ts`. Metadata goes in a sidecar `.xml`. Existing files are never overwritten. If the stream is re-published mid-take (camera reconnect, switcher restart) OME keeps the take open and starts a new file, so the take becomes `..._s0.ts`, `..._s1.ts`, ...; the status shows the segment count and record/stop lists every file.
 - **Signal health**: live / stalled / none, codec, resolution, fps and bitrate per input, plus relay connection state.
 - **Low-latency HLS preview** in the browser, behind the console login.
-- **Recordings list** with "clear between shoots" (hides only; files are never deleted).
+- **Recordings list** with a **Download** link per finished file (HTTP, resumable, operator/admin login) and "clear between shoots" (hides only; files are never deleted).
 
 ### Program / preview workflow (pipelines)
 
