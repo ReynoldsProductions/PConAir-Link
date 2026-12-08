@@ -272,3 +272,64 @@ Per pipeline `<p>`: `pgm_<p>_state`, `pgm_<p>_role`, `pgm_<p>_onair`, `pgm_<p>_r
 feedback or option id changed, so no upgrade script was needed. The audit watcher also records
 `source.lost` / `source.recovered`. Master control view: `#/mc/<pipeline>` in the console. Feedback colours: PRIMARY green, BACKUP amber, PLACEHOLDER red
 (flashing), MANUAL blue, OFF grey.
+
+## Scheduled playout (phase S0 contract)
+
+Design: [SCHEDULE_PLAN.md](SCHEDULE_PLAN.md). The contract below is enforced by `schedule-model.js`, a pure module
+that exists as two byte-identical copies (`console/src/` and `switcher/src/`, checked by a console test). Both sides
+validate with it; nothing here is implemented in the runner yet.
+
+### Cue shape
+
+```
+{
+  "id": "mid-1",                       // 1-64 chars: letters, digits, _ -; starts with a letter or digit
+  "label": "Mid-roll ad",              // 1-120 chars, no control characters
+  "enabled": true,                     // default true
+  "kind": "cut" | "break" | "playlist",
+  "trigger": { "type": "at", "at": "2026-12-08T20:00:00Z", "tz": "Europe/London" }   // ISO instant with offset + IANA zone
+          | { "type": "offset", "after": "<playlist cue id>", "ms": 600000 }          // 0 to 7 days after that playlist starts
+          | { "type": "manual" },                                                      // run-now only
+  "recur": { "freq": "daily" | "weekly", "days": [0-6], "until": "<ISO>" },           // optional; "at" trigger only; days weekly only (phase 8)
+  "items": [ { "source": "media:ad.mp4", "inMs": 0, "outMs": 30000 } ],              // 1-50 items; a cut has exactly 1
+  "end": { "mode": "return" | "loop" | "hold" | "source", "source": "<ref>", "afterMs": 1 },  // default {mode:"return"}
+  "late": { "skipAfterMs": 5000, "catchUp": false },                                  // defaults shown
+  "failover": "pause" | "allow"                                                        // default "pause"
+}
+```
+
+Source refs: `media:<file>` (no `/`, `\`, `..` or control characters), `input:<n>`, `pgm:<pipeline>`, `bars`, `black`,
+`slate`. `inMs` < `outMs` when both are given. `end.source` is required for mode `source` and refused otherwise.
+Millisecond fields are whole numbers, at most 7 days. Unknown fields are rejected. A schedule holds at most 200 cues,
+unique ids, offset triggers that name an existing `playlist` cue and form no cycle, and at most 64 KiB serialized.
+
+`validateCue(input)` and `validateSchedule(cues)` return `{ ok: true, cue | cues }` (deep-frozen, defaults filled in)
+or `{ ok: false, error }` where `error` is safe to show to a user.
+
+### Console routes (roles and audit log as for other pipeline writes)
+
+| Method | Path | Body | Answer |
+|---|---|---|---|
+| GET | `/api/pipelines/:name/schedule` | | `200 { cues: [cue], schedule: <status object> }` |
+| PUT | `/api/pipelines/:name/schedule/:cueId` | a cue (`id` must equal `:cueId`) | `200 { cue }` created or replaced; `400 { error }` invalid; `404` unknown pipeline |
+| DELETE | `/api/pipelines/:name/schedule/:cueId` | | `200 { ok: true }`; `404` |
+| POST | `/api/pipelines/:name/schedule/:cueId/run` | `{}` | run now; `200 { ok: true }`; `404`, `409` if a cue is already running |
+| POST | `/api/pipelines/:name/schedule/abort` | `{}` | cancel the running cue and return per its `end`; `200 { ok: true }` |
+
+### Switcher routes (internal)
+
+The same paths without the `/api` prefix: `/pipelines/:name/schedule[...]`. The 4 KiB body limit is raised for these
+routes (a long playlist exceeds it) to 64 KiB. Errors are `{ error }` with 400 / 404 / 409.
+
+### `/status` `schedule` object (per pipeline)
+
+```
+schedule: {
+  cues: [cue],                                                   // normalized, as stored
+  running: { cueId, itemIndex, startedAt, endsAt } | null,       // endsAt null for loop/hold
+  next: { cueId, at } | null,                                    // earliest enabled upcoming cue
+  alerts: [ { time, cueId, level, message } ]                    // skipped (late), load failure, abort; last 20
+}
+```
+
+Cuts made by a cue are recorded in `lastCut` and the as-run log with `actor: "schedule:<cueId>"`.
