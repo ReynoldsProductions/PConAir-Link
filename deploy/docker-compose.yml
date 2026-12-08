@@ -1,4 +1,4 @@
-# SRT_Recorder — OvenMediaEngine + SRT relay + engineer console.
+# PConAir Link — OvenMediaEngine + SRT relay + engineer console.
 #
 #   cp .env.example .env   # then fill in every CHANGE_ME (see docs/OPERATIONS.md)
 #   docker compose up -d --build

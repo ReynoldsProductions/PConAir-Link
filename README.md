@@ -1,4 +1,6 @@
-# SRT_Recorder
+# PConAir Link
+
+> A [PConAir](https://github.com/ReynoldsProductions/PConAir) product. PConAir runs the graphics, slides and prompter; PConAir Link brings in the cameras, switches and records the show, and sends the program out.
 
 A front end for SRT-based remote recording and live production: cameras push **encrypted SRT** to a server,
 which records camera-quality files with per-shoot / per-camera / per-take naming. It also runs **program /

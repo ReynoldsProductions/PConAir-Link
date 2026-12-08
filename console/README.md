@@ -1,4 +1,6 @@
-# C2C Console + SRT relay
+# PConAir Link: console + SRT relay
+
+(Component and image names keep the `c2c-` prefix: `c2c-console`, `c2c-relay`, `c2c-switcher`, `c2c-egress`.)
 
 Engineer console for SRT camera recording, backed by OvenMediaEngine (OME). The same codebase
 builds two images:
