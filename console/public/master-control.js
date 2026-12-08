@@ -7,7 +7,7 @@ import {
   SLOTS, ROLE_CLASS, SLOT_CLASS, onAirRole, controlsBlocked, slotState, safeDest, uptime, fmtDuration,
 } from './pipeline-format.js';
 import {
-  tiles, tally, tileHealth, tileLabel, autoReturnOn, isRemoving, logEvents, thumbUrl, liveStream, programStream, bannerNotes, tileForKey, isTypingTarget, eventText, eventLevel,
+  tiles, tally, tileHealth, tileLabel, autoReturnOn, isRemoving, logEvents, thumbUrl, liveStream, programStream, bannerNotes, tileForKey, isTypingTarget, eventText, eventLevel, audioToggle,
 } from './mc-model.js';
 import { humanizeMedia } from './media-model.js';
 import { createSchedulePanel } from './schedule-panel.js';
@@ -393,6 +393,24 @@ export function createMasterControl({ api }) {
     $('#tab-pipelines').click();
   }
 
+  // Browsers start monitors muted; the sound button lets an operator listen to PGM (or PVW) with no extra player.
+  for (const mon of ['.mc-pgm', '.mc-pvw']) {
+    const btn = $(`${mon} .mc-snd`, view);
+    const video = $(`${mon} video`, view);
+    const paint = () => {
+      const a = audioToggle(video.muted);
+      btn.textContent = `${a.icon} ${a.label}`;
+      btn.title = a.title;
+      btn.setAttribute('aria-pressed', String(a.pressed));
+    };
+    btn.addEventListener('click', () => {
+      video.muted = !video.muted;
+      if (!video.muted) video.volume = 1;
+      paint();
+      video.play().catch(() => {});
+    });
+    paint();
+  }
   $('.mc-take', view).addEventListener('click', take);
   $('.mc-emergency', view).addEventListener('click', emergency); // instant: no confirmation
   $('.mc-swap', view).addEventListener('click', () => control('swap'));
