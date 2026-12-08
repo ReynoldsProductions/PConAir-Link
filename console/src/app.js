@@ -15,6 +15,7 @@ import { parsePreviewPath, proxyPreview } from './preview.js';
 import { createThrottle } from './throttle.js';
 import { createPipelinesRoutes } from './routes/pipelines.js';
 import { serveRecording, createDownloadLimiter } from './recording-download.js';
+import { createScheduleRoutes } from './routes/schedule.js';
 import { createMediaRoutes } from './routes/media.js';
 import { createThumbsRoutes } from './routes/thumbs.js';
 
@@ -23,6 +24,7 @@ export { checkBasicAuth } from './auth.js';
 const STATIC_TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
 const STATIC_FILES = new Set(['/index.html', '/app.js', '/preview-player.js', '/inputs-admin.js', '/pipelines.js', '/pipeline-editor.js', '/pipeline-format.js', '/pipeline-slot.js', '/master-control.js', '/mc-model.js', '/media-model.js', '/media-library.js', '/media-upload.js', '/media-replay.js', '/recordings-trash.js', '/input-urls.js', '/master-control.css', '/style.css', '/vendor/hls.min.js']);
 const MAX_BODY_BYTES = 4096;
+const SCHEDULE_BODY_BYTES = 64 * 1024; // a long playlist cue exceeds 4 KiB
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
@@ -58,19 +60,19 @@ const fail = (res, status, error) => json(res, status, { success: false, data: n
 const bodies = new WeakMap();
 const bodyOf = (req) => bodies.get(req);
 
-async function readJson(req) {
+async function readJson(req, limit = MAX_BODY_BYTES) {
   if (bodies.has(req)) return bodies.get(req);
-  const body = await parseJson(req);
+  const body = await parseJson(req, limit);
   bodies.set(req, body);
   return body;
 }
 
-async function parseJson(req) {
+async function parseJson(req, limit) {
   let size = 0;
   const chunks = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > MAX_BODY_BYTES) throw new HttpError(413, 'request body too large');
+    if (size > limit) throw new HttpError(413, 'request body too large');
     chunks.push(chunk);
   }
   if (!size) return {};
@@ -109,12 +111,13 @@ export function isHttps(req, trustProxy) {
   return Boolean(trustProxy) && String(req.headers['x-forwarded-proto'] ?? '').split(',').pop().trim().toLowerCase() === 'https';
 }
 
-export function createApp({ config, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle(), pipelines, egressClient, switcher, presets, capabilities, media, uploadLimiter, downloadLimiter = createDownloadLimiter(), trash, thumbs, statics, users, audit = NO_AUDIT, authenticator, control = createThrottle({ maxFails: 120, windowMs: 60_000, lockMs: 20_000 }), userThrottle = createThrottle({ maxFails: 20, windowMs: 10 * 60_000, lockMs: 5 * 60_000 }), trust = config.trustProxy ? createTrustMatcher(config.trustedProxies ?? [], { log }) : null }) {
+export function createApp({ config, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle(), pipelines, egressClient, switcher, presets, capabilities, media, uploadLimiter, schedule, downloadLimiter = createDownloadLimiter(), trash, thumbs, statics, users, audit = NO_AUDIT, authenticator, control = createThrottle({ maxFails: 120, windowMs: 60_000, lockMs: 20_000 }), userThrottle = createThrottle({ maxFails: 20, windowMs: 10 * 60_000, lockMs: 5 * 60_000 }), trust = config.trustProxy ? createTrustMatcher(config.trustedProxies ?? [], { log }) : null }) {
   const viaTrustedProxy = (req) => Boolean(trust?.isTrusted(req.socket?.remoteAddress));
   const authenticate = authenticator ?? createAuthenticator({ config, users });
   const adminRoutes = createAdminRoutes({ users, audit });
   const mediaRoutes = media ? createMediaRoutes({ media, pipelines, limiter: uploadLimiter, log }) : null;
   const thumbsRoutes = thumbs ? createThumbsRoutes({ thumbs, statics }) : null;
+  const scheduleRoutes = createScheduleRoutes({ pipelines, schedule, media, log });
   const pipelineRoutes = pipelines ? createPipelinesRoutes({ config, pipelines, recording, egressClient, switcher, presets, capabilities, log }) : null;
 
   const needTrash = () => {
@@ -295,6 +298,10 @@ export function createApp({ config, recording, inputs, state, listRecordings, pu
     if (mediaRoutes?.matches(pathname)) {
       const r = await mediaRoutes.handle({ req, url, authKind, ip, readJson });
       if (r.raw) return send(res, r.raw.status, r.raw.body, { 'Content-Type': r.raw.type, ...r.raw.headers });
+      return json(res, r.status, { success: true, data: r.data, error: null });
+    }
+    if (scheduleRoutes.matches(pathname)) {
+      const r = await scheduleRoutes.handle({ req, pathname, readJson: (q) => readJson(q, SCHEDULE_BODY_BYTES), actor: principal.user });
       return json(res, r.status, { success: true, data: r.data, error: null });
     }
     if (pipelineRoutes?.matches(pathname)) {
