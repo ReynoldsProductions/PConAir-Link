@@ -4,7 +4,7 @@
 // its error text is shown as is.
 
 import {
-  KIND_LABEL, STATE_LABEL, cueForPut, BUILTIN_SOURCES, emptyForm, cueToForm, formToCue, moveItem, removeItem, addItem, mediaIndex, totalDuration,
+  KIND_LABEL, STATE_LABEL, cueForPut, BUILTIN_SOURCES, emptyForm, cueToForm, formToCue, moveItem, removeItem, addItem, mediaIndex, totalDuration, sourceRole, roleBadge,
   itemDurationMs, sourceLabel, cueStateFromStatus, describeTrigger, runningInfo, alertLines, sortCues, timelineLayout, controls,
   fmtMs, fmtRelative, startMs, parseDurationMs, localZone, isTimeZone,
 } from './schedule-form.js';
@@ -243,6 +243,12 @@ export function createSchedulePanel({ api, view, getRole = () => document.body.d
       const known = itemDurationMs({ source: it.source }, idx);
       const title = el('span', 'sf-item-name', `${i + 1}. ${sourceLabel(it.source)}${known ? ` (${fmtMs(known)})` : ''}`);
       title.title = it.source;
+      const itemBadge = roleBadge(sourceRole(pipeline, it.source));
+      if (itemBadge) {
+        const pill = el('span', `pill ${itemBadge.label === 'Placeholder' ? 'stalled' : 'pill-muted'} sf-role`, itemBadge.label);
+        pill.title = itemBadge.note;
+        title.append(' ', pill);
+      }
       const inp = (key, ph, lbl) => {
         const f = el('input', 'sf-time');
         f.value = it[key];
@@ -289,6 +295,14 @@ export function createSchedulePanel({ api, view, getRole = () => document.body.d
       img.addEventListener('error', () => { img.hidden = true; });
       const text = el('span', 'sf-media-text');
       text.append(el('strong', '', displayName(m.name)), el('span', 'muted small', mediaDetail(m)));
+      const badge = roleBadge(sourceRole(pipeline, `media:${m.name}`));
+      if (badge) {
+        const pill = el('span', `pill ${badge.label === 'Placeholder' ? 'stalled' : 'pill-muted'} sf-role`, badge.label);
+        pill.title = badge.note;
+        const note = el('span', 'small sf-role-note', badge.note);
+        text.append(pill, note);
+        li.dataset.role = badge.label.toLowerCase();
+      }
       li.append(img, text, button('Add', 'small-btn', () => pick(`media:${m.name}`), { label: `Add ${displayName(m.name)}` }));
       return li;
     }));

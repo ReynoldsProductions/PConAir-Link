@@ -322,3 +322,20 @@ test('the running cue is not due or skipped again', () => {
   const r = ev({ cues: [p], running: runningOf({ itemIndex: 2 }) });
   assert.deepEqual([...find(r, 'start'), ...find(r, 'skip')], []);
 });
+
+test('an item without outMs ends at its known clip length even if the clip never reports ended (looping source)', () => {
+  const brk = cue({ id: 'b', kind: 'break', items: [{ source: 'media:ad.mp4' }] });
+  const durations = { 'media:ad.mp4': 20000 };
+  const base = { cues: [brk], running: runningOf({ cueId: 'b' }), durations };
+  // not before the clip length (+ the slack that lets a real `ended` event win for play-once clips)
+  assert.deepEqual(find(ev({ ...base, now: T0 + 20000 }), 'end'), []);
+  const r = ev({ ...base, now: T0 + 20000 + 250 });
+  assert.deepEqual(find(r, 'end'), [{ type: 'end', cueId: 'b', to: 'input:1', reason: 'complete' }]);
+  // a real ended event still ends it immediately
+  assert.equal(find(ev({ ...base, running: runningOf({ cueId: 'b', ended: true }), now: T0 + 5000 }), 'end').length, 1);
+  // unknown length and no outMs: wait for the engine, as before
+  assert.deepEqual(find(ev({ cues: [brk], running: runningOf({ cueId: 'b' }), now: T0 + 3_600_000 }), 'end'), []);
+  // an explicit outMs still wins and has no slack
+  const out = cue({ id: 'b', kind: 'break', items: [{ source: 'media:ad.mp4', outMs: 5000 }] });
+  assert.equal(find(ev({ cues: [out], running: runningOf({ cueId: 'b' }), durations, now: T0 + 5000 }), 'end').length, 1);
+});
