@@ -98,6 +98,9 @@ export function buildEgressArgs(slot, { sourceUrl } = {}) {
   return [
     '-hide_banner', '-nostats', '-loglevel', 'info', '-progress', 'pipe:1',
     ...inputOptions(sourceUrl),
+    // Pace the copy at the stream's own clock. The SRT tap delivers in bursts; unpaced, ffmpeg forwards them as
+    // bursts and YouTube's ingest renders the audio as stutter (measured A/B, 2026-12-07).
+    '-re',
     '-i', sourceUrl,
     '-map', '0:v:0', '-map', '0:a:0?', '-c', 'copy',
     '-f', format, ...options, url,

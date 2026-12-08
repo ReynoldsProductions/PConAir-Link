@@ -29,7 +29,7 @@ test('all protocols: stream copy, first video + optional audio, progress on stdo
     assert.ok(args.indexOf('-i') < args.indexOf('-c'), protocol);
     assert.equal(opt(args, '-i'), HLS_SRC, protocol);
     assert.ok(args.includes('0:v:0') && args.includes('0:a:0?'), protocol);
-    assert.ok(!args.includes('libx264') && !args.includes('-re'), protocol);
+    assert.ok(!args.includes('libx264'), protocol);
   }
 });
 
@@ -129,4 +129,11 @@ test('parseProgress: key=value lines from -progress', () => {
   assert.deepEqual(parseProgress('total_size=1234'), { key: 'total_size', value: '1234' });
   assert.equal(parseProgress('Input #0, hls, from ...'), null);
   assert.equal(parseProgress('  '), null);
+});
+
+test('every egress copy is paced in real time (-re before -i)', () => {
+  for (const protocol of ['rtmp', 'rtmps', 'srt-caller', 'srt-listener', 'udp', 'hls-push']) {
+    const args = buildEgressArgs({ protocol, url: protocol === 'hls-push' ? 'https://h.example/p.m3u8' : `${protocol}://h.example:1/live`, streamKey: 'k' }, { sourceUrl: HLS_SRC });
+    assert.ok(args.includes('-re') && args.indexOf('-re') < args.indexOf('-i'), protocol);
+  }
 });
