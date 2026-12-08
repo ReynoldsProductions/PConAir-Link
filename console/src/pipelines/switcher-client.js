@@ -6,7 +6,10 @@ export const SWITCHER_ACTIONS = Object.freeze(['cut', 'preview', 'take', 'swap',
 
 const reason = (err) => (err.name === 'TimeoutError' || err.name === 'AbortError' ? 'timeout' : err.message);
 
-export function createSwitcherClient({ url, fetchImpl = fetch, timeoutMs = 1500 } = {}) {
+// A command can load a parked clip into the engine first (up to its 10 s load limit).
+export const COMMAND_TIMEOUT_MS = 15_000;
+
+export function createSwitcherClient({ url, fetchImpl = fetch, timeoutMs = 1500, commandTimeoutMs = COMMAND_TIMEOUT_MS } = {}) {
   const base = String(url ?? '').replace(/\/+$/, '');
 
   async function getJson(path) {
@@ -46,7 +49,7 @@ export function createSwitcherClient({ url, fetchImpl = fetch, timeoutMs = 1500 
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(body),
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: AbortSignal.timeout(commandTimeoutMs),
         });
         const data = await res.json().catch(() => ({}));
         return { ok: res.ok, status: res.status, data };

@@ -199,8 +199,9 @@ export function createSwitcherManager({
       if (e.mode !== 'encode') throw new CommandError(409, `pipeline ${name} is passthrough: nothing to switch`);
       throw new CommandError(409, refused.has(name) ? `pipeline ${name} is not on air: ${refused.get(name)}` : `pipeline ${name} is not on air`);
     }
-    running.command(type, body);
-    return entryStatus(name);
+    const done = running.command(type, body);
+    // a lazy clip that has to load first answers with a promise; everything else is applied synchronously
+    return typeof done?.then === 'function' ? done.then(() => entryStatus(name)) : entryStatus(name);
   }
 
   return Object.freeze({

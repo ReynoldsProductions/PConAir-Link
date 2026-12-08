@@ -87,7 +87,7 @@ export function pipelineCost(spec, encoder, software) {
   const { width, height, fps } = spec.engine.format;
   const [n, d] = fps.split('/').map(Number);
   const ratio = ((n / (d || 1)) * width * height) / (REF_FPS * REF_AREA);
-  const live = spec.live;
+  const live = spec.live + (spec.lazySlots ?? 0); // lazy clips: room for the ones loaded at once, not all of them
   if (encoder === 'nvenc') {
     return { encoder, live, nvencFps: ratio * REF_FPS, nvdecFps: live * SOURCE_DECODE_FPS, cpuThreads: 0 };
   }

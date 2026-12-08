@@ -7,7 +7,7 @@ import {
   SLOTS, ROLE_CLASS, SLOT_CLASS, onAirRole, controlsBlocked, slotState, safeDest, uptime, fmtDuration,
 } from './pipeline-format.js';
 import {
-  tiles, tally, autoReturnOn, isRemoving, logEvents, thumbUrl, liveStream, programStream, bannerNotes, tileForKey, isTypingTarget, eventText, eventLevel,
+  tiles, tally, tileHealth, tileLabel, autoReturnOn, isRemoving, logEvents, thumbUrl, liveStream, programStream, bannerNotes, tileForKey, isTypingTarget, eventText, eventLevel,
 } from './mc-model.js';
 import { humanizeMedia } from './media-model.js';
 
@@ -28,6 +28,7 @@ export function createMasterControl({ api }) {
   let pvwStream = null;
   let dismissed = null; // preview ref hidden with Esc (the switcher keeps it until another is chosen)
   let queue = Promise.resolve();
+  let pendingRef = null; // tile whose preview / cut request is in flight (a parked clip takes 1-3 s to load)
   let tileRefs = [];
   let events = []; // last audit feed
 
@@ -62,9 +63,14 @@ export function createMasterControl({ api }) {
   }
 
   const emergency = () => { dismissed = null; return control('emergency'); };
-  const preview = (tile) => { dismissed = null; return control('preview', { source: tile.ref }); };
+  function withPending(tile, run) {
+    pendingRef = tile.ref;
+    if (p) renderTiles();
+    return run().finally(() => { if (pendingRef === tile.ref) pendingRef = null; if (p) renderTiles(); });
+  }
+  const preview = (tile) => { dismissed = null; return withPending(tile, () => control('preview', { source: tile.ref })); };
   const take = () => { if (canTake()) return control('take'); return undefined; };
-  const cut = (tile) => { dismissed = null; return control('cut', { to: tile.ref }); };
+  const cut = (tile) => { dismissed = null; return withPending(tile, () => control('cut', { to: tile.ref })); };
 
   async function toggleRecord() {
     const active = p?.recording?.recording;
@@ -94,12 +100,11 @@ export function createMasterControl({ api }) {
       const li = ul.querySelector(`[data-ref="${CSS.escape(t.ref)}"]`);
       const state = tally(t, sw);
       li.dataset.tally = state ?? '';
-      const h = sw?.reachable ? (sw.sources?.[t.ref] ?? (t.ref === 'placeholder' ? sw.sources?.slate : null)) : null;
-      li.dataset.health = !h ? 'unknown' : h.healthy ? 'ok' : 'lost';
+      li.dataset.health = tileHealth(t, sw);
       const removing = isRemoving(t, sw);
       li.dataset.removing = removing ? '1' : '';
       $('.tile-badge', li).hidden = !removing;
-      $('.tile-state', li).textContent = state === 'program' ? 'ON AIR' : state === 'preview' ? 'PREVIEW' : h && !h.healthy ? 'NO SIGNAL' : '';
+      $('.tile-state', li).textContent = tileLabel(t, sw, pendingRef);
     });
   }
 

@@ -38,6 +38,30 @@ export function tally(tile, sw) {
   return null;
 }
 
+// A clip that is not loaded in the engine (switcher status state 'parked'): shown muted as "standby".
+export const sourceStatus = (tile, sw) => (sw?.reachable ? (sw.sources?.[tile.ref] ?? (tile.ref === 'placeholder' ? sw.sources?.slate : null)) : null) ?? null;
+export const isParked = (tile, sw) => sourceStatus(tile, sw)?.state === 'parked';
+
+// 'ok' | 'lost' | 'standby' | 'unknown' (the tile's health data attribute).
+export function tileHealth(tile, sw) {
+  const h = sourceStatus(tile, sw);
+  if (!h) return 'unknown';
+  if (h.state === 'parked' || h.state === 'loading') return 'standby';
+  return h.healthy ? 'ok' : 'lost';
+}
+
+// The text in a tile's corner. `pending` = ref whose preview/cut request is still in flight (clip loading).
+export function tileLabel(tile, sw, pending = null) {
+  const t = tally(tile, sw);
+  if (t === 'program') return 'ON AIR';
+  if (pending === tile.ref && isParked(tile, sw)) return 'loading...';
+  const h = sourceStatus(tile, sw);
+  if (h?.state === 'loading') return 'loading...';
+  if (t === 'preview') return 'PREVIEW';
+  if (h?.state === 'parked') return 'standby';
+  return h && !h.healthy ? 'NO SIGNAL' : '';
+}
+
 // Where a still image of this source comes from, or null (draw a labelled tile instead).
 export function thumbUrl(ref) {
   if (ref === 'bars' || ref === 'black' || ref === 'slate') return `/api/thumbs/static/${ref}.jpg`;

@@ -98,6 +98,9 @@ export function validateConfig(input, opts = {}) {
   checkInt(errors, 'degradedFpsPercent', c.degradedFpsPercent, DEGRADED_PERCENT_MIN, DEGRADED_PERCENT_MAX);
   checkInt(errors, 'degradedMs', c.degradedMs, DEGRADED_MS_MIN, DEGRADED_MS_MAX);
   checkInt(errors, 'sharedStallHoldMs', c.sharedStallHoldMs, SHARED_STALL_HOLD_MIN_MS, SHARED_STALL_HOLD_MAX_MS);
+  const lazyIn = Array.isArray(c.lazy) ? c.lazy : [];
+  const lazy = lazyIn.filter((n) => extra.includes(n));
+  if (lazyIn.length !== lazy.length) errors.push('lazy must list extra sources only');
   if (opts.known !== undefined) {
     const known = new Set(opts.known);
     const refs = [['primary', primary], ['backup', rawBackup], ['placeholder', placeholder],
@@ -113,6 +116,7 @@ export function validateConfig(input, opts = {}) {
     backup,
     placeholder,
     extra: Object.freeze([...extra]),
+    ...(lazy.length ? { lazy: Object.freeze([...lazy]) } : {}),
     lossTimeoutMs: c.lossTimeoutMs,
     autoReturn: c.autoReturn,
     stableSeconds: c.stableSeconds,

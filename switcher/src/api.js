@@ -60,7 +60,7 @@ export function createApi({ manager, capabilities, log = console }) {
         return send(res, 400, { error: 'bad pipeline name' });
       }
       const body = await readBody(req);
-      const pipeline = manager.command(name, m[2], body);
+      const pipeline = await manager.command(name, m[2], body); // a lazy clip may have to load first
       return send(res, 200, { ok: true, pipeline });
     } catch (err) {
       if (err instanceof CommandError) return send(res, err.status, { error: err.message });
