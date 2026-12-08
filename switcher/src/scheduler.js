@@ -100,9 +100,16 @@ function projectedDue(cue, byId, running, runs, now, depth = 0) {
   return base === null ? null : base + trigger.ms;
 }
 
+// An item with no outMs normally ends on the engine's `ended` event, but a clip that is also one of the pipeline's
+// own sources (the placeholder, an extra) loops and never reports it. So once its natural length is known the item
+// ends then too, DURATION_SLACK_MS later so that a real `ended` event wins for play-once clips.
+export const DURATION_SLACK_MS = 250;
+
 function endOf(item, itemStartedAt, offsetMs, durations) {
-  if (item.outMs == null) return null; // only an explicit outMs auto-advances; otherwise wait for `ended`
-  return itemStartedAt + (runLength(item, durations, offsetMs) ?? 0);
+  const len = runLength(item, durations, offsetMs);
+  if (item.outMs != null) return itemStartedAt + (len ?? 0);
+  if (len === null) return null; // length unknown: wait for `ended`
+  return itemStartedAt + len + DURATION_SLACK_MS;
 }
 
 export function plannedEnd(cue, startIndex, offsetMs, startedAt, now, durations) {
