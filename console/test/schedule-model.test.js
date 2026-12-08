@@ -59,6 +59,8 @@ const bad = [
   ['id empty', cue({ id: '' }), /id must be/],
   ['id leading dash', cue({ id: '-a' }), /id must be/],
   ['id path chars', cue({ id: '../x' }), /id must be/],
+  ['id reserved', cue({ id: 'abort' }), /reserved/],
+  ['id reserved any case', cue({ id: 'Abort' }), /reserved/],
   ['id too long', cue({ id: 'a'.repeat(65) }), /id must be/],
   ['label missing', cue({ label: undefined }), /label must be/],
   ['label blank', cue({ label: '   ' }), /label must be/],
