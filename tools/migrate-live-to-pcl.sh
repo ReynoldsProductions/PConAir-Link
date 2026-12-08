@@ -57,6 +57,12 @@ done
 
 NEW_SERVICES=()
 for s in "${SERVICES[@]}"; do NEW_SERVICES+=("pcl-${s#c2c-}"); done
+# Only services that are running now are rebuilt and started again; a stopped one (e.g. a lab relay that was
+# switched off on purpose) is renamed in the compose file but stays stopped.
+RUNNING_NEW=()
+for s in "${SERVICES[@]}"; do
+  if [ "$(docker inspect -f '{{.State.Running}}' "$s" 2>/dev/null || echo false)" = "true" ]; then RUNNING_NEW+=("pcl-${s#c2c-}"); fi
+done
 
 # ---- build the transformed files in a scratch dir ----
 WORK="$(mktemp -d)"
@@ -73,6 +79,7 @@ if [ -f "$ENVFILE" ]; then sed -E 's/\bC2C_/PCL_/g' "$ENVFILE" > "$NEW_ENV"; els
 
 # ---- checks on the result ----
 say "== services to migrate: ${SERVICES[*]}  ->  ${NEW_SERVICES[*]}"
+say "== of those, running now (will be rebuilt and started again): ${RUNNING_NEW[*]:-none}"
 say "== data directories: ${DATA_DIRS[*]}  ->  ${DATA_DIRS[*]//c2c-/pcl-}"
 say
 say "== compose changes (only lines that differ):"
@@ -127,20 +134,22 @@ say "== installing the new compose file and .env"
 cp "$NEW_COMPOSE" "$COMPOSE"
 if [ -f "$ENVFILE" ]; then cp "$NEW_ENV" "$ENVFILE"; fi
 
-say "== building and starting: ${NEW_SERVICES[*]}"
-( cd "$STACK_DIR" && docker compose build "${NEW_SERVICES[@]}" && docker compose up -d "${NEW_SERVICES[@]}" )
+say "== building and starting: ${RUNNING_NEW[*]:-none}"
+if [ ${#RUNNING_NEW[@]} -gt 0 ]; then
+  ( cd "$STACK_DIR" && docker compose build "${RUNNING_NEW[@]}" && docker compose up -d "${RUNNING_NEW[@]}" )
+fi
 
 say "== waiting for health (up to 120 s)"
 for i in $(seq 1 24); do
   BAD=0
-  for s in "${NEW_SERVICES[@]}"; do
+  for s in "${RUNNING_NEW[@]}"; do
     st="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$s" 2>/dev/null || echo missing)"
     case "$st" in healthy|running) ;; *) BAD=1 ;; esac
   done
   [ "$BAD" -eq 0 ] && break
   sleep 5
 done
-( cd "$STACK_DIR" && docker compose ps "${NEW_SERVICES[@]}" )
+( cd "$STACK_DIR" && docker compose ps "${RUNNING_NEW[@]}" )
 [ "$BAD" -eq 0 ] || say "WARNING: not all services are healthy yet; check: docker logs pcl-console --tail 50"
 
 cat <<EOF
@@ -148,9 +157,9 @@ cat <<EOF
 Done. Backups: $COMPOSE.bak-$TS-pcl, $ENVFILE.bak-$TS-pcl, and the *.bak-$TS-pcl copies of the data directories.
 Old images were kept. To roll back:
   cd $STACK_DIR
-  docker compose stop ${NEW_SERVICES[*]} && docker compose rm -f ${NEW_SERVICES[*]}
+  docker compose stop ${RUNNING_NEW[*]:-pcl-console} && docker compose rm -f ${RUNNING_NEW[*]:-pcl-console}
   cp docker-compose.yml.bak-$TS-pcl docker-compose.yml; cp .env.bak-$TS-pcl .env
   mv pcl-console c2c-console; mv pcl-switcher c2c-switcher
-  docker compose up -d ${SERVICES[*]}
+  docker compose up -d ${RUNNING_NEW[*]//pcl-/c2c-}
 Users are asked to log in again once. Update Companion (new module id, legacyIds carries connections over).
 EOF
