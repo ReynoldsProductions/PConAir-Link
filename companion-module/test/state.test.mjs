@@ -143,7 +143,9 @@ test('pipeline variable ids are pgm_<sanitised name>_<suffix>', () => {
 		'pgm_main_2_auto_return',
 	])
 		assert.ok(defs[k], k)
-	assert.equal(Object.keys(defs).length, 9)
+	assert.equal(Object.keys(defs).length, 12)
+	for (const k of ['pgm_main_2_sched_running', 'pgm_main_2_sched_next', 'pgm_main_2_sched_next_at'])
+		assert.ok(defs[k], k)
 })
 
 test('main-2 and main_2 share one variable name (documented collision)', () => {

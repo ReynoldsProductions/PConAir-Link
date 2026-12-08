@@ -96,6 +96,47 @@ export interface PipelineView {
 	}
 }
 
+// Scheduled playout (docs/PIPELINES_API.md "Scheduled playout"). Only the fields Companion uses.
+export interface ScheduleCue {
+	id: string
+	label: string
+	enabled: boolean
+	kind: string
+}
+
+export interface ScheduleRunning {
+	cueId: string
+	itemIndex: number
+	startedAt: string
+	endsAt: string | null
+}
+
+export interface ScheduleNext {
+	cueId: string
+	at: string
+}
+
+export interface PipelineSchedule {
+	cues: ScheduleCue[]
+	running: ScheduleRunning | null
+	next: ScheduleNext | null
+}
+
+// GET /api/pipelines/:name/schedule answers { cues, schedule: { running, next, ... } }.
+interface ScheduleResponse {
+	cues?: ScheduleCue[]
+	schedule?: { cues?: ScheduleCue[]; running?: ScheduleRunning | null; next?: ScheduleNext | null }
+}
+
+export const toPipelineSchedule = (raw: ScheduleResponse): PipelineSchedule => ({
+	cues: raw.cues ?? raw.schedule?.cues ?? [],
+	running: raw.schedule?.running ?? null,
+	next: raw.schedule?.next ?? null,
+})
+
+// A cue id as the console accepts it in a path (docs/PIPELINES_API.md, validated again by the console).
+export const CUE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
+
 export class C2CError extends Error {
 	readonly status: number
 	constructor(message: string, status: number) {
@@ -191,6 +232,35 @@ export class C2CClient {
 		this.#call('POST', `/api/pipelines/${encodeURIComponent(name)}/preview`, { source })
 	pipelineTake = async (name: string): Promise<unknown> =>
 		this.#call('POST', `/api/pipelines/${encodeURIComponent(name)}/take`, {})
+	// Schedule status for one pipeline (read with the Bearer key). Polled at a low rate; see loadSchedules().
+	pipelineSchedule = async (name: string): Promise<PipelineSchedule> =>
+		toPipelineSchedule(await this.#call<ScheduleResponse>('GET', `/api/pipelines/${encodeURIComponent(name)}/schedule`))
+	scheduleRun = async (name: string, cueId: string): Promise<unknown> =>
+		this.#call('POST', `/api/pipelines/${encodeURIComponent(name)}/schedule/${encodeURIComponent(cueId)}/run`, {})
+	scheduleAbort = async (name: string): Promise<unknown> =>
+		this.#call('POST', `/api/pipelines/${encodeURIComponent(name)}/schedule/abort`, {})
 	pipelineEmergency = async (name: string): Promise<unknown> =>
 		this.#call('POST', `/api/pipelines/${encodeURIComponent(name)}/emergency`, {})
+}
+
+// Polls each encode pipeline's schedule (passthrough pipelines have none: switcher null, skipped). Never throws.
+// Expected failures are a console without the route (404, 501), a passthrough or unconfigured switcher (409, 503)
+// and an unreachable console (status 0); each maps to null, as does anything else, so one pipeline's schedule
+// problem cannot break the status poll.
+export async function loadSchedules(
+	client: Pick<C2CClient, 'pipelineSchedule'>,
+	pipelines: readonly Pick<PipelineView, 'name' | 'switcher'>[],
+): Promise<Record<string, PipelineSchedule | null>> {
+	const entries = await Promise.all(
+		pipelines
+			.filter((p) => p.switcher !== null)
+			.map(async (p) => {
+				try {
+					return [p.name, await client.pipelineSchedule(p.name)] as const
+				} catch {
+					return [p.name, null] as const
+				}
+			}),
+	)
+	return Object.fromEntries(entries)
 }

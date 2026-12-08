@@ -1,7 +1,13 @@
 import type { CompanionActionDefinitions, DropdownChoice } from '@companion-module/base'
 import type ModuleInstance from './main.js'
-import { C2CError, CUT_TARGETS, OUTPUT_SLOTS, type OutputSlot, type PipelineView } from './api.js'
-import { pipelineAutoReturn, pipelineLocked, pipelineRecording, pipelineSourceRefs } from './state.js'
+import { C2CError, CUE_ID_RE, CUT_TARGETS, OUTPUT_SLOTS, type OutputSlot, type PipelineView } from './api.js'
+import {
+	pipelineAutoReturn,
+	pipelineLocked,
+	pipelineRecording,
+	pipelineSourceRefs,
+	scheduleCueChoices,
+} from './state.js'
 
 const ALL = '__all__'
 
@@ -30,6 +36,8 @@ export type ActionsSchema = {
 	pipeline_preview: { options: { pipeline: string; source: string } }
 	pipeline_take: { options: { pipeline: string } }
 	pipeline_cut_source: { options: { pipeline: string; source: string } }
+	schedule_run: { options: { pipeline: string; cue: string } }
+	schedule_abort: { options: { pipeline: string } }
 	refresh: { options: Record<string, never> }
 }
 
@@ -152,6 +160,7 @@ export function UpdateActions(self: ModuleInstance): void {
 		},
 		...pipelineActions(self),
 		...switcherActions(self),
+		...scheduleActions(self),
 		refresh: {
 			name: 'Refresh status now',
 			options: [],
@@ -445,6 +454,50 @@ export function switcherActions(self: ModuleInstance): CompanionActionDefinition
 			callback: async ({ options }) =>
 				self.run('emergency cut', async () => {
 					await self.client().pipelineEmergency(options.pipeline)
+				}),
+		},
+	}
+}
+
+export type ScheduleActionsSchema = Pick<ActionsSchema, 'schedule_run' | 'schedule_abort'>
+
+// A cue id from an option value, checked against the console's id rule before it goes into a URL path.
+export function cueIdOf(value: string): string {
+	const id = String(value ?? '').trim()
+	if (!CUE_ID_RE.test(id)) throw new C2CError(`invalid cue id: ${id || '(empty)'}`, 400)
+	return id
+}
+
+// Scheduled playout: run a cue now, abort the running cue. The cue dropdown is offered from the polled schedules
+// (allowCustom, so an id can also be typed); the console answers 404 for an unknown cue and 409 if one is running.
+export function scheduleActions(self: ModuleInstance): CompanionActionDefinitions<ScheduleActionsSchema> {
+	const pipeField = pipelineField(self.pipelineNames())
+	const cueChoices = scheduleCueChoices(self.schedules())
+	const cueField = {
+		id: 'cue' as const,
+		type: 'dropdown' as const,
+		label: 'Cue id (pick from the polled schedules, or type one)',
+		choices: cueChoices,
+		default: cueChoices[0]?.id ?? '',
+		allowCustom: true,
+	}
+	return {
+		schedule_run: {
+			name: 'Run schedule cue now',
+			description: 'Runs one cue of the pipeline schedule immediately. Refused while another cue is running.',
+			options: [pipeField, cueField],
+			callback: async ({ options }) =>
+				self.run('run schedule cue', async () => {
+					await self.client().scheduleRun(options.pipeline, cueIdOf(options.cue))
+				}),
+		},
+		schedule_abort: {
+			name: 'Abort running schedule cue',
+			description: 'Cancels the running cue; the pipeline returns as the cue end mode says.',
+			options: [pipeField],
+			callback: async ({ options }) =>
+				self.run('abort schedule cue', async () => {
+					await self.client().scheduleAbort(options.pipeline)
 				}),
 		},
 	}
