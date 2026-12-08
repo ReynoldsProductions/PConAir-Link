@@ -17,7 +17,7 @@ been run; the commands are for the owner.
 | `c2c-proxy` (`c2c-proxy:0.1.0`) | `pcl-proxy` (`pcl-proxy:0.1.0`) |
 | `c2c-encoder:legacy` (encoder image) | `pcl-encoder:legacy` |
 | CI tags `c2c-<name>:ci` | `pcl-<name>:ci` |
-| `ftps-c2c` (external container named in the orchestration rules) | `ftps-pcl` |
+| `ftps-c2c`, `ts-ftps-c2c` (SFTP/FTPS and its Tailscale sidecar in the homelab stack, not part of this repo) | unchanged for now: renaming the sidecar changes its Tailscale node name |
 | npm package `c2c-console` | `pcl-console` |
 
 Unchanged: `ovenmediaengine`, `mediamtx`, stream names (`pgm-<name>`), OME `<Name>`.
@@ -30,7 +30,7 @@ Unchanged: `ovenmediaengine`, `mediamtx`, stream names (`pgm-<name>`), OME `<Nam
 | networks `srt-recorder_default`, `srt-recorder_edge`, `srt-recorder_egress-out` | `pconair-link_default`, `pconair-link_edge`, `pconair-link_egress-out` |
 | e2e npm name `srt-recorder-e2e` | `pconair-link-e2e` |
 | default `RECORDINGS_DIR=/srv/srt-recorder/recordings` | `/srv/pconair-link/recordings` |
-| `deploy/dmz` project `srt-relay-dmz` | unchanged (not a `c2c` or `srt-recorder` name; see the open question in the PR) |
+| `deploy/dmz` project `srt-relay-dmz` | `pconair-link-dmz` |
 
 There are no named volumes in `deploy/docker-compose.yml`; data is bind-mounted (`PCL_DATA_DIR`, `PCL_MEDIA_DIR`,
 `PCL_CERT_DIR`, `RECORDINGS_DIR`, `SWITCHER_STATE_DIR`), so the project rename moves no data.
@@ -95,46 +95,49 @@ renamed freely.
 
 ## 2. Cutover: homelab stack (internal host)
 
-The compose project name changes, so `docker compose` treats the renamed stack as a new project. Stop the old
-project first so containers and networks are not left behind.
+The live PConAir Link services are defined in the main `~/stack/docker-compose.yml`, next to unrelated services
+(Jellyfin, Immich, Ollama, ...). **Never run `docker compose down` or `-p <project> down` for this stack**: it
+stops everything. Only the PConAir Link services are stopped, removed and recreated, by name. A scripted version
+of these steps (dry run by default) is `tools/migrate-live-to-pcl.sh`; the manual steps are:
 
 ```bash
-cd ~/stack            # the directory that holds the compose file running the PConAir Link services
+cd ~/stack
 
-# 1. Back up persisted data (inputs.json, pipelines.json, users, media, switcher state)
-sudo tar czf ~/pcl-backup-$(date +%F).tgz <your PCL data dir> <your switcher state dir>
-cp .env ~/pcl-env-backup
+# 1. Back up the compose file, .env, and the persisted data of the two services
+ts=$(date +%Y%m%d-%H%M)
+cp docker-compose.yml docker-compose.yml.bak-$ts-pcl
+[ -f .env ] && cp .env .env.bak-$ts-pcl
+sudo cp -a c2c-console c2c-console.bak-$ts-pcl
+sudo cp -a c2c-switcher c2c-switcher.bak-$ts-pcl
 
-# 2. Stop and remove the OLD project (containers + networks; bind-mounted data is untouched)
-docker compose -p srt-recorder down        # or the project name your stack actually uses
-docker rmi c2c-console:0.3.0 c2c-relay:0.3.0 c2c-switcher:0.2.0 c2c-egress:0.1.0 c2c-proxy:0.1.0 || true
+# 2. Stop and remove ONLY the old PConAir Link containers (data is bind-mounted and stays on disk)
+docker compose stop c2c-console c2c-egress c2c-switcher
+docker compose rm -f c2c-console c2c-egress c2c-switcher     # add c2c-relay if you run the lab relay here
 
-# 3. Rename bind-mount directories that are named after the old services
-mv ~/stack/c2c-console  ~/stack/pcl-console
-mv ~/stack/c2c-switcher ~/stack/pcl-switcher
+# 3. Rename the bind-mount directories named after the services
+mv c2c-console pcl-console
+mv c2c-switcher pcl-switcher
 
-# 4. Rename the env vars and service names in .env and the compose file
-sed -i -E 's/C2C_/PCL_/g; s/c2c-/pcl-/g' .env docker-compose.yml
-grep -n -i c2c .env docker-compose.yml     # must print nothing
+# 4. Rename service/container/image names, directories and env vars in the compose file and .env
+sed -i -E 's/\bC2C_/PCL_/g; s/\bc2c-(console|egress|switcher|relay|encoder|proxy)/pcl-\1/g' docker-compose.yml
+[ -f .env ] && sed -i -E 's/\bC2C_/PCL_/g' .env
+grep -n -i c2c docker-compose.yml .env      # expect only ftps-c2c / ts-ftps-c2c (external, left alone)
 
-# 5. Optional: move the default recordings path if you used it, and fix RECORDINGS_DIR in .env
-# sudo mv /srv/srt-recorder /srv/pconair-link
+# 5. Build and start only those services (the compose build contexts point at the repo checkout)
+docker compose build pcl-console pcl-egress pcl-switcher
+docker compose up -d pcl-console pcl-egress pcl-switcher
 
-# 6. Build and start under the new project name
-docker compose -p pconair-link build
-docker compose -p pconair-link up -d
-
-# 7. Verify
-docker compose -p pconair-link ps
-docker logs pcl-console --tail 20
+# 6. Verify
+docker compose ps pcl-console pcl-egress pcl-switcher
 curl -s -u "$USER:$PASS" http://localhost:3020/api/status
 ```
+
+Keep the same value for the secrets key: only the variable name changes (`C2C_SECRETS_KEY` to `PCL_SECRETS_KEY`).
+Users are asked to log in again once (new container, new session store).
 
 Then in Companion: import the new `companion-module-pcl-console` package. The `legacyIds` entry carries existing
 connections over to the new module id; confirm the connection comes back with its settings. Update any script or
 button that sends `X-C2C-Request`.
-
-Encrypted pipeline secrets: keep the same key value you had in `C2C_SECRETS_KEY`; only the variable name changes.
 
 ## 3. Cutover: DMZ edge host
 
@@ -149,7 +152,7 @@ docker rmi c2c-relay:0.3.0 || true
 git pull
 
 # 3. Rename .env variables
-sed -i -E 's/C2C_/PCL_/g; s/c2c-/pcl-/g' .env
+sed -i -E 's/\bC2C_/PCL_/g; s/\bc2c-/pcl-/g' .env
 grep -n -i c2c .env           # must print nothing
 
 # 4. Rebuild and start (service and container are now pcl-relay)

@@ -7,7 +7,7 @@
 # The relay holds NO inputs file. It polls the console's read-only sync endpoint for its input list,
 # so what Companion/the console says is enabled is exactly what listens here. All listeners default OFF.
 
-name: srt-relay-dmz
+name: pconair-link-dmz
 
 services:
   pcl-relay:

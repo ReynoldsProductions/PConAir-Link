@@ -90,7 +90,7 @@ HTTPS, roles, audit log, egress-only outbound network (Sonnet).
   Docker compose project `-p wt-<id>` (lowercase), and host ports **only** from your block:
   `20000 + 100 × lane number`, as given in your brief.
 - **Never touch the live stack:** the containers `ovenmediaengine`, `pcl-console`, `pcl-relay`,
-  `mediamtx`, `ftps-pcl` or anything in `~/stack`; host ports 3020, 8897–8912, 9999; the files
+  `mediamtx`, `ftps-c2c` or anything in `~/stack`; host ports 3020, 8897–8912, 9999; the files
   `deploy/.env` and `deploy/data`. Don't restart Docker or change anything on the host itself.
 - **TDD:** test first, 80%+ line coverage, `npm test` green. The console stays free of runtime npm
   dependencies (built-ins only). Follow the existing patterns: injectable `spawn` and clock, pure arg
