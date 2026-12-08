@@ -81,7 +81,7 @@ Stills and loops for placeholders, pure-playback events and mid-stream ads (admi
 - **Replay from recordings (trimming)**: pick any recording on the server, scrub with frame previews, set **in/out** points (seconds or `m:ss`), and import the section as a loop. Nothing is uploaded or copied: the clip is cut straight from the recording by ffmpeg (1 s to `MEDIA_MAX_LOOP_SECONDS`), paths are confined to the recordings directory (traversal, symlink escapes and non-video types refused), and a recording still in progress can be cut up to its length so far. Admin only, audit-logged.
 
 ![Replay from recordings: scrub, set in/out, import](docs/screenshots/replay-trim.png)
-- **Playback**: a replay or any loop plays on program by taking its tile like any other source (looping file source in the switcher), previewed first on PVW. The Media page shows poster-frame thumbnails; live LL-HLS confidence monitoring is available for inputs and programs.
+- **Playback**: there is no dedicated playback UI yet (no player or transport controls for clips; the Media page shows poster-frame thumbnails and the replay panel scrubs still frames). For now a ready clip plays only by being added to a pipeline under **Extra sources**, where it is a looping file source in the switcher: preview it on PVW, then take it. Live LL-HLS confidence monitoring is available for inputs and programs.
 
 ![Media library: the trimmed replay clip next to an uploaded loop, both ready](docs/screenshots/media-library.png)
 
