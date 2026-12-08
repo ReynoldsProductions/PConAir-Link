@@ -45,6 +45,38 @@ const egress = createServer((req, res) => {
 // Fake c2c-switcher on a fixed port (E2E_SWITCHER_PORT, default console port + 1) so tests can drive it:
 //   GET /__calls -> commands received;  POST /__set { reachable?, roles?: { <pipeline>: {...status} } }
 const switcherState = { reachable: true, pipelines: {}, calls: [] };
+// Fake schedule backend (docs/PIPELINES_API.md "Scheduled playout"): cues per pipeline, run / abort, a 409 while running.
+const schedules = {};
+const scheduleOf = (name) => (schedules[name] ??= { cues: [], running: null, next: null, alerts: [] });
+function scheduleRoute(req, res, body) {
+  const m = /^\/pipelines\/([^/]+)\/schedule(?:\/([^/]+?)(\/run)?)?$/.exec(req.url);
+  if (!m) return false;
+  const [name, second, run] = [decodeURIComponent(m[1]), m[2] && decodeURIComponent(m[2]), m[3]];
+  const sch = scheduleOf(name);
+  const fail = (status, error) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify({ error }));
+  if (req.method === 'GET' && !second) return json(res, sch);
+  if (req.method === 'PUT' && second && !run) {
+    sch.cues = [...sch.cues.filter((c) => c.id !== second), body];
+    return json(res, { cue: body });
+  }
+  if (req.method === 'DELETE' && second && !run) {
+    sch.cues = sch.cues.filter((c) => c.id !== second);
+    return json(res, { ok: true });
+  }
+  if (req.method === 'POST' && second === 'abort') {
+    sch.alerts.push({ time: new Date().toISOString(), cueId: sch.running?.cueId ?? null, level: 'warn', message: 'aborted by operator' });
+    sch.running = null;
+    return json(res, { ok: true });
+  }
+  if (req.method === 'POST' && run) {
+    const cue = sch.cues.find((c) => c.id === second);
+    if (!cue) return fail(404, `unknown cue: ${second}`);
+    if (sch.running) return fail(409, 'a cue is already running');
+    sch.running = { cueId: cue.id, itemIndex: 0, startedAt: new Date().toISOString(), endsAt: new Date(Date.now() + 90_000).toISOString() };
+    return json(res, { ok: true });
+  }
+  return fail(404, 'not found');
+}
 const ROLE_OF = { primary: 'PRIMARY', backup: 'BACKUP', placeholder: 'PLACEHOLDER' };
 const switcher = createServer((req, res) => {
   let raw = '';
@@ -59,6 +91,7 @@ const switcher = createServer((req, res) => {
       return json(res, { ok: true });
     }
     if (!switcherState.reachable) return res.destroy();
+    if (scheduleRoute(req, res, body) !== false) return undefined;
     if (req.method === 'GET' && req.url === '/status') return json(res, { pipelines: switcherState.pipelines, error: null });
     if (req.method === 'GET' && req.url === '/capabilities') return json(res, { encoders: ['software'] });
     const m = /^\/pipelines\/([^/]+)\/(\w+)$/.exec(req.url);
