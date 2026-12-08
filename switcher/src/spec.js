@@ -42,8 +42,14 @@ export function tapFor(stream, template = TAP_TEMPLATE) {
   return { uri: `srt://${url.host}?${url.searchParams}`, streamid: streamid ? decodeURIComponent(streamid) : null };
 }
 
-/** One source reference -> engine source spec. `mediaExists(path)` lets the caller check files. */
-export function engineSource(ref, { mediaDir = '/media', template = TAP_TEMPLATE, latencyMs = 120, mediaExists } = {}) {
+/**
+ * One source reference -> engine source spec. `mediaExists(path)` lets the caller check files.
+ * `once: true` (media clips only) plays the clip once instead of looping: engine `loop: false`.
+ */
+export function engineSource(ref, { mediaDir = '/media', template = TAP_TEMPLATE, latencyMs = 120, mediaExists, once = false } = {}) {
+  if (once && !(typeof ref === 'string' && ref.startsWith('media:') && LOOP_EXT[ref.slice(ref.lastIndexOf('.') + 1).toLowerCase()])) {
+    throw new SpecError(`${ref}: once applies to media clips (${Object.keys(LOOP_EXT).join('/')}) only`);
+  }
   if (ref === DEFAULT_PLACEHOLDER) return { spec: { name: ref, type: 'builtin', pattern: 'slate' }, live: false };
   const src = parseSourceRef(ref);
   if (src.kind === 'builtin') {
@@ -58,7 +64,7 @@ export function engineSource(ref, { mediaDir = '/media', template = TAP_TEMPLATE
   const path = posix.join(mediaDir, src.id);
   const missing = mediaExists ? !mediaExists(path) : false;
   if (IMAGE_EXT.has(ext)) return { spec: { name: src.ref, type: 'image', path }, live: false, missing };
-  if (LOOP_EXT[ext]) return { spec: { name: src.ref, type: 'file', path, container: LOOP_EXT[ext], loop: true }, live: true, missing };
+  if (LOOP_EXT[ext]) return { spec: { name: src.ref, type: 'file', path, container: LOOP_EXT[ext], loop: !once }, live: true, missing };
   throw new SpecError(`media ${src.id}: unsupported file type (stills: ${[...IMAGE_EXT].join('/')}; loops: ${Object.keys(LOOP_EXT).join('/')})`);
 }
 
@@ -88,6 +94,7 @@ export function sourceRefs(pipeline) {
 /**
  * Build the run spec for one encode pipeline. Throws SpecError/ContractError/FormatError on a bad entry.
  * opts: { mediaDir, template, mediaExists, holdLastFrame, latencyMs }
+ * `pipeline.sources.once`: optional list of media clip references that play once (default: loop).
  */
 export function buildSpec(pipeline, opts = {}) {
   const name = validatePipelineName(pipeline?.name);
@@ -105,10 +112,11 @@ export function buildSpec(pipeline, opts = {}) {
   const sources = [];
   let live = 0;
   let lazyCount = 0;
+  const onceRefs = new Set(Array.isArray(pipeline.sources.once) ? pipeline.sources.once : []);
   const roles = [pipeline.sources.primary, pipeline.sources.backup, placeholder];
   const lazy = [];
   for (const ref of refs) {
-    const { spec, live: isLive, missing } = engineSource(ref, opts);
+    const { spec, live: isLive, missing } = engineSource(ref, { ...opts, once: onceRefs.has(ref) });
     if (missing) {
       if (ref === placeholder) {
         warnings.push(`placeholder ${ref}: file not found in the media folder, using the built-in slate`);

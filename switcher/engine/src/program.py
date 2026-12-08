@@ -54,6 +54,7 @@ class Program:
         window = cfg.get("repeatWindowMs")
         self.repeat_window_ms = None if window is None else int(window)
         self._repeat = self._repeat_value()
+        self._held = frozenset()   # sources that ended (play-once): their last frame stays on the pad indefinitely
         self._zorder = 0
         self._lock = threading.Lock()
         self._plan = None
@@ -131,6 +132,7 @@ class Program:
             plan = self._plan
             if sid == self.on_air or (plan is not None and not plan.done and sid in (plan.to, plan.prev)):
                 raise OnAirError(f"{sid} is on air")
+            self._held = self._held - {sid}
             vpad, apad = self._vpad[sid], self._apad[sid]
             vsrc, asrc = self._appsrc[("v", sid)], self._appsrc[("a", sid)]
             self._vpad = {k: v for k, v in self._vpad.items() if k != sid}
@@ -169,9 +171,21 @@ class Program:
             if repeat_window_ms is not None:
                 self.repeat_window_ms = int(repeat_window_ms)
             self._repeat = self._repeat_value()
-            for pad in self._vpad.values():
-                pad.set_property("max-last-buffer-repeat", self._repeat)
+            for sid, pad in self._vpad.items():
+                pad.set_property("max-last-buffer-repeat", self._pad_repeat(sid))
             return self.settings()
+
+    def _pad_repeat(self, sid) -> int:
+        return Gst.CLOCK_TIME_NONE if sid in self._held else self._repeat
+
+    def hold_source(self, sid: str, held: bool) -> None:
+        """A play-once source ended (held=True): keep its last frame on the compositor pad for as long as it stays
+        silent. held=False (it starts again, or is removed) goes back to the program-wide repeat window."""
+        with self._lock:
+            self._held = (self._held | {sid}) if held else (self._held - {sid})
+            pad = self._vpad.get(sid)
+            if pad is not None:
+                pad.set_property("max-last-buffer-repeat", self._pad_repeat(sid))
 
     def settings(self) -> dict:
         unlimited = self._repeat == Gst.CLOCK_TIME_NONE

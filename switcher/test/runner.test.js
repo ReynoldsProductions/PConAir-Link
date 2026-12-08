@@ -400,3 +400,21 @@ test('start-up grace: operator cut works during grace; an engine restart re-arms
   run(ctx, 8000, []);
   assert.equal(ctx.runner.status().onAir, B);
 });
+
+test('an ended play-once source holds its last frame and is not lost (S1)', () => {
+  const ctx = setup();
+  ctx.sup.connect();
+  run(ctx, 2000, [A, B]);
+  for (let i = 0; i < 40; i += 1) {
+    ctx.t.advance(100);
+    const now = ctx.t.monotonic() - 3;
+    const hb = heartbeat(now, { [A]: [], [B]: [now - 60, now - 10] });
+    hb.sources[A] = { ...hb.sources[A], state: 'ended', fps: null, fpsNominal: null };
+    ctx.sup.event(hb);
+  }
+  ctx.sup.event({ type: 'ended', source: A, monoMs: 1, t: 1 });
+  const s = ctx.runner.status();
+  assert.equal(s.role, 'PRIMARY', 'no failover for 4 s of an ended on-air source');
+  assert.equal(s.onAir, A);
+  assert.ok(!s.alerts.some((a) => a.code === 'source-lost'));
+});

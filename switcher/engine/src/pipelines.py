@@ -228,6 +228,14 @@ def appsrc_props(kind, latency_ns):
 MIN_REPEAT_FRAMES = 2
 
 
+def eos_action(cfg):
+    """What a source does when its sub-pipeline reaches EOS: 'loop' (file loop, the default), 'ended' (file with
+    loop:false: play once, hold the last frame) or 'restart' (everything else: a live source whose sender hung up)."""
+    if cfg.get("type") != "file":
+        return "restart"
+    return "loop" if cfg.get("loop", True) else "ended"
+
+
 def repeat_ns(hold_last_frame, freeze, window_ms, frame_ns, unlimited):
     """max-last-buffer-repeat of the compositor pads: how long a silent source's last frame stays on screen.
 
@@ -307,6 +315,8 @@ def validate_source(spec):
             raise ValueError(f"{kind} source needs a path")
         if kind == "file" and spec.get("container", "mp4") not in ("mp4", "ts"):
             raise ValueError("file container must be mp4 or ts")
+        if kind == "file" and "loop" in spec and not isinstance(spec["loop"], bool):
+            raise ValueError("loop must be true or false")
     elif spec.get("pattern") not in BUILTIN_PATTERNS:
         raise ValueError(f"built-in pattern must be one of {', '.join(BUILTIN_PATTERNS)}")
     return spec

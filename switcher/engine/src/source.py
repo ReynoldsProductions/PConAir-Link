@@ -15,7 +15,7 @@ from gi.repository import GLib, Gst
 
 from gstutil import share_cuda_context
 from pipelines import (FrameHistory, FrameRate, audio_chain, audio_decoder, caps_fps, codec_of_caps, connect_verdict,
-                       is_still, source_head, still_description, video_chain)
+                       eos_action, is_still, source_head, still_description, video_chain)
 from retimer import Retimer
 
 log = logging.getLogger("source")
@@ -86,6 +86,7 @@ class Source:
     def start(self) -> None:
         self.generation += 1
         gen = self.generation
+        self.program.hold_source(self.sid, False)   # a play-once clip that ended starts again from 0
         try:
             pipeline = Gst.parse_launch(self._describe())
         except (GLib.Error, ValueError, KeyError) as err:
@@ -229,12 +230,30 @@ class Source:
                             (dbg or "").splitlines()[-1][:300] if dbg else "")
             self._schedule_restart(f"error: {err.message}")
         elif msg.type == Gst.MessageType.EOS:
-            if self.cfg.get("type") == "file" and self.cfg.get("loop", True):
+            action = eos_action(self.cfg)
+            if action == "loop":
                 self._loop_seek()
+            elif action == "ended":
+                self._end()
             else:
                 self._schedule_restart("eos")
         elif msg.type == Gst.MessageType.SEGMENT_DONE:
             self._loop_seek(flush=False)
+
+    def _end(self) -> None:
+        """Play-once clip reached EOS (main thread): free its decoders, keep its last frame on the program pad,
+        send no more audio (silence) and tell the controller. Starts again only on restart / PUT /sources."""
+        if self.state == "ended":
+            return
+        self._cancel_retry()
+        self.generation += 1          # ignore late callbacks from the finished pipeline
+        self.program.hold_source(self.sid, True)
+        self._teardown()
+        self.failures = 0
+        self.last_error = None
+        self._set_state("ended")
+        self.emit({"type": "ended", "source": self.sid, "monoMs": int(mono_ms()), "frames": self.frames})
+        log.info("source %s: ended (played once, holding the last frame)", self.sid)
 
     def _loop_seek(self, flush: bool = True) -> None:
         pipeline = self.pipeline
@@ -246,7 +265,7 @@ class Source:
 
     def watchdog(self) -> None:
         """Called every 250 ms from the main loop."""
-        if self.state in ("stopped", "retrying", "error", "idle"):
+        if self.state in ("stopped", "retrying", "error", "idle", "ended"):
             return
         now = mono_ms()
         if self.state == "live" and self.last_frame_ms is not None:
