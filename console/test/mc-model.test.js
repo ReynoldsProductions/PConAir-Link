@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   tiles, tally, tileHealth, tileLabel, isRemoving, logEvents, dedupeEvents, thumbUrl, liveStream, programStream, isBuiltin, bannerNotes, tileForKey, isTypingTarget, eventText, eventLevel, autoReturnOn, backupHeld,
+  audioToggle,
 } from '../public/mc-model.js';
 import { editWarnings } from '../public/pipeline-format.js';
 
@@ -166,4 +167,10 @@ test('tiles: parked clips are standby, loading while their request is pending, l
   assert.equal(tileLabel(clip, { ...sw('live', true), preview: 'media:loop.mp4' }), 'PREVIEW');
   assert.equal(tileLabel(clip, sw('retrying')), 'NO SIGNAL');
   assert.equal(tileHealth(clip, { reachable: false }), 'unknown');
+});
+
+test('audioToggle describes the monitor sound button for each state', () => {
+  assert.deepEqual(audioToggle(true), { label: 'Unmute', pressed: false, icon: '🔇', title: 'Monitor sound is off - click to listen' });
+  assert.deepEqual(audioToggle(false), { label: 'Mute', pressed: true, icon: '🔊', title: 'Monitor sound is on - click to mute' });
+  assert.equal(audioToggle(undefined).label, 'Unmute'); // a video element that has not reported yet counts as muted
 });

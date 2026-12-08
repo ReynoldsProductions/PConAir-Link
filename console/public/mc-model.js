@@ -177,3 +177,11 @@ export const autoReturnOn = (p) => p?.failover?.autoReturn === 'after-stable';
 
 // "Backup held": on the backup (failover active) and the engineer chose to stay there until they cut back.
 export const backupHeld = (p) => Boolean(p?.switcher?.reachable && p.switcher.failoverActive && p.switcher.role === 'BACKUP' && !autoReturnOn(p));
+
+/** Label/state for a monitor's sound button; browsers start the video muted, so the first click listens. */
+export function audioToggle(muted) {
+  const off = muted !== false;
+  return off
+    ? { label: 'Unmute', pressed: false, icon: '🔇', title: 'Monitor sound is off - click to listen' }
+    : { label: 'Mute', pressed: true, icon: '🔊', title: 'Monitor sound is on - click to mute' };
+}
