@@ -48,12 +48,17 @@ cue = {
          | { type: 'offset', after: <playlist cue id>, ms: <int> }     // relative to a running playlist
          | { type: 'manual' },                                         // "run now" only
   recur?: { freq: 'daily'|'weekly', days?: [0-6], until?: <ISO> },     // phase 6
-  items: [ { source: 'media:<file>' | <any source ref>, inMs?, outMs? } ],   // cut: 1 item; break/playlist: 1..n
+  items: [ { source: 'media:<file>' | <any source ref>, outMs? } ],   // cut: 1 item; break/playlist: 1..n
   end: { mode: 'return' | 'loop' | 'hold' | 'source', source?: <ref>, afterMs?: <max duration> },
   late: { skipAfterMs: 5000, catchUp: false },                         // missed-cue policy
   failover: 'pause' | 'allow'                                          // default pause while a cue is on air
 }
 ```
+
+Decisions after S3 (lane S3b): `inMs` is refused (no engine seek; a catch-up resumes the right item but restarts it).
+`media:` items are registered as cue-owned lazy clips by the pipeline, so they need not be in `pipelines.json`.
+Clip lengths are reported by the engine (`durationMs` in the heartbeat of a loaded file). Cues carry a read-only
+`state` (scheduled / running / skipped / done / disabled). A disabled pipeline keeps its cues.
 
 `return` goes back to whatever was on air when the cue started. Validation lives in one pure module shared by
 the switcher and the console (`schedule-model.js`).

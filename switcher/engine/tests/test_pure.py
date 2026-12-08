@@ -10,13 +10,21 @@ from fractions import Fraction
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from cutplan import FULL, HALF, CutPlan  # noqa: E402
-from pipelines import (FrameHistory, FrameRate, audio_chain, audio_decoder, caps_fps, codec_of_caps, connect_verdict,  # noqa: E402
+from pipelines import (FrameHistory, FrameRate, audio_chain, audio_decoder, caps_fps, codec_of_caps, connect_verdict, duration_ms,  # noqa: E402
                        eos_action, gop_frames, is_still, letterbox, output_description, parse_fps, program_description, source_head,
                        still_description, video_chain, video_encoder)
 from retimer import Retimer  # noqa: E402
 
 FMT = {"width": 1920, "height": 1080, "fps": "60000/1001"}
 MS = 1_000_000
+
+
+class DurationMsTest(unittest.TestCase):
+    def test_values(self):
+        self.assertEqual(duration_ms(30_000 * MS), 30_000)
+        self.assertEqual(duration_ms(1_999_999), 1)
+        for bad in (0, -1, None, 2 ** 64 - 1, "x", 1.5):
+            self.assertIsNone(duration_ms(bad), bad)
 
 
 class EosActionTest(unittest.TestCase):

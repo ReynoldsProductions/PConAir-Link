@@ -228,6 +228,13 @@ def appsrc_props(kind, latency_ns):
 MIN_REPEAT_FRAMES = 2
 
 
+def duration_ms(ns):
+    """GStreamer duration (ns) -> whole ms, or None when unknown (negative / GST_CLOCK_TIME_NONE / not a number)."""
+    if not isinstance(ns, int) or ns <= 0 or ns >= 2 ** 62:
+        return None
+    return ns // 1_000_000
+
+
 def eos_action(cfg):
     """What a source does when its sub-pipeline reaches EOS: 'loop' (file loop, the default), 'ended' (file with
     loop:false: play once, hold the last frame) or 'restart' (everything else: a live source whose sender hung up)."""

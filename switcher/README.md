@@ -100,6 +100,11 @@ deferred, settings, error }`.
 
 ### Clips are loaded on demand
 
+Clips used by stored schedule cues (`media:` items) are added by `buildSpec(pipeline, { cueMedia })` as **cue-owned**
+lazy extras (`spec.cueOwned`): same load / LRU machinery, counted in `lazySlots`, but no operator tile, no failover
+role and no operator cut. The manager rebuilds the spec when cues change (`schedule.put` / `remove` reconcile) and
+removes a clip once no stored cue uses it.
+
 Media loops (mp4/mov/m4v/ts/mts) that are *extras* of a pipeline (not primary, backup or placeholder) are **lazy**:
 they have a tile and are valid for preview and cut, but they are not put into the engine (no NVDEC) until needed.
 `spec.js` marks them `lazy: true` and leaves them out of `live`; `capacity.js` reserves `lazySlots = min(lazyCount, 2)`

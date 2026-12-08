@@ -14,7 +14,7 @@ import time
 from gi.repository import GLib, Gst
 
 from gstutil import share_cuda_context
-from pipelines import (FrameHistory, FrameRate, audio_chain, audio_decoder, caps_fps, codec_of_caps, connect_verdict,
+from pipelines import (FrameHistory, duration_ms, FrameRate, audio_chain, audio_decoder, caps_fps, codec_of_caps, connect_verdict,
                        eos_action, is_still, source_head, still_description, video_chain)
 from retimer import Retimer
 
@@ -56,6 +56,7 @@ class Source:
         self.caps_str = None
         self.codec = None
         self.last_error = None
+        self.duration_ms = None   # natural length of a file source, once it is live
         self.lead_ms = {}   # kind -> [min, max] of (out_pts - now) in ms since last status read
         self.diag = {}      # per-connection pipeline counters (see _new_diag)
         self.last_in_ms = None  # last buffer into a decoder chain (connect watchdog)
@@ -119,6 +120,7 @@ class Source:
             self.last_in_ms = None
             self.rate.reset()
             self.caps_str = None
+            self.duration_ms = None
         self._set_state("connecting")
         if pipeline.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
             self._schedule_restart("set_state PLAYING failed")
@@ -346,8 +348,17 @@ class Source:
         if self.state != "live":
             self.failures = 0
             self.last_error = None
+            self._query_duration()
             self._set_state("live")
         return False
+
+    def _query_duration(self) -> None:
+        """Length of a file source (main thread, once frames flow); the scheduler uses it for end times."""
+        pipeline = self.pipeline
+        if pipeline is None or self.cfg.get("type") != "file":
+            return
+        ok, dur = pipeline.query_duration(Gst.Format.TIME)
+        self.duration_ms = duration_ms(dur) if ok else None
 
     # ------------------------------------------------------------------ status
     def _set_state(self, state: str, **detail) -> None:
@@ -363,7 +374,8 @@ class Source:
             times = self.history.drain(last)
             fps, nominal = self.rate.measure(mono_ms()) if self.state == "live" else (None, None)
         return {"state": self.state, "lastFrameMonoMs": None if last is None else int(last), "frameTimes": times,
-                "fps": fps, "fpsNominal": nominal}
+                "fps": fps, "fpsNominal": nominal,
+                **({"durationMs": self.duration_ms} if self.duration_ms is not None else {})}
 
     def fps(self) -> float:
         now = mono_ms()

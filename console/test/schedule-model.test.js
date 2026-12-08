@@ -37,7 +37,7 @@ test('valid variants', () => {
     playlist({ end: { mode: 'loop', afterMs: 60000 } }),
     playlist({ end: { mode: 'hold' } }),
     playlist({ end: { mode: 'source', source: 'pgm:main' } }),
-    playlist({ items: [{ source: 'media:a.mp4', inMs: 0, outMs: 1000 }, { source: 'black', inMs: 500 }, { source: 'slate', outMs: 9 }] }),
+    playlist({ items: [{ source: 'media:a.mp4', outMs: 1000 }, { source: 'black' }, { source: 'slate', outMs: 9 }] }),
     cue({ id: 'after', trigger: { type: 'offset', after: 'show', ms: 0 } }),
     cue({ recur: { freq: 'daily', until: '2027-01-01T00:00:00+01:00' } }),
     cue({ recur: { freq: 'weekly', days: [5, 1, 3] } }),
@@ -105,10 +105,9 @@ const bad = [
   ['item source missing', cue({ items: [{}] }), /items\[0\].source/],
   ['item source path', cue({ items: [{ source: 'media:../etc/passwd' }] }), /items\[0\].source/],
   ['item second bad', cue({ items: [{ source: 'bars' }, { source: 'tv' }] }), /items\[1\].source/],
-  ['item inMs negative', cue({ items: [{ source: 'bars', inMs: -1 }] }), /inMs must be/],
+  ['item inMs (no seek yet)', cue({ items: [{ source: 'bars', inMs: 0 }] }), /inMs is not supported/],
+  ['item inMs with outMs', cue({ items: [{ source: 'bars', inMs: 5, outMs: 9 }] }), /inMs is not supported/],
   ['item outMs float', cue({ items: [{ source: 'bars', outMs: 1.2 }] }), /outMs must be/],
-  ['item in == out', cue({ items: [{ source: 'bars', inMs: 5, outMs: 5 }] }), /inMs must be less than outMs/],
-  ['item in > out', cue({ items: [{ source: 'bars', inMs: 9, outMs: 5 }] }), /inMs must be less than outMs/],
   ['end not object', cue({ end: 'loop' }), /end must be an object/],
   ['end unknown field', cue({ end: { mode: 'return', x: 1 } }), /end: unknown field x/],
   ['end mode bad', cue({ end: { mode: 'stop' } }), /end.mode/],
@@ -182,7 +181,7 @@ const badSched = [
     playlist({ id: 'p3', trigger: { type: 'offset', after: 'p2', ms: 0 } }),
   ], /form a cycle/],
   ['over 64 KiB', Array.from({ length: 30 }, (_, i) => playlist({
-    id: `p${i}`, items: Array.from({ length: MAX_ITEMS }, (__, j) => ({ source: `media:${'n'.repeat(60)}${i}-${j}.mp4`, inMs: 0, outMs: 1000 })),
+    id: `p${i}`, items: Array.from({ length: MAX_ITEMS }, (__, j) => ({ source: `media:${'n'.repeat(60)}${i}-${j}.mp4`, outMs: 1000 })),
   })), /larger than 64 KiB/],
 ];
 for (const [name, input, re] of badSched) {

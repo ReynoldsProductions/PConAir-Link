@@ -291,7 +291,7 @@ validate with it. The switcher routes and runner (lane S3) are implemented; time
           | { "type": "offset", "after": "<playlist cue id>", "ms": 600000 }          // 0 to 7 days after that playlist starts
           | { "type": "manual" },                                                      // run-now only
   "recur": { "freq": "daily" | "weekly", "days": [0-6], "until": "<ISO>" },           // optional; "at" trigger only; days weekly only (phase 8)
-  "items": [ { "source": "media:ad.mp4", "inMs": 0, "outMs": 30000 } ],              // 1-50 items; a cut has exactly 1
+  "items": [ { "source": "media:ad.mp4", "outMs": 30000 } ],                          // 1-50 items; a cut has exactly 1
   "end": { "mode": "return" | "loop" | "hold" | "source", "source": "<ref>", "afterMs": 1 },  // default {mode:"return"}
   "late": { "skipAfterMs": 5000, "catchUp": false },                                  // defaults shown
   "failover": "pause" | "allow"                                                        // default "pause"
@@ -299,7 +299,7 @@ validate with it. The switcher routes and runner (lane S3) are implemented; time
 ```
 
 Source refs: `media:<file>` (no `/`, `\`, `..` or control characters), `input:<n>`, `pgm:<pipeline>`, `bars`, `black`,
-`slate`. `inMs` < `outMs` when both are given. `end.source` is required for mode `source` and refused otherwise.
+`slate`. `outMs` stops a clip early. `inMs` (start inside a clip) is refused for now: the engine cannot seek, so a clip always plays from its start, and a catch-up (`late.catchUp`) resumes at the right item but restarts it. `end.source` is required for mode `source` and refused otherwise.
 Millisecond fields are whole numbers, at most 7 days. Unknown fields are rejected. A schedule holds at most 200 cues,
 unique ids, offset triggers that name an existing `playlist` cue and form no cycle, and at most 64 KiB serialized.
 
@@ -325,11 +325,23 @@ routes (a long playlist exceeds it) to 64 KiB. Errors are `{ error }` with 400 /
 
 ```
 schedule: {
-  cues: [cue],                                                   // normalized, as stored
+  cues: [cue + state],                                           // normalized, as stored, plus a read-only `state`
   running: { cueId, itemIndex, startedAt, endsAt } | null,       // endsAt null for loop/hold
   next: { cueId, at } | null,                                    // earliest enabled upcoming cue
   alerts: [ { time, cueId, level, message } ]                    // skipped (late), load failure, abort; last 20
 }
 ```
+
+`cue.state` (also on the cues of `GET .../schedule`; never accepted on PUT) is one of `scheduled` (waiting for its
+time, or manual / recurring), `running`, `skipped` (skipped for its current due time: late or busy), `done` (a
+non-recurring `at` or `offset` cue that has started and finished) or `disabled`. A pipeline that is not running lists
+its saved cues without `state`.
+
+Cue media: a `media:<file>` item need not be listed in `pipelines.json`. The switcher registers it for the pipeline as
+a cue-owned lazy clip (parked until preloaded, at most 2 clips loaded at once, least recently used evicted), with no
+operator tile and no failover role; an operator cut / preview of it is 409. It is dropped again when no stored cue
+references it. A file that does not exist fails that item (alert `schedule-load-failed`, the program stays where it
+is). Clip lengths come from the engine once a clip is loaded, so `endsAt` of an item without `outMs` is `null` until
+then. The cues of a disabled or stopped pipeline are kept and returned by GET.
 
 Cuts made by a cue are recorded in `lastCut` and the as-run log with `actor: "schedule:<cueId>"`.

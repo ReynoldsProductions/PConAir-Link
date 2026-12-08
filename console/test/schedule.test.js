@@ -88,7 +88,7 @@ test('delete refuses a cue another cue follows', async () => {
 test('64 KiB body limit: a long playlist passes, an oversized body is 413', async () => {
   const { t, j } = await setup();
   try {
-    const items = Array.from({ length: 50 }, () => ({ source: 'media:long-' + 'n'.repeat(100) + '.mp4', inMs: 0, outMs: 1000 }));
+    const items = Array.from({ length: 50 }, () => ({ source: 'media:long-' + 'n'.repeat(100) + '.mp4', outMs: 1000 }));
     const big = cue({ id: 'pl', kind: 'playlist', label: 'L'.repeat(100), items });
     assert.ok(JSON.stringify(big).length > 4096);
     assert.equal((await j(t.put('/api/pipelines/main/schedule/pl', big))).status, 200);
@@ -160,5 +160,16 @@ test('roles: operator may use schedule routes; API key may read, run, abort but 
     const noCsrf = { Authorization: OP_AUTH, 'Content-Type': 'application/json' };
     assert.equal((await j(t.put('/api/pipelines/main/schedule/ad1', cue(), noCsrf))).status, 403);
     assert.equal((await j(t.get('/api/pipelines/main/schedule', {}))).status, 401);
+  } finally { await t.close(); }
+});
+
+test('cues listed by the switcher carry a read-only state: it reaches GET and never trips validation of a later PUT', async () => {
+  const { t, sched, j } = await setup();
+  try {
+    sched.cues = [{ ...cue({ id: 'old', enabled: true, end: { mode: 'return' }, late: { skipAfterMs: 5000, catchUp: false }, failover: 'pause', label: 'Old' }), state: 'done' }];
+    let r = await j(t.get('/api/pipelines/main/schedule'));
+    assert.equal(r.json.data.cues[0].state, 'done');
+    r = await j(t.put('/api/pipelines/main/schedule/ad1', cue()));
+    assert.equal(r.status, 200);
   } finally { await t.close(); }
 });

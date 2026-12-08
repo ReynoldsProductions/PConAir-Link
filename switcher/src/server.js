@@ -46,7 +46,7 @@ const enginePath = env.ENGINE_PATH || join(here, '..', 'engine', 'src', 'engine.
 const makeRunner = ({ spec, encoder, snapshot }) => createRunner({
   spec, encoder, snapshot, gpu: caps.gpu?.index ?? null, monotonic: monotonicMs,
   output: programOutput(spec.engine.stream, outputOpts), secrets: [passphrase],
-  onPersist: (name, entry) => store.put(name, entry),
+  onPersist: (name, entry) => store.put(name, entry), fileExists: existsSync,
   makeSupervisor: ({ name, onEvent, onLifecycle }) => createEngineSupervisor({
     name, runDir, enginePath, python: env.PYTHON || 'python3', onEvent, onLifecycle,
   }),

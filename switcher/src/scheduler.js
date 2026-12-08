@@ -105,7 +105,7 @@ function endOf(item, itemStartedAt, offsetMs, durations) {
   return itemStartedAt + (runLength(item, durations, offsetMs) ?? 0);
 }
 
-function plannedEnd(cue, startIndex, offsetMs, startedAt, now, durations) {
+export function plannedEnd(cue, startIndex, offsetMs, startedAt, now, durations) {
   const caps = [];
   if (cue.end.afterMs != null) caps.push(startedAt + cue.end.afterMs);
   const natural = ['return', 'source'].includes(cue.end.mode);
