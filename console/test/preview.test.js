@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePreviewPath, proxyPreview } from '../src/preview.js';
+import { parsePreviewPath, proxyPreview, previewAllowed } from '../src/preview.js';
 
 test('parsePreviewPath accepts only app/input/file with media extensions', () => {
   assert.deepEqual(parsePreviewPath('/app/cam1/llhls.m3u8', 'app'), { input: 'cam1', file: 'llhls.m3u8' });
@@ -42,4 +42,15 @@ test('proxyPreview returns 502 when upstream is down', async () => {
   const res = fakeRes();
   await proxyPreview({ req: { method: 'GET' }, res, url: new URL('http://h/app/cam1/llhls.m3u8'), upstreamBase: 'http://ome:3333', fetchImpl: async () => { throw new TypeError('fetch failed'); } });
   assert.equal(res.status, 502);
+});
+
+test('previewAllowed: configured inputs and the program of an existing pipeline, nothing else', () => {
+  const deps = { findInput: (n) => (n === 'cam1' ? { name: 'cam1' } : null), findPipeline: (n) => (n === 'fx2test' ? { name: 'fx2test' } : null) };
+  assert.equal(previewAllowed('cam1', deps), true);
+  assert.equal(previewAllowed('pgm-fx2test', deps), true);
+  assert.equal(previewAllowed('pgm-fx2test__fb', deps), true); // a rendition of the same pipeline
+  assert.equal(previewAllowed('pgm-nope', deps), false);
+  assert.equal(previewAllowed('pgm-', deps), false);
+  assert.equal(previewAllowed('fx2test', deps), false); // the bare pipeline name is not a stream
+  assert.equal(previewAllowed('unknown', deps), false);
 });

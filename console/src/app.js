@@ -12,7 +12,7 @@ import { createAdminRoutes } from './routes/admin.js';
 import { secretsOf } from './pipelines/views.js';
 import { EMPTY_RELAY_INFO } from './relay-poller.js';
 import { InputConfigError, generatePassphrase } from './inputs-config.js';
-import { parsePreviewPath, proxyPreview } from './preview.js';
+import { parsePreviewPath, proxyPreview, previewAllowed } from './preview.js';
 import { createThrottle } from './throttle.js';
 import { createPipelinesRoutes } from './routes/pipelines.js';
 import { serveRecording, createDownloadLimiter } from './recording-download.js';
@@ -407,7 +407,7 @@ export function createApp({ config, relayInfo = () => EMPTY_RELAY_INFO, recordin
 
     const preview = req.method === 'GET' && config.omePreviewUrl ? parsePreviewPath(pathname, config.omeApp ?? 'app') : null;
     if (preview) {
-      if (!inputs.find(preview.input)) return fail(res, 404, 'unknown input');
+      if (!previewAllowed(preview.input, { findInput: (n) => inputs.find(n), findPipeline: (n) => pipelines?.find(n) ?? null })) return fail(res, 404, 'unknown stream');
       return proxyPreview({ req, res, url, upstreamBase: config.omePreviewUrl, fetchImpl });
     }
 
