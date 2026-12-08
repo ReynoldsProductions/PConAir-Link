@@ -14,7 +14,7 @@ export const MAX_CUES = 200;
 export const MAX_DURATION_MS = 7 * 24 * 3600 * 1000;
 export const DEFAULT_LATE_SEC = 5;
 export const KIND_LABEL = Object.freeze({ cut: 'Timed cut', break: 'Break', playlist: 'Playlist' });
-export const STATE_LABEL = Object.freeze({ scheduled: 'scheduled', running: 'running', skipped: 'skipped', done: 'done' });
+export const STATE_LABEL = Object.freeze({ scheduled: 'scheduled', running: 'running', skipped: 'skipped', done: 'done', disabled: 'disabled' });
 
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const PIPE_RE = ID_RE;
@@ -153,10 +153,7 @@ function triggerProblem(t) {
 function itemProblem(it, i) {
   const at = `Item ${i + 1}`;
   if (!isObj(it) || !isSourceRef(it.source)) return `${at}: pick a valid source.`;
-  for (const k of ['inMs', 'outMs']) {
-    if (it[k] !== undefined && !msOk(it[k])) return `${at}: ${k === 'inMs' ? 'in' : 'out'} point must be 0 to 7 days.`;
-  }
-  if (it.inMs !== undefined && it.outMs !== undefined && it.inMs >= it.outMs) return `${at}: the in point must come before the out point.`;
+  if (it.outMs !== undefined && !msOk(it.outMs)) return `${at}: out point must be 0 to 7 days.`;
   return null;
 }
 
@@ -234,7 +231,7 @@ export function cueToForm(cue, { tz = localZone() } = {}) {
     id: cue.id, label: cue.label, enabled: cue.enabled !== false, kind: cue.kind,
     triggerType: t.type, at: wall ? wall.slice(0, wall.endsWith(':00') ? 16 : 19) : '', tz: zone,
     after: t.type === 'offset' ? t.after : '', offset: t.type === 'offset' ? secText(t.ms) : '0',
-    items: (cue.items ?? []).map((i) => ({ source: i.source, inText: secText(i.inMs), outText: secText(i.outMs) })),
+    items: (cue.items ?? []).map((i) => ({ source: i.source, outText: secText(i.outMs) })),
     endMode: cue.end?.mode ?? 'return', endSource: cue.end?.source ?? '', endAfter: secText(cue.end?.afterMs),
     lateSkip: secText(cue.late?.skipAfterMs ?? DEFAULT_LATE_SEC * 1000), catchUp: Boolean(cue.late?.catchUp), failover: cue.failover ?? 'pause',
     recur: cue.recur,
@@ -243,11 +240,10 @@ export function cueToForm(cue, { tz = localZone() } = {}) {
 
 function itemFromForm(it, i) {
   const out = { source: it.source };
-  for (const [key, text, name] of [['inMs', it.inText, 'in'], ['outMs', it.outText, 'out']]) {
-    if (!String(text ?? '').trim()) continue;
-    const ms = parseDurationMs(text);
-    if (ms === null) return { error: `Item ${i + 1}: ${name} point must be seconds or m:ss.` };
-    out[key] = ms;
+  if (String(it.outText ?? '').trim()) {
+    const ms = parseDurationMs(it.outText);
+    if (ms === null) return { error: `Item ${i + 1}: out point must be seconds or m:ss.` };
+    out.outMs = ms;
   }
   return { item: out };
 }
@@ -294,6 +290,12 @@ export function formToCue(form, { cues = [], existingIds = cues.map((c) => c.id)
 
 // ---- items ----
 
+/** A stored cue as the server accepts it back: drops the read-only `state` and any legacy item `inMs` (the engine cannot seek). */
+export function cueForPut(cue) {
+  const { state, ...rest } = cue;
+  return { ...rest, items: (cue.items ?? []).map(({ inMs, ...item }) => item) };
+}
+
 export const moveItem = (items, from, delta) => {
   const to = from + delta;
   if (from < 0 || from >= items.length || to < 0 || to >= items.length) return items;
@@ -302,7 +304,7 @@ export const moveItem = (items, from, delta) => {
   return next;
 };
 export const removeItem = (items, index) => items.filter((_, i) => i !== index);
-export const addItem = (items, source) => [...items, { source, inText: '', outText: '' }];
+export const addItem = (items, source) => [...items, { source, outText: '' }];
 
 /** media summary list -> { 'media:<name>': { durationMs, ... } } */
 export function mediaIndex(media) {
@@ -311,10 +313,9 @@ export function mediaIndex(media) {
 
 /** How long one item plays: its in/out window, else the clip's length; null when unknown (still, input, program). */
 export function itemDurationMs(item, index = {}) {
-  const inMs = item.inMs ?? 0;
-  if (item.outMs !== undefined) return Math.max(0, item.outMs - inMs);
+  if (item.outMs !== undefined) return item.outMs;
   const sec = index[item.source]?.duration;
-  if (item.source.startsWith('media:') && index[item.source]?.kind === 'loop' && Number.isFinite(sec)) return Math.max(0, Math.round(sec * 1000) - inMs);
+  if (item.source.startsWith('media:') && index[item.source]?.kind === 'loop' && Number.isFinite(sec)) return Math.max(0, Math.round(sec * 1000));
   return null;
 }
 
@@ -340,7 +341,7 @@ export { displayName };
 const SKIP_RE = /skip|late|missed/i;
 
 export function cueStateFromStatus(cue, schedule, nowMs = Date.now()) {
-  if (['scheduled', 'running', 'skipped', 'done'].includes(cue.state)) return cue.state;
+  if (['scheduled', 'running', 'skipped', 'done', 'disabled'].includes(cue.state)) return cue.state;
   if (schedule?.running?.cueId === cue.id) return 'running';
   const skipped = (schedule?.alerts ?? []).some((a) => a.cueId === cue.id && SKIP_RE.test(a.message ?? ''));
   const t = cue.trigger;
