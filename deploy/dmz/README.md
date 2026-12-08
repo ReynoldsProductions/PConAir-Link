@@ -44,6 +44,15 @@ unless `SYNC_ALLOW_INSECURE_HTTP=1`. Only set that on a link you trust end to en
   shows `error: null` once syncing and lists only enabled inputs.
 - The console audit log records each sync: `[audit] sync <ip> GET /api/relay/inputs`.
 
+## Port ranges must match
+
+`RELAY_PORT_MIN`/`RELAY_PORT_MAX` here (default 8897-8902) must equal the console's range on the internal host
+(`deploy/.env`, default 8897-8912) or be a superset of it. The console now reads the relay's served range from
+`/status` (every 30 s) and only offers or accepts ports inside the overlap; an enabled input outside it shows
+"Not served by the relay" on the inputs page. The relay applies every valid input and skips invalid ones, listing them under
+`rejected` in `/status`, so one bad input no longer blocks the others. Align the ranges anyway: an older relay
+without `range` in its status gives the console nothing to check against.
+
 ## Rotating the sync token
 
 Change `C2C_SYNC_TOKEN` on the internal host and `SYNC_TOKEN` on the DMZ host, then recreate both containers

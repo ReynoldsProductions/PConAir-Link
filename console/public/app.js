@@ -301,14 +301,17 @@ async function toggleListener(card) {
 }
 
 let lastInputNames = '';
+let lastAdminRefresh = 0;
+const ADMIN_REFRESH_MS = 30_000; // relay range/rejections change without the input set changing
 let lastInputs = [];
 async function refreshInputs() {
   try {
     const inputs = await api('/api/inputs');
     const names = inputs.map((i) => i.name).join(',');
     // Input set changed (added/removed/edited elsewhere): reload settings for the setup panels.
-    if (names !== lastInputNames) {
+    if (names !== lastInputNames || Date.now() - lastAdminRefresh > ADMIN_REFRESH_MS) {
       lastInputNames = names;
+      lastAdminRefresh = Date.now();
       if (isAdmin) await admin.refresh();
     }
     lastInputs = inputs;

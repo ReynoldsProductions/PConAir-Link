@@ -97,7 +97,7 @@ test('manager reconciles adds, config changes, disables and removals; keeps rela
   current = [];
   await m.reconcile();
   assert.ok(made[2].stopped);
-  assert.deepEqual(m.status(), { error: null, inputs: [] });
+  assert.deepEqual(m.status(), { error: null, range: null, rejected: [], inputs: [] });
   m.stopAll();
 });
 
@@ -182,4 +182,26 @@ test('stall watchdog: stallMs 0 disables it', () => {
   ft.advance(120_000);
   assert.equal(children[0].killed, false);
   sup.stop();
+});
+
+test('manager: tolerant of rejected inputs, reports them and its range, keeps the valid ones running', async () => {
+  const made = [];
+  const errors = [];
+  const rejected = [{ name: 'teradek', port: 8903, error: 'port must be in the relay range 8897-8902' }];
+  let read = { inputs: [input], rejected };
+  const m = createManager({
+    readInputs: async () => read, target, range: { portMin: 8897, portMax: 8902 },
+    makeSupervisor: ({ input: i }) => { const s = { start() {}, stop() { s.stopped = true; }, status: () => ({ name: i.name }) }; made.push(s); return s; },
+    log: { info() {}, error: (e) => errors.push(e) },
+  });
+  await m.reconcile();
+  await m.reconcile();
+  assert.equal(made.length, 1, 'valid input applied despite the bad one');
+  assert.deepEqual(m.status().rejected, rejected);
+  assert.deepEqual(m.status().range, { portMin: 8897, portMax: 8902 });
+  assert.equal(m.status().error, null);
+  assert.equal(errors.length, 1, 'rejection logged once, not every reconcile');
+  read = { inputs: [input] };
+  await m.reconcile();
+  assert.deepEqual(m.status().rejected, [], 'rejection clears when the list is fixed');
 });
