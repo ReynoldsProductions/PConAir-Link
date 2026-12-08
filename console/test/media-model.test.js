@@ -91,3 +91,20 @@ test('extras validation: count and missing sources', () => {
   assert.match(extrasProblem(extrasFromApi([`media:${H}-gone.mp4`]), { known: new Set(['bars']) }), /gone\.mp4 is no longer available/);
   assert.equal(extrasProblem(extrasFromApi(['bars']), { known: new Set(['bars']) }), null);
 });
+
+test('replay times: parse, format, clipProblem', async () => {
+  const { parseTime, formatTime, clipProblem } = await import('../public/media-model.js');
+  assert.equal(parseTime('83.5'), 83.5);
+  assert.equal(parseTime('1:23.5'), 83.5);
+  assert.equal(parseTime('1:02:03'), 3723);
+  for (const bad of ['', 'abc', '1:2:3:4', '-5', '1:-2', null]) assert.equal(parseTime(bad), null, String(bad));
+  assert.equal(formatTime(83.5), '1:23.5');
+  assert.equal(formatTime(3723), '1:02:03.0');
+  assert.equal(formatTime(-1), '0:00.0');
+  assert.match(clipProblem({ start: null, end: 5 }), /Enter/);
+  assert.match(clipProblem({ start: 5, end: 5 }), /after/);
+  assert.match(clipProblem({ start: 5, end: 5.5 }), /1 s/);
+  assert.match(clipProblem({ start: 0, end: 4000 }), /at most/);
+  assert.match(clipProblem({ start: 100, end: 110, duration: 90 }), /past the end/);
+  assert.equal(clipProblem({ start: 0, end: 10, duration: 90 }), null);
+});

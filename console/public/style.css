@@ -197,3 +197,11 @@ body[data-role="operator"] [data-admin] { display: none !important; }
 .extras-order li { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .extras-order li span { flex: 1; min-width: 0; word-break: break-all; }
 @media (max-width: 720px) { .up-row { grid-template-columns: 1fr; } }
+
+/* replay from recordings */
+.replay { margin: 10px 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.replay summary { cursor: pointer; font-weight: 600; }
+.replay-row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 8px 0; }
+.replay-row select { flex: 1 1 320px; min-width: 0; }
+.replay-frame { display: block; width: 100%; max-width: 480px; aspect-ratio: 16 / 9; background: #000; border-radius: 6px; margin: 8px 0 4px; }
+.replay input[type="range"] { width: 100%; max-width: 480px; }

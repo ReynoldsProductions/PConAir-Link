@@ -80,6 +80,22 @@
         </div>
         <ul id="upload-list" class="upload-list" aria-label="Uploads"></ul>
         <button type="button" id="upload-clear" class="secondary small-btn">Clear finished</button>
+        <details id="replay" class="replay">
+          <summary>Replay from recordings</summary>
+          <p class="muted small">Cut a section out of a recording on the server (no upload). Scrub to find the moment, set the in and out points, then import. The clip is converted like any other and can be used once it shows <b>ready</b>.</p>
+          <div class="replay-row"><select id="replay-file" aria-label="Recording"></select><button type="button" id="replay-refresh" class="secondary small-btn">Refresh list</button></div>
+          <img id="replay-frame" class="replay-frame" alt="Frame at the scrubber position">
+          <input type="range" id="replay-seek" min="0" max="1" step="0.1" value="0" aria-label="Scrub position">
+          <p id="replay-clock" class="muted small"></p>
+          <div class="replay-row">
+            <label>In <input id="replay-in" size="9" inputmode="decimal" placeholder="0:00.0"></label>
+            <button type="button" id="replay-set-in" class="secondary small-btn">Set in = scrubber</button>
+            <label>Out <input id="replay-out" size="9" inputmode="decimal" placeholder="0:15.0"></label>
+            <button type="button" id="replay-set-out" class="secondary small-btn">Set out = scrubber</button>
+          </div>
+          <div class="replay-row"><label>Name <input id="replay-name" maxlength="40" placeholder="optional, e.g. goal replay"></label><button type="button" id="replay-go">Import clip</button></div>
+          <p id="replay-msg" class="muted small" role="status" hidden></p>
+        </details>
       </div>
       <p id="media-note" class="form-error" role="alert" hidden></p>
       <ul id="media-grid" class="media-grid" aria-label="Media library"></ul>
@@ -219,8 +235,11 @@
           <dt>Encryption</dt><dd>AES-128 (or AES-256)</dd>
           <dt>Passphrase</dt><dd><code class="cam-pass">••••••••</code> <button type="button" class="cam-reveal secondary small-btn">Reveal</button></dd>
           <dt>Latency</dt><dd class="cam-latency"></dd>
+          <dt>OBS / vMix</dt><dd><code class="cam-obs"></code> <button type="button" class="cam-copy-obs small-btn">Copy one-line URL</button></dd>
         </dl>
         <p class="muted small">Sony FX: enter the URL exactly as shown (nothing after the IP) and the port in its own field.</p>
+        <p class="muted small">OBS: Settings &rarr; Stream &rarr; Service <b>Custom</b>, paste the one-line URL into <b>Server</b>, leave Stream Key empty. It already sets caller mode, the passphrase, key length (AES-128) and latency. The copy always includes the real passphrase.</p>
+        <p class="cam-copy-msg muted small" role="status" hidden></p>
         <div class="setup-btns">
           <button type="button" class="edit-input secondary small-btn">Edit</button>
           <button type="button" class="regen-pass secondary small-btn">New passphrase</button>

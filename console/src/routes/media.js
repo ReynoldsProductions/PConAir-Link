@@ -60,7 +60,7 @@ export function createMediaRoutes({ media, pipelines, limiter = createUploadLimi
   }
 
   // ctx: { req, url, authKind, ip }
-  async function handle({ req, url, authKind, ip }) {
+  async function handle({ req, url, authKind, ip, readJson }) {
     const { pathname } = url;
     const { method } = req;
     // Previews are readable by operators and the API key (access.js decides who); everything else is an admin's own login.
@@ -69,6 +69,18 @@ export function createMediaRoutes({ media, pipelines, limiter = createUploadLimi
     if (method !== 'GET' && req.headers['x-c2c-request'] !== '1') throw new HttpError(403, 'missing X-C2C-Request header');
     if (method === 'GET' && pathname === `${PREFIX}/summary`) return done({ media: media.list().map(summaryOf) });
 
+    if (method === 'GET' && pathname === `${PREFIX}/recordings`) return done({ recordings: await media.recordingFiles() });
+    if (method === 'GET' && pathname === `${PREFIX}/recordings/info`) return done(await media.recordingInfo(url.searchParams.get('path') ?? ''));
+    if (method === 'GET' && pathname === `${PREFIX}/recordings/frame`) {
+      const f = await media.recordingFrame(url.searchParams.get('path') ?? '', Number(url.searchParams.get('t') ?? 0));
+      return { raw: { status: 200, type: f.type, body: f.body, headers: { 'Cache-Control': 'private, max-age=300' } } };
+    }
+    if (method === 'POST' && pathname === `${PREFIX}/import`) {
+      const b = await readJson(req);
+      const entry = await media.importClip({ path: b?.path, start: Number(b?.start), end: Number(b?.end), label: typeof b?.name === 'string' ? b.name : '' });
+      log.info(`[audit] media clip imported ${entry.name} from ${b.path} ${b.start}-${b.end}s`);
+      return done(entry, 202);
+    }
     if (method === 'GET' && pathname === PREFIX) return done({ media: media.list(), defaultSlate: { name: DEFAULT_SLATE, url: `${PREFIX}/${DEFAULT_SLATE}` } });
     if (method === 'POST' && pathname === PREFIX) return upload(req, url, ip);
 

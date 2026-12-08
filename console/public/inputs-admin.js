@@ -1,6 +1,8 @@
 // Input management UI: add/edit/remove inputs, passphrase regenerate, and the per-card
 // "Camera setup" panel showing exactly what to enter on the camera.
 
+import { buildObsUrl } from './input-urls.js';
+
 const $ = (sel, root = document) => root.querySelector(sel);
 
 export function createInputsAdmin({ api, showBanner, onChange }) {
@@ -70,6 +72,28 @@ export function createInputsAdmin({ api, showBanner, onChange }) {
     openDialog(null);
   });
 
+  // ---- OBS / software encoders: one line carrying caller mode, latency (microseconds) and passphrase ----
+  const obsUrl = (input, withPassphrase) => buildObsUrl(input, withPassphrase);
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch { /* plain-http page: fall back to a hidden textarea */ }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.append(ta);
+    ta.select();
+    try {
+      return document.execCommand('copy');
+    } finally {
+      ta.remove();
+    }
+  }
+
   // ---- per-card camera setup ----
   function bindCard(card, name) {
     const reveal = $('.cam-reveal', card);
@@ -83,6 +107,12 @@ export function createInputsAdmin({ api, showBanner, onChange }) {
       await refresh();
       const input = byName().get(name);
       if (input) openDialog(input);
+    });
+    $('.cam-copy-obs', card).addEventListener('click', async () => {
+      const input = byName().get(name);
+      const msg = $('.cam-copy-msg', card);
+      msg.textContent = input && await copyText(obsUrl(input, true)) ? 'Copied. Paste it into OBS (Server).' : 'Copy failed: select the URL by hand after pressing Reveal.';
+      msg.hidden = false;
     });
     $('.regen-pass', card).addEventListener('click', () => {
       if (!confirm(`Generate a new passphrase for ${name}?\n\nThe camera must be updated with the new passphrase before it can connect again.`)) return;
@@ -101,6 +131,7 @@ export function createInputsAdmin({ api, showBanner, onChange }) {
     $('.cam-port', card).textContent = String(input.camera.port);
     $('.cam-latency', card).textContent = `${input.latencyMs} ms`;
     $('.cam-pass', card).textContent = card.dataset.revealed === '1' ? input.passphrase : '••••••••••••';
+    $('.cam-obs', card).textContent = obsUrl(input, card.dataset.revealed === '1');
   }
 
   return { refresh, bindCard, renderSetup, list: () => config.inputs };

@@ -20,7 +20,7 @@ import { createThumbsRoutes } from './routes/thumbs.js';
 export { checkBasicAuth } from './auth.js';
 
 const STATIC_TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
-const STATIC_FILES = new Set(['/index.html', '/app.js', '/preview-player.js', '/inputs-admin.js', '/pipelines.js', '/pipeline-editor.js', '/pipeline-format.js', '/pipeline-slot.js', '/master-control.js', '/mc-model.js', '/media-model.js', '/media-library.js', '/media-upload.js', '/master-control.css', '/style.css', '/vendor/hls.min.js']);
+const STATIC_FILES = new Set(['/index.html', '/app.js', '/preview-player.js', '/inputs-admin.js', '/pipelines.js', '/pipeline-editor.js', '/pipeline-format.js', '/pipeline-slot.js', '/master-control.js', '/mc-model.js', '/media-model.js', '/media-library.js', '/media-upload.js', '/media-replay.js', '/input-urls.js', '/master-control.css', '/style.css', '/vendor/hls.min.js']);
 const MAX_BODY_BYTES = 4096;
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
@@ -287,7 +287,7 @@ export function createApp({ config, recording, inputs, state, listRecordings, pu
       return json(res, r.status, { success: true, data: r.data, error: null });
     }
     if (mediaRoutes?.matches(pathname)) {
-      const r = await mediaRoutes.handle({ req, url, authKind, ip });
+      const r = await mediaRoutes.handle({ req, url, authKind, ip, readJson });
       if (r.raw) return send(res, r.raw.status, r.raw.body, { 'Content-Type': r.raw.type, ...r.raw.headers });
       return json(res, r.status, { success: true, data: r.data, error: null });
     }

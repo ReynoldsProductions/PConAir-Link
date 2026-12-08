@@ -116,3 +116,31 @@ export function extrasProblem(extras, { known = null } = {}) {
   }
   return null;
 }
+
+// ---- replay clips cut from server recordings ----
+
+// "83.5", "1:23.5" or "1:02:03" -> seconds; null when it is not a time.
+export function parseTime(text) {
+  const parts = String(text ?? '').trim().split(':');
+  if (parts.length > 3 || parts.some((p) => !/^\d+(\.\d+)?$/.test(p))) return null;
+  return parts.reduce((total, p) => total * 60 + Number(p), 0);
+}
+
+// 83.5 -> "1:23.5"; 3723 -> "1:02:03.0".
+export function formatTime(seconds) {
+  const s = Math.max(0, Number(seconds) || 0);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = (s % 60).toFixed(1).padStart(4, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+}
+
+// Pre-send check mirroring the server: null or a message.
+export function clipProblem({ start, end, duration, max = 3600 }) {
+  if (start === null || end === null) return 'Enter the in and out points as seconds or m:ss.';
+  if (end <= start) return 'Out must be after in.';
+  if (end - start < 1) return 'A clip must be at least 1 s long.';
+  if (end - start > max) return `A clip can be at most ${Math.round(max / 60)} min.`;
+  if (duration && start >= duration) return 'In is past the end of the recording.';
+  return null;
+}
