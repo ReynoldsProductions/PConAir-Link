@@ -20,7 +20,7 @@ export function generatePassphrase(length = 24) {
 }
 
 // Validates one input definition against the others; returns a frozen normalized copy.
-export function validateInput(raw, { others = [], portMin, portMax }) {
+export function validateInput(raw, { others = [], portMin, portMax, relayRange = null }) {
   const name = String(raw?.name ?? '').trim().toLowerCase();
   if (!NAME_RE.test(name)) throw new InputConfigError('name must be 1-24 chars: a-z, 0-9, "-" or "_", starting with a letter/digit');
   if (isReservedInputName(name)) {
@@ -31,6 +31,9 @@ export function validateInput(raw, { others = [], portMin, portMax }) {
   const port = Number(raw?.port);
   if (!Number.isInteger(port) || port < portMin || port > portMax) {
     throw new InputConfigError(`port must be in the relay range ${portMin}-${portMax}`);
+  }
+  if (relayRange && (port < relayRange.portMin || port > relayRange.portMax)) {
+    throw new InputConfigError(`port ${port} is outside the range the relay serves, ${relayRange.portMin}-${relayRange.portMax}`);
   }
   const clash = others.find((o) => o.port === port);
   if (clash) throw new InputConfigError(`port ${port} is already used by ${clash.name}`);
@@ -59,8 +62,30 @@ export function parseInputsFile(text, range) {
   return list.reduce((acc, raw) => [...acc, validateInput(raw, { others: acc, ...range })], []);
 }
 
-export function createInputsStore(path, { portMin, portMax, seed = [], log = console }) {
+// Intersection of the configured range and the range the relay reports serving (null/unknown = configured).
+export function effectiveRange(configured, relayRange) {
+  if (!relayRange) return configured;
+  return { portMin: Math.max(configured.portMin, relayRange.portMin), portMax: Math.min(configured.portMax, relayRange.portMax) };
+}
+
+// Tolerant counterpart of parseInputsFile for the relay: valid inputs are kept, each invalid one is
+// skipped and reported as { name, port, error } so one bad input can't block the rest of the list.
+export function parseInputsLenient(list, range) {
+  return (Array.isArray(list) ? list : []).reduce((acc, raw) => {
+    try {
+      return { ...acc, inputs: [...acc.inputs, validateInput(raw, { others: acc.inputs, ...range })] };
+    } catch (err) {
+      const port = Number(raw?.port);
+      const rejected = { name: String(raw?.name ?? ''), port: Number.isInteger(port) ? port : null, error: err.message };
+      return { ...acc, rejected: [...acc.rejected, rejected] };
+    }
+  }, { inputs: [], rejected: [] });
+}
+
+export function createInputsStore(path, { portMin, portMax, seed = [], log = console, getRelayRange = () => null }) {
   const range = { portMin, portMax };
+  const relayRange = () => getRelayRange() ?? null;
+  const effective = () => effectiveRange(range, relayRange());
   let inputs = Object.freeze([]);
   let queue = Promise.resolve();
 
@@ -105,12 +130,13 @@ export function createInputsStore(path, { portMin, portMax, seed = [], log = con
     list: () => inputs,
     find,
     range,
-    suggestPort: () => nextFreePort(inputs, range),
+    effectiveRange: effective,
+    suggestPort: () => nextFreePort(inputs, effective()),
     add: (raw) =>
       mutate((cur) => {
-        const port = raw?.port ?? nextFreePort(cur, range);
+        const port = raw?.port ?? nextFreePort(cur, effective());
         const passphrase = raw?.passphrase || generatePassphrase();
-        return [...cur, validateInput({ ...raw, port, passphrase }, { others: cur, ...range })];
+        return [...cur, validateInput({ ...raw, port, passphrase }, { others: cur, ...range, relayRange: relayRange() })];
       }),
     update: (name, changes) =>
       mutate((cur) => {
@@ -118,7 +144,11 @@ export function createInputsStore(path, { portMin, portMax, seed = [], log = con
         if (!existing) throw new InputConfigError(`unknown input: ${name}`);
         const others = cur.filter((i) => i.name !== name);
         // Renaming would orphan take counters/recordings paths; name is immutable.
-        const updated = validateInput({ ...existing, ...changes, name }, { others, ...range });
+        // The relay's range only gates a port move or turning the listener on, so a stale out-of-range
+        // input can still be relabelled or disabled.
+        const candidate = { ...existing, ...changes, name };
+        const checkRelay = Number(candidate.port) !== existing.port || (Boolean(candidate.enabled) && !existing.enabled);
+        const updated = validateInput(candidate, { others, ...range, relayRange: checkRelay ? relayRange() : null });
         return cur.map((i) => (i.name === name ? updated : i));
       }),
     remove: (name) =>

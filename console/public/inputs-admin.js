@@ -2,11 +2,12 @@
 // "Camera setup" panel showing exactly what to enter on the camera.
 
 import { buildObsUrl } from './input-urls.js';
+import { relayWarning, relayErrorText } from './relay-warning.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 
 export function createInputsAdmin({ api, showBanner, onChange }) {
-  let config = { inputs: [], portRange: [0, 0], suggestedPort: null, publicHost: '' };
+  let config = { relay: null, inputs: [], portRange: [0, 0], suggestedPort: null, publicHost: '' };
   const byName = () => new Map(config.inputs.map((i) => [i.name, i]));
 
   async function refresh() {
@@ -132,6 +133,11 @@ export function createInputsAdmin({ api, showBanner, onChange }) {
     $('.cam-latency', card).textContent = `${input.latencyMs} ms`;
     $('.cam-pass', card).textContent = card.dataset.revealed === '1' ? input.passphrase : '••••••••••••';
     $('.cam-obs', card).textContent = obsUrl(input, card.dataset.revealed === '1');
+    // textContent only: the relay's messages are data from another host.
+    const lines = [relayWarning(input, config.relay), input.enabled ? relayErrorText(config.relay) : null].filter(Boolean);
+    const warn = $('.relay-warn', card);
+    warn.textContent = lines.join(' | ');
+    warn.hidden = lines.length === 0;
   }
 
   return { refresh, bindCard, renderSetup, list: () => config.inputs };

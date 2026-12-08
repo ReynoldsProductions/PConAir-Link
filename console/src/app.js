@@ -10,6 +10,7 @@ import { UserError } from './users.js';
 import { matchRoute, pathKnown, authorize, describe } from './access.js';
 import { createAdminRoutes } from './routes/admin.js';
 import { secretsOf } from './pipelines/views.js';
+import { EMPTY_RELAY_INFO } from './relay-poller.js';
 import { InputConfigError, generatePassphrase } from './inputs-config.js';
 import { parsePreviewPath, proxyPreview } from './preview.js';
 import { createThrottle } from './throttle.js';
@@ -22,7 +23,7 @@ import { createThumbsRoutes } from './routes/thumbs.js';
 export { checkBasicAuth } from './auth.js';
 
 const STATIC_TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
-const STATIC_FILES = new Set(['/index.html', '/app.js', '/preview-player.js', '/inputs-admin.js', '/pipelines.js', '/pipeline-editor.js', '/pipeline-format.js', '/pipeline-slot.js', '/master-control.js', '/mc-model.js', '/media-model.js', '/media-library.js', '/media-upload.js', '/media-replay.js', '/recordings-trash.js', '/input-urls.js', '/master-control.css', '/schedule-form.js', '/schedule-panel.js', '/schedule.css', '/style.css', '/vendor/hls.min.js']);
+const STATIC_FILES = new Set(['/index.html', '/app.js', '/preview-player.js', '/inputs-admin.js', '/relay-warning.js', '/pipelines.js', '/pipeline-editor.js', '/pipeline-format.js', '/pipeline-slot.js', '/master-control.js', '/mc-model.js', '/media-model.js', '/media-library.js', '/media-upload.js', '/media-replay.js', '/recordings-trash.js', '/input-urls.js', '/master-control.css', '/schedule-form.js', '/schedule-panel.js', '/schedule.css', '/style.css', '/vendor/hls.min.js']);
 const MAX_BODY_BYTES = 4096;
 const SCHEDULE_BODY_BYTES = 64 * 1024; // a long playlist cue exceeds 4 KiB
 const SECURITY_HEADERS = {
@@ -111,7 +112,7 @@ export function isHttps(req, trustProxy) {
   return Boolean(trustProxy) && String(req.headers['x-forwarded-proto'] ?? '').split(',').pop().trim().toLowerCase() === 'https';
 }
 
-export function createApp({ config, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle(), pipelines, egressClient, switcher, presets, capabilities, media, uploadLimiter, schedule, downloadLimiter = createDownloadLimiter(), trash, thumbs, statics, users, audit = NO_AUDIT, authenticator, control = createThrottle({ maxFails: 120, windowMs: 60_000, lockMs: 20_000 }), userThrottle = createThrottle({ maxFails: 20, windowMs: 10 * 60_000, lockMs: 5 * 60_000 }), trust = config.trustProxy ? createTrustMatcher(config.trustedProxies ?? [], { log }) : null }) {
+export function createApp({ config, relayInfo = () => EMPTY_RELAY_INFO, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle(), pipelines, egressClient, switcher, presets, capabilities, media, uploadLimiter, schedule, downloadLimiter = createDownloadLimiter(), trash, thumbs, statics, users, audit = NO_AUDIT, authenticator, control = createThrottle({ maxFails: 120, windowMs: 60_000, lockMs: 20_000 }), userThrottle = createThrottle({ maxFails: 20, windowMs: 10 * 60_000, lockMs: 5 * 60_000 }), trust = config.trustProxy ? createTrustMatcher(config.trustedProxies ?? [], { log }) : null }) {
   const viaTrustedProxy = (req) => Boolean(trust?.isTrusted(req.socket?.remoteAddress));
   const authenticate = authenticator ?? createAuthenticator({ config, users });
   const adminRoutes = createAdminRoutes({ users, audit });
@@ -132,9 +133,14 @@ export function createApp({ config, recording, inputs, state, listRecordings, pu
   }
 
   function inputsConfigView() {
+    const wide = { portMin: config.relayPortMin, portMax: config.relayPortMax };
+    const eff = inputs.effectiveRange?.() ?? wide;
+    // An empty intersection has no usable ports: show the configured range and let the relay warning explain.
+    const effective = eff.portMin <= eff.portMax ? eff : wide;
     return {
       publicHost: config.publicHost,
-      portRange: [config.relayPortMin, config.relayPortMax],
+      portRange: [effective.portMin, effective.portMax],
+      relay: relayInfo(),
       suggestedPort: inputs.suggestPort(),
       inputs: inputs.list().map((i) => ({ ...i, camera: cameraSettings(i, config.publicHost) })),
     };

@@ -9,6 +9,7 @@ import { listRecordings } from './recordings.js';
 import { createTrash } from './trash.js';
 import { createApp } from './app.js';
 import { createStateStore } from './state.js';
+import { createRelayPoller } from './relay-poller.js';
 import { createInputsStore, generatePassphrase } from './inputs-config.js';
 import { createRecordingService } from './recording.js';
 import { PRESETS } from './pipelines/presets.js';
@@ -54,7 +55,8 @@ await state.load();
 
 // First run only: seed the registry from INPUTS (+ SEED_PASSPHRASE_<NAME> to keep an existing camera working).
 const seed = config.seedInputs.map((i) => ({ ...i, passphrase: config.seedPassphrases[i.name] || generatePassphrase() }));
-const inputs = createInputsStore(config.inputsFile, { portMin: config.relayPortMin, portMax: config.relayPortMax, seed });
+const relayPoller = createRelayPoller({ url: config.relayStatusUrl });
+const inputs = createInputsStore(config.inputsFile, { portMin: config.relayPortMin, portMax: config.relayPortMax, seed, getRelayRange: relayPoller.getRange });
 await inputs.load();
 
 const media = createMediaStore({ dir: config.mediaDir, recordingsDir: config.recordingsDir, ffprobe: config.ffprobeBin, ffmpeg: config.ffmpegBin,
@@ -76,6 +78,7 @@ async function relayStatus() {
   return (await res.json()).inputs ?? [];
 }
 
+relayPoller.start();
 const recording = createRecordingService({ config, ome, state, inputs, pipelines, relayStatus });
 const trash = createTrash({ root: config.recordingsDir, enabled: config.recordingsDeleteEnabled, retentionDays: config.trashRetentionDays, activeTakes: recording.activeTakes, sourceBusy: media.sourceBusy, log: console });
 if (trash.enabled) {
@@ -89,7 +92,7 @@ await trust?.start();
 const thumbSize = { width: config.thumbsWidth, height: config.thumbsHeight, quality: config.thumbsQuality };
 const thumbs = createThumbs({ template: config.thumbsSourceTemplate || DEFAULT_SOURCE_TEMPLATE, inputs, pipelines, max: config.thumbsMax, idleMs: config.thumbsIdleMs, size: thumbSize, ffmpegBin: config.ffmpegBin, log: console });
 const statics = createStaticThumbs({ ffmpegBin: config.ffmpegBin, slatePath: DEFAULT_SLATE_PATH, size: thumbSize });
-const handler = createApp({ trust, config, recording, inputs, state, publicDir, listRecordings: () => listRecordings(config.recordingsDir), pipelines, egressClient, switcher, schedule: switcher.schedule, presets: PRESETS, capabilities: () => switcher.capabilities(), media, trash, thumbs, statics, users, audit });
+const handler = createApp({ trust, relayInfo: relayPoller.get, config, recording, inputs, state, publicDir, listRecordings: () => listRecordings(config.recordingsDir), pipelines, egressClient, switcher, schedule: switcher.schedule, presets: PRESETS, capabilities: () => switcher.capabilities(), media, trash, thumbs, statics, users, audit });
 createFailoverWatcher({ switcher, audit }).start();
 
 if (config.trustProxy && !config.trustedProxies.length) {

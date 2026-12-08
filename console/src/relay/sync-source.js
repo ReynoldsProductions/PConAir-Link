@@ -2,10 +2,10 @@
 // shared inputs.json, poll the console's read-only sync endpoint (GET /api/relay/inputs) with the
 // sync token. The console stays the single source of truth; the relay never holds a writable copy.
 //
-// Every failure throws. The manager treats a throw as "keep what's running", so a console blip can't
+// Whole-list failures throw (an invalid single input does not: it is reported in `rejected`). The manager treats a throw as "keep what's running", so a console blip can't
 // drop live cameras, and a relay that has never synced simply has nothing enabled (listeners default off).
 
-import { parseInputsFile } from '../inputs-config.js';
+import { parseInputsLenient } from '../inputs-config.js';
 
 export function createHttpInputsSource({ url, token, range, fetchImpl = fetch, timeoutMs = 5000, allowInsecureHttp = false }) {
   let target;
@@ -46,7 +46,8 @@ export function createHttpInputsSource({ url, token, range, fetchImpl = fetch, t
       const list = body?.data?.inputs;
       if (!Array.isArray(list)) throw new Error('sync response has no inputs list');
       // Re-validate on this side: the relay must not trust the wire (names/ports end up in ffmpeg args).
-      return parseInputsFile(JSON.stringify({ inputs: list }), range);
+      // Per input: valid ones are applied, invalid ones come back in `rejected` and never block the rest.
+      return parseInputsLenient(list, range);
     } finally {
       clearTimeout(timer);
     }

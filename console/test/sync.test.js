@@ -132,7 +132,8 @@ test('source: fetches with the bearer token and returns validated inputs', async
     seen = { u, auth: init.headers.Authorization, method: init.method ?? 'GET' };
     return jsonRes({ success: true, data: { inputs: wire }, error: null });
   });
-  const inputs = await read();
+  const { inputs, rejected } = await read();
+  assert.deepEqual(rejected, []);
   assert.equal(seen.u, 'https://console.lan:3020/api/relay/inputs');
   assert.equal(seen.auth, `Bearer ${SYNC}`);
   assert.equal(seen.method, 'GET');
@@ -147,8 +148,6 @@ test('source: every failure throws (so the manager keeps current relays), and ne
     'network down': async () => { throw new Error(`connect ECONNREFUSED (auth was Bearer ${SYNC})`); },
     'not json': async () => new Response('<html>', { status: 200 }),
     'wrong shape': async () => jsonRes({ success: true, data: {} }),
-    'invalid input': async () => jsonRes({ success: true, data: { inputs: [{ ...wire[0], passphrase: 'short' }] } }),
-    'port outside relay range': async () => jsonRes({ success: true, data: { inputs: [{ ...wire[0], port: 80 }] } }),
   };
   for (const [label, fetchImpl] of Object.entries(cases)) {
     await assert.rejects(source(fetchImpl)(), (err) => {
@@ -156,6 +155,15 @@ test('source: every failure throws (so the manager keeps current relays), and ne
       return true;
     }, label);
   }
+});
+
+test('source: one bad input is rejected and reported, the others still come through', async () => {
+  const list = [wire[0], { ...wire[0], name: 'bad-pp', port: 8898, passphrase: 'short' }, { ...wire[0], name: 'teradek', port: 8913 }, { ...wire[0], name: 'cam3', port: 8899 }];
+  const { inputs, rejected } = await source(async () => jsonRes({ data: { inputs: list } }))();
+  assert.deepEqual(inputs.map((i) => i.name), ['cam1', 'cam3']);
+  assert.deepEqual(rejected.map((r) => [r.name, r.port]), [['bad-pp', 8898], ['teradek', 8913]]);
+  assert.match(rejected[1].error, /relay range 8897-8912/);
+  assert.ok(!JSON.stringify(rejected).includes(PP), 'no passphrase in rejections');
 });
 
 test('source: times out instead of hanging the reconcile loop', async () => {
