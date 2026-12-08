@@ -43,3 +43,5 @@
   .sch .section-head button { flex: 1 1 100%; }
 }
 .sch [hidden], #schedule-drawer [hidden] { display: none !important; }
+.sf-role { margin-left: 6px; font-size: 11px; padding: 2px 8px; }
+.sf-role-note { display: block; color: var(--muted); }

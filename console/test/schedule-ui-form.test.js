@@ -4,7 +4,7 @@ import { validateCue, validateSchedule } from '../src/schedule-model.js';
 import {
   isTimeZone, tzOffsetMs, instantToZoned, zonedToInstant, fmtInstant, parseDurationMs, fmtMs, fmtRelative, cueProblem, slugId,
   emptyForm, cueToForm, formToCue, moveItem, removeItem, addItem, mediaIndex, itemDurationMs, totalDuration, sourceLabel,
-  cueStateFromStatus, cueForPut, startMs, describeTrigger, runningInfo, alertLines, sortCues, timelineLayout, controls, isSourceRef, localZone,
+  cueStateFromStatus, cueForPut, startMs, describeTrigger, runningInfo, alertLines, sortCues, timelineLayout, controls, isSourceRef, localZone, sourceRole, roleBadge,
 } from '../public/schedule-form.js';
 
 const at = (over = {}) => ({ type: 'at', at: '2026-12-08T20:00:00Z', tz: 'Europe/London', ...over });
@@ -274,4 +274,25 @@ test('controls: roles, on-air state, running cue', () => {
   assert.equal(controls({ ...ok, cueCount: 200 }).edit.ok, false);
   assert.match(controls({ ...ok, cueCount: 200 }).edit.reason, /at most 200/);
   assert.equal(controls().edit.ok, false);
+});
+
+test('sourceRole names the pipeline role of a source so the picker can flag it', () => {
+  const pl = { sources: { primary: 'input:cam1', backup: 'input:obs1', placeholder: 'media:ph.mp4', extra: ['media:x.mp4', 'bars'] } };
+  assert.equal(sourceRole(pl, 'media:ph.mp4'), 'placeholder');
+  assert.equal(sourceRole(pl, 'input:cam1'), 'primary');
+  assert.equal(sourceRole(pl, 'input:obs1'), 'backup');
+  assert.equal(sourceRole(pl, 'media:x.mp4'), 'extra');
+  assert.equal(sourceRole(pl, 'media:other.mp4'), null);
+  assert.equal(sourceRole(pl, 'bars'), 'extra');
+  assert.equal(sourceRole(null, 'media:ph.mp4'), null);
+  assert.equal(sourceRole({}, 'media:ph.mp4'), null);
+  // a source used in two roles reports the most important one
+  assert.equal(sourceRole({ sources: { primary: 'media:a.mp4', placeholder: 'media:a.mp4' } }, 'media:a.mp4'), 'primary');
+});
+
+test('roleBadge gives a short label and a note for every role, none for unused media', () => {
+  assert.equal(roleBadge(null), null);
+  assert.equal(roleBadge('placeholder').label, 'Placeholder');
+  assert.match(roleBadge('placeholder').note, /placeholder.*loops|loops.*placeholder/i);
+  for (const r of ['primary', 'backup', 'extra']) assert.ok(roleBadge(r).label && roleBadge(r).note, r);
 });
