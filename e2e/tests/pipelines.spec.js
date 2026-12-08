@@ -138,7 +138,7 @@ test('upload a placeholder image, use it, see inline errors, then delete it', as
   const file = page.locator('#media-file');
 
   await file.setInputFiles({ name: 'not-an-image.png', mimeType: 'image/png', buffer: Buffer.from('<svg/>') });
-  await expect(page.locator('#media-error')).toContainText(/PNG, JPEG, MP4 and MOV/);
+  await expect(page.locator('#media-error')).toContainText(/PNG, JPEG, MP4, MOV, MKV and TS/);
 
   await file.setInputFiles({ name: 'Show Slate.png', mimeType: 'image/png', buffer: PNG_1X1 });
   await expect(select).toHaveValue(/^media:[0-9a-f]{12}-Show-Slate\.png$/);
@@ -176,7 +176,7 @@ test('upload a loop: it converts, becomes selectable, and can be deleted', async
   await expect(page.locator('#media-error')).toBeHidden();
 
   await page.locator('#media-file').setInputFiles({ name: 'bad.mov', mimeType: 'video/quicktime', buffer: Buffer.from('not a video at all') });
-  await expect(page.locator('#media-error')).toContainText(/PNG, JPEG, MP4 and MOV/);
+  await expect(page.locator('#media-error')).toContainText(/PNG, JPEG, MP4, MOV, MKV and TS/);
 
   await page.locator('#media-delete').click();
   await expect(select).toHaveValue('');
