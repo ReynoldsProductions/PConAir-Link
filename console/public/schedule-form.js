@@ -334,6 +334,27 @@ export function sourceLabel(ref) {
   return BUILTIN_SOURCES.includes(ref) ? ref : refLabel(ref);
 }
 
+/** The role a source plays in the pipeline (primary, backup, placeholder, extra), or null when it is unused there. */
+export function sourceRole(pipeline, ref) {
+  const src = pipeline?.sources;
+  if (!src || typeof ref !== 'string') return null;
+  if (src.primary === ref) return 'primary';
+  if (src.backup === ref) return 'backup';
+  if (src.placeholder === ref) return 'placeholder';
+  if (Array.isArray(src.extra) && src.extra.includes(ref)) return 'extra';
+  return null;
+}
+
+const ROLE_BADGE = Object.freeze({
+  primary: { label: 'Primary', note: 'This is the pipeline\'s primary source.' },
+  backup: { label: 'Backup', note: 'This is the pipeline\'s backup source.' },
+  placeholder: { label: 'Placeholder', note: 'This is the pipeline\'s placeholder: it loops on air whenever the sources are down, so it may overlap an ad. Prefer another clip.' },
+  extra: { label: 'Extra', note: 'This is an extra source of the pipeline and loops while it is loaded.' },
+});
+
+/** Short label + explanation shown next to a clip in the ad picker; null for a clip the pipeline does not use. */
+export const roleBadge = (role) => ROLE_BADGE[role] ?? null;
+
 export { displayName };
 
 // ---- display: state, trigger text, timeline ----
