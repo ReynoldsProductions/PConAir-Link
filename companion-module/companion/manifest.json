@@ -2,9 +2,9 @@
 	"$schema": "../node_modules/@companion-module/base/assets/manifest.schema.json",
 	"type": "connection",
 	"id": "c2c-console",
-	"name": "C2C Console (Camera2Cloud SRT recorder)",
+	"name": "PConAir Link",
 	"shortname": "c2c",
-	"description": "Start/stop recording, shoot & clip naming, take numbers and signal tally for the Camera2Cloud SRT recording console",
+	"description": "Start/stop recording, shoot & clip naming, take numbers and signal tally for the PConAir Link console",
 	"version": "0.1.0",
 	"license": "MIT",
 	"repository": "git+https://github.com/ReynoldsProductions/SRT_Recorder.git",
@@ -22,6 +22,6 @@
 	},
 	"legacyIds": [],
 	"manufacturer": "Reynolds Productions",
-	"products": ["C2C Console"],
+	"products": ["PConAir Link"],
 	"keywords": ["srt", "recording", "ovenmediaengine", "sony", "camera"]
 }

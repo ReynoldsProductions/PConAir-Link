@@ -15,9 +15,9 @@ export function GetConfigFields(): SomeCompanionConfigField[] {
 		{
 			type: 'static-text',
 			id: 'info',
-			label: 'C2C Console',
+			label: 'PConAir Link',
 			value:
-				"Controls the Camera2Cloud SRT recording console. The API key is the console's API_KEY setting (C2C_API_KEY in its .env).",
+				"Controls the PConAir Link console. The API key is the console's API_KEY setting (C2C_API_KEY in its .env).",
 			width: 12,
 		},
 		{ type: 'textinput', id: 'host', label: 'Console IP / host', width: 8, default: '' },

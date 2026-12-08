@@ -1,4 +1,4 @@
-// HTTP client for the C2C console API (Bearer API key). fetch is injectable for tests.
+// HTTP client for the PConAir Link console API (Bearer API key). fetch is injectable for tests.
 
 export interface RecordingInfo {
 	id: string

@@ -1,6 +1,6 @@
 # companion-module-c2c-console
 
-Bitfocus Companion (v5, `@companion-module/base` 2.x) module for the Camera2Cloud **C2C Console**: SRT
+Bitfocus Companion (v5, `@companion-module/base` 2.x) module for the **PConAir Link** console: SRT
 input monitoring and recording control backed by OvenMediaEngine.
 
 See [companion/HELP.md](companion/HELP.md) for usage.

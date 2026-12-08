@@ -99,6 +99,16 @@ Each finished recording has a **Download** link (HTTP, resumable). Admins can al
 - **OBS / vMix connection string** per input: one-line `srt://host:port?mode=caller&passphrase=...&pbkeylen=16&latency=...` with a Copy button (passphrase masked until revealed).
 - **Roles and security**: admin / operator / API-key roles, HTTPS reverse-proxy support, secrets encrypted at rest, audit log. See [docs/SECURITY.md](docs/SECURITY.md).
 
+## Naming
+
+The product is **PConAir Link**. Only display text uses that name (page title and header, the browser login
+prompt, README and docs, the Companion module's name and help). These identifiers keep their old names on
+purpose, because renaming them would break running installs: the `c2c-*` image, container, package and service
+names (`c2c-console`, `c2c-relay`, `c2c-switcher`, `c2c-egress`), the `C2C_*` environment variables, the Docker
+Compose project name `srt-recorder` (it prefixes network and volume names), the Companion module id
+`c2c-console` (installed connections are keyed on it), and the GitHub repository name `SRT_Recorder`.
+Renaming any of those is a separate, planned migration.
+
 ## Ports
 
 One UDP port per **enabled** input; disabled inputs keep their port number but do not hold it. The range is

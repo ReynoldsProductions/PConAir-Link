@@ -75,7 +75,7 @@ for why (an idle port with nothing listening is lower-risk than one with an alwa
 1. Build the package: `cd companion-module && yarn install && yarn package` (Node 26, Yarn 4 via corepack)
    → `c2c-console-<version>.tgz`.
 2. Companion → **Modules → Import module package** → pick the `.tgz`.
-3. Add a connection **C2C Console**: host, port `3020`, API key = `C2C_API_KEY`.
+3. Add a connection **PConAir Link** (the module's id stays `c2c-console`): host, port `3020`, API key = `C2C_API_KEY`.
 4. Presets → *Recording*: REC toggle with tally per input, signal/format tile, reset take, REC ALL / STOP ALL,
    shoot name, "Shoot = today".
 

@@ -394,7 +394,7 @@ export function createApp({ config, relayInfo = () => EMPTY_RELAY_INFO, recordin
         log.error(`[auth] failed login from ${ip}${locked ? ' — locked out' : ''}`);
         await audit.record({ actor: principal.user || '(none)', via: 'basic', ip, action: locked ? 'login.lockout' : 'login.failure', outcome: 'denied', status: 401 });
       }
-      return send(res, 401, 'authentication required', { 'WWW-Authenticate': 'Basic realm="c2c-console", charset="UTF-8"' });
+      return send(res, 401, 'authentication required', { 'WWW-Authenticate': 'Basic realm="PConAir Link", charset="UTF-8"' });
     }
     throttle.succeed(ip);
     userThrottle.succeed(userKey);
