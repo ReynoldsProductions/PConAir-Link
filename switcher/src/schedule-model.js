@@ -113,19 +113,18 @@ function checkRecur(r, trigger) {
 function checkItem(it, i) {
   const at = `items[${i}]`;
   if (!isObj(it)) return fail(`${at} must be an object`);
-  const extra = unknownKeys(it, ['source', 'inMs', 'outMs']);
+  // inMs is refused until the engine can seek into a file (docs/SCHEDULE_PLAN.md): a clip always plays from its start.
+  if (it.inMs !== undefined) return fail(`${at}: inMs is not supported yet (a clip plays from its start); use outMs to stop early`);
+  const extra = unknownKeys(it, ['source', 'outMs']);
   if (extra.length) return fail(`${at}: unknown field ${extra[0]}`);
   if (!isSourceRef(it.source)) {
     return fail(`${at}.source must be media:<file>, input:<n>, pgm:<name>, bars, black or slate`);
   }
   const out = { source: it.source };
-  for (const k of ['inMs', 'outMs']) {
+  for (const k of ['outMs']) {
     if (it[k] === undefined) continue;
     if (!isInt(it[k], 0, MAX_DURATION_MS)) return fail(`${at}.${k} must be a whole number of milliseconds, 0 to ${MAX_DURATION_MS}`);
     out[k] = it[k];
-  }
-  if (out.inMs !== undefined && out.outMs !== undefined && out.inMs >= out.outMs) {
-    return fail(`${at}: inMs must be less than outMs`);
   }
   return { ok: true, value: Object.freeze(out) };
 }

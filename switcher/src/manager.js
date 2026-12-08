@@ -8,7 +8,7 @@
 
 import { admit, chooseEncoder, pipelineCost } from './capacity.js';
 import { CommandError } from './runner.js';
-import { buildSpec, planReconfig, restartSig } from './spec.js';
+import { buildSpec, cueMediaRefs, planReconfig, restartSig } from './spec.js';
 import { validateConfig } from './failover.js';
 
 const MAX_ERROR = 300;
@@ -31,6 +31,14 @@ export function createSwitcherManager({
   let lastError = null;
   let busy = null;
 
+  /** A pipeline that stops (disabled, refused, removed from the file) keeps its cues so they come back with it. */
+  function keepSchedule(name, runner) {
+    const sched = runner ? runner.snapshot().schedule : store.get(name)?.schedule;
+    const kept = entries.has(name) && Array.isArray(sched?.cues) && sched.cues.length > 0;
+    if (kept) store.put(name, { schedule: { cues: sched.cues, runs: sched.runs ?? {} } });
+    else store.remove(name);
+  }
+
   async function stopRunner(name, runner) {
     stopping.set(name, runner);
     try {
@@ -38,6 +46,12 @@ export function createSwitcherManager({
     } finally {
       if (stopping.get(name) === runner) stopping.delete(name);
     }
+  }
+
+  /** media: clips of a pipeline's cues (live ones, else the saved ones): they become cue-owned sources. */
+  function cueMediaOf(name) {
+    const live = runners.get(name)?.runner;
+    return cueMediaRefs(live ? live.schedule.list().cues : store.get(name)?.schedule?.cues);
   }
 
   function plan(data) {
@@ -55,7 +69,7 @@ export function createSwitcherManager({
       if (raw.mode !== 'encode' || raw.enabled !== true) continue;
       let spec;
       try {
-        spec = buildSpec(raw, specOptions);
+        spec = buildSpec(raw, { ...specOptions, cueMedia: cueMediaOf(raw.name) });
         validateConfig(spec.failover);
       } catch (err) {
         nextRefused.set(raw.name, clip(`invalid pipeline: ${err.message}`));
@@ -123,7 +137,7 @@ export function createSwitcherManager({
         store.put(name, runner.snapshot());
       } else {
         log.info(`[switcher] stopping ${name}`);
-        store.remove(name);
+        keepSchedule(name, runner);
         reconfigs.delete(name);
       }
       stops.push(stopRunner(name, runner));
@@ -138,7 +152,7 @@ export function createSwitcherManager({
       runner.start();
     }
     for (const name of [...entries.keys()]) {
-      if (!want.has(name) && !runners.has(name) && store.get(name)) store.remove(name);
+      if (!want.has(name) && !runners.has(name) && store.get(name)) keepSchedule(name, null);
     }
   }
 
@@ -228,10 +242,14 @@ export function createSwitcherManager({
       }
       return scheduleList(name);
     },
-    put: (name, id, cue) => ({ cue: scheduleRunner(name).put(id, cue) }),
+    // A change of cues can change which clips the pipeline needs: apply it (live reconfiguration) before answering.
+    put(name, id, cue) {
+      const saved = scheduleRunner(name).put(id, cue); // sync errors: 400 / 404 / 409
+      return reconcile().then(() => ({ cue: saved }));
+    },
     remove(name, id) {
       scheduleRunner(name).remove(id);
-      return { ok: true };
+      return reconcile().then(() => ({ ok: true }));
     },
     async run(name, id, actor) {
       await scheduleRunner(name).run(id, actor);

@@ -70,8 +70,8 @@ export function createApi({ manager, capabilities, log = console }) {
       await readBody(req, MAX_SCHEDULE_BODY);
       return send(res, 200, await manager.schedule.run(name, id, actor));
     }
-    if (method === 'PUT') return send(res, 200, manager.schedule.put(name, id, await readBody(req, MAX_SCHEDULE_BODY)));
-    if (method === 'DELETE') return send(res, 200, manager.schedule.remove(name, id));
+    if (method === 'PUT') return send(res, 200, await manager.schedule.put(name, id, await readBody(req, MAX_SCHEDULE_BODY)));
+    if (method === 'DELETE') return send(res, 200, await manager.schedule.remove(name, id));
     return send(res, 405, { error: 'method not allowed' });
   }
 

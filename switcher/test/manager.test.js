@@ -43,7 +43,9 @@ function setup({ caps = PASCAL, env = {} } = {}) {
           r.commands.push({ type, body });
         },
         status: () => ({ state: 'on-air', role: 'PRIMARY', onAir: spec.failover.primary, encoder }),
-        snapshot: () => ({ failover: { onAir: 'x' }, fileSig: 'sig' }),
+        snapshot: () => ({ failover: { onAir: 'x' }, fileSig: 'sig', ...(r.cues ? { schedule: { cues: r.cues, runs: {} } } : {}) }),
+        cues: null,
+        schedule: { list: () => ({ cues: r.cues ?? [] }) },
       };
       made.push(r);
       return r;

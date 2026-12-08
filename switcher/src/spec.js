@@ -83,6 +83,19 @@ function videoOf(r, format) {
   return { codec, kbps, gopSeconds };
 }
 
+/**
+ * The `media:` clips that stored cues play or return to (defensive: the cues come from a state file). They are
+ * registered with the pipeline as cue-owned sources (see buildSpec `cueMedia`).
+ */
+export function cueMediaRefs(cues) {
+  const out = new Set();
+  for (const c of Array.isArray(cues) ? cues : []) {
+    const refs = [...(Array.isArray(c?.items) ? c.items.map((i) => i?.source) : []), c?.end?.source];
+    for (const r of refs) if (typeof r === 'string' && r.startsWith('media:') && r.length > 6) out.add(r);
+  }
+  return [...out];
+}
+
 /** Roles + extras in failover order, placeholder defaulting to the built-in slate. */
 export function sourceRefs(pipeline) {
   const s = pipeline.sources ?? {};
@@ -95,6 +108,9 @@ export function sourceRefs(pipeline) {
  * Build the run spec for one encode pipeline. Throws SpecError/ContractError/FormatError on a bad entry.
  * opts: { mediaDir, template, mediaExists, holdLastFrame, latencyMs }
  * `pipeline.sources.once`: optional list of media clip references that play once (default: loop).
+ * `opts.cueMedia`: media refs used by stored cues. Those that are not already sources become cue-owned: lazy
+ * (clips) or plain (stills) extras that are listed in `spec.cueOwned`, kept out of the operator's tiles and never a
+ * failover role. A ref the engine cannot play (unknown type, missing still) is left out: its cue item then fails.
  */
 export function buildSpec(pipeline, opts = {}) {
   const name = validatePipelineName(pipeline?.name);
@@ -134,6 +150,24 @@ export function buildSpec(pipeline, opts = {}) {
     if (isLive) live += 1;
     sources.push(spec);
   }
+  const cueOwned = [];
+  for (const ref of opts.cueMedia ?? []) {
+    if (refs.includes(ref) || cueOwned.includes(ref)) continue;
+    let built;
+    try {
+      built = engineSource(ref, opts);
+    } catch (err) {
+      if (err instanceof ContractError || err instanceof SpecError) continue;
+      throw err;
+    }
+    if (built.spec.type === 'image' && built.missing) continue;
+    cueOwned.push(ref);
+    if (built.live) {
+      lazyCount += 1;
+      lazy.push(ref);
+      sources.push({ ...built.spec, lazy: true });
+    } else sources.push(built.spec);
+  }
   if (extra > 0) warnings.push(`${extra} extra rendition(s) not published yet: only "${main.id ?? DEFAULT_RENDITION}" is encoded`);
   const size = SIZES[format.size];
   const f = pipeline.failover ?? {};
@@ -147,7 +181,7 @@ export function buildSpec(pipeline, opts = {}) {
       backup: pipeline.sources.backup,
       placeholder,
       lazy,
-      extra: refs.filter((r) => ![pipeline.sources.primary, pipeline.sources.backup, placeholder].includes(r)),
+      extra: [...refs.filter((r) => ![pipeline.sources.primary, pipeline.sources.backup, placeholder].includes(r)), ...cueOwned],
       lossTimeoutMs: f.lossTimeoutMs,
       autoReturn: f.autoReturn,
       stableSeconds: f.stableSeconds,
@@ -167,6 +201,7 @@ export function buildSpec(pipeline, opts = {}) {
       stream: programStreamName(name),
     },
     live,
+    cueOwned: Object.freeze(cueOwned),
     lazyCount,
     lazySlots: Math.min(lazyCount, MAX_LAZY_LOADED),
     warnings,

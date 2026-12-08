@@ -160,7 +160,7 @@ test('advance on ended event, failure, and outMs', () => {
   const seeked = runningOf({ itemOffsetMs: 4000 });
   assert.equal(find(ev({ ...base, running: seeked, now: T0 + 6000 }), 'advance').length, 1);
   assert.equal(find(ev({ ...base, running: seeked, now: T0 + 5999 }), 'advance').length, 0);
-  const w = cue({ id: 'p', kind: 'playlist', items: [{ source: 'input:1', inMs: 1000, outMs: 3000 }, { source: 'bars' }] });
+  const w = cue({ id: 'p', kind: 'playlist', items: [{ source: 'input:1', outMs: 2000 }, { source: 'bars' }] });
   assert.equal(find(ev({ cues: [w], running: runningOf(), now: T0 + 2000 }), 'advance').length, 1);
 });
 
@@ -310,7 +310,7 @@ test('wakeAt includes the running item end and the afterMs cap', () => {
 });
 
 test('endsAt: sum of known items, duration map, afterMs, or null', () => {
-  const known = cue({ items: [{ source: 'media:a.mp4', outMs: 5000 }, { source: 'media:b.mp4', inMs: 1000, outMs: 4000 }] });
+  const known = cue({ items: [{ source: 'media:a.mp4', outMs: 5000 }, { source: 'media:b.mp4', outMs: 3000 }] });
   assert.equal(find(ev({ cues: [known] }), 'start')[0].endsAt, T0 + 8000);
   assert.equal(find(ev({ cues: [cue()], durations: { 'media:a.mp4': 12000 } }), 'start')[0].endsAt, T0 + 12000);
   assert.equal(find(ev({ cues: [cue()] }), 'start')[0].endsAt, null);

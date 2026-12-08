@@ -64,7 +64,8 @@ export function createScheduleRoutes({ pipelines, schedule = null, media = null,
 
   const currentCues = async (name) => {
     const data = await call((c) => c.get(name));
-    return Array.isArray(data?.cues) ? data.cues : [];
+    // the switcher adds a per-cue `state`; it is not part of the stored cue
+    return Array.isArray(data?.cues) ? data.cues.map(({ state: _state, ...cue }) => cue) : [];
   };
 
   function checkRefs(cue, selfName) {

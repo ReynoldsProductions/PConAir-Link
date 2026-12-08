@@ -6,6 +6,7 @@
 //   maxLoaded, onAir(), hasSource(ref), loadedList() (LRU first, loading ones included), roles() {primary,backup,placeholder},
 //   prepare(ref, {once}) -> Promise   load a lazy clip (as play-once when asked) and replay it if it ended; rejects on failure
 //   preload(ref, evict) -> Promise    load ahead of time, unloading `evict` first
+//   durations() -> {ref: ms}          natural lengths of clips the engine has reported (optional)
 //   cut(to, actor)                    sync; throws CommandError when the cut is refused
 //   pause() -> boolean                lock automatic failover unless it is already paused; true when it locked
 //   resume()                          unlock (if pause() locked) and re-evaluate failover
@@ -13,7 +14,7 @@
 // Every evaluation runs one at a time on a promise queue; a cut that lands while an item is still loading (operator,
 // emergency, failover) bumps `epoch` so the load result is discarded.
 
-import { evaluate } from './scheduler.js';
+import { evaluate, plannedEnd } from './scheduler.js';
 import { validateCue, validateSchedule } from './schedule-model.js';
 import { CommandError } from './errors.js';
 
@@ -162,6 +163,14 @@ export function createScheduleRuntime({ name, host, timers, wallNow, log = conso
     }
   }
 
+  /** The planned end of the running cue from the clip lengths known now (the engine reports them once a clip is up). */
+  function refreshEndsAt() {
+    const cue = running ? byId(running.cueId) : null;
+    if (!cue) return;
+    const endsAt = plannedEnd(cue, running.itemIndex, running.itemOffsetMs ?? 0, running.startedAt, running.itemStartedAt, host.durations?.() ?? {});
+    if (endsAt !== running.endsAt) running = { ...running, endsAt };
+  }
+
   function arm(wakeAt) {
     timers.clearTimeout(timer);
     timer = null;
@@ -180,8 +189,9 @@ export function createScheduleRuntime({ name, host, timers, wallNow, log = conso
       const now = wallNow();
       const res = evaluate({
         cues, now, running, runs, loaded: host.loadedList(), onAir: host.onAir(), maxLoaded: host.maxLoaded,
-        abort: abort && i === 0, runNow: i === 0 ? runNow : null,
+        durations: host.durations?.() ?? {}, abort: abort && i === 0, runNow: i === 0 ? runNow : null,
       });
+      refreshEndsAt();
       next = res.next ? { cueId: res.next.cueId, at: iso(res.next.at) } : null;
       wake = res.wakeAt;
       let structural = false;
@@ -204,6 +214,21 @@ export function createScheduleRuntime({ name, host, timers, wallNow, log = conso
     if (!cue) throw new CommandError(404, `no cue ${id}`);
     return cue;
   }
+
+  /** scheduled | running | skipped | done | disabled, from the run history (see docs/PIPELINES_API.md). */
+  function stateOf(cue) {
+    if (running?.cueId === cue.id) return 'running';
+    if (!cue.enabled) return 'disabled';
+    const { trigger } = cue;
+    let due = null;
+    if (trigger.type === 'at') due = Date.parse(trigger.at);
+    else if (trigger.type === 'offset' && isNum(runs[trigger.after]?.startedAt)) due = runs[trigger.after].startedAt + trigger.ms;
+    const run = runs[cue.id];
+    if (due === null || !run) return 'scheduled';
+    if ((run.startedAt ?? -Infinity) >= due) return cue.recur ? 'scheduled' : 'done';
+    return (run.skippedAt ?? -Infinity) >= due ? 'skipped' : 'scheduled';
+  }
+  const withState = () => cues.map((c) => ({ ...c, state: stateOf(c) }));
 
   const api = {
     /** First evaluation, once the engine is up. Applies the restart policy for a cue that was running. */
@@ -229,11 +254,12 @@ export function createScheduleRuntime({ name, host, timers, wallNow, log = conso
       timer = null;
     },
     cues: () => cues,
+    cuesView: withState,
     running: () => running,
     wasRunning: () => interrupted,
     status() {
       return {
-        cues,
+        cues: withState(),
         running: running ? { cueId: running.cueId, itemIndex: running.itemIndex, startedAt: iso(running.startedAt), endsAt: iso(running.endsAt) } : null,
         next,
         alerts,
@@ -280,6 +306,10 @@ export function createScheduleRuntime({ name, host, timers, wallNow, log = conso
       if (!running) return Promise.resolve(false);
       log.info(`${tag} as-run schedule abort of ${running.cueId} requested by ${actor}`);
       return request({ abort: true, actor }).then(() => true);
+    },
+    /** The engine reported a clip length: planned end times may have become known. */
+    durationsChanged() {
+      if (running && !stopped) request({});
     },
     /** The engine reported the end of a play-once clip. */
     onEnded(source) {

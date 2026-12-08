@@ -51,7 +51,7 @@ function persistKey(s) {
 export function createRunner({
   spec: initialSpec, encoder, gpu = null, output, secrets = [], snapshot = null, makeSupervisor, monotonic,
   timers = { setTimeout, clearTimeout, setInterval, clearInterval }, log = console, onPersist = () => {},
-  wallClock = () => new Date(), lazyIdleMs = LAZY_IDLE_MS, lazyLoadTimeoutMs = LAZY_LOAD_TIMEOUT_MS,
+  wallClock = () => new Date(), lazyIdleMs = LAZY_IDLE_MS, lazyLoadTimeoutMs = LAZY_LOAD_TIMEOUT_MS, fileExists = () => true,
 }) {
   let spec = initialSpec;
   const name = spec.name;
@@ -66,7 +66,9 @@ export function createRunner({
   let idleWatch = null;
   const onceRefs = new Set(); // lazy clips loaded as play-once by the scheduler (engine loop:false)
   const endedRefs = new Set(); // play-once clips that reported `ended` and sit on their last frame
+  const durations = new Map(); // media ref -> natural length in ms, as the engine reported it for the loaded file
   let schedule = null;
+  const isCueOwned = (ref) => (spec.cueOwned ?? []).includes(ref); // lazy clip registered for stored cues only: no tile, no operator cut
   const isLazySpec = (s) => s.lazy === true;
   const toEngine = (s) => {
     const { lazy: _lazy, ...rest } = s;
@@ -231,6 +233,10 @@ export function createRunner({
     for (const ref of waiters.keys()) notifyWaiters(ref);
     const frames = [];
     for (const [source, s] of Object.entries(ev.sources ?? {})) {
+      if (Number.isFinite(s.durationMs) && s.durationMs > 0 && durations.get(source) !== s.durationMs) {
+        durations.set(source, s.durationMs);
+        schedule?.durationsChanged();
+      }
       if (!fo.sources[source] || (lazySpecOf(source) && !loaded.has(source))) continue;
       // A play-once clip that ended holds its last frame on purpose: it is not lost. Count every heartbeat as a
       // frame so failover never times it out (the scheduler, lane S3, decides what happens to it).
@@ -485,8 +491,11 @@ export function createRunner({
     hasSource: (ref) => !!fo.sources[ref],
     loadedList: () => [...loaded.entries()].sort((a, b) => a[1] - b[1]).map(([n]) => n),
     roles: () => ({ primary: fo.config.primary, backup: fo.config.backup, placeholder: fo.config.placeholder }),
+    durations: () => Object.fromEntries(durations),
     async prepare(ref, { once }) {
-      if (lazySpecOf(ref)) await ensureLoaded(ref, false, { once });
+      const lazy = lazySpecOf(ref);
+      if (lazy?.type === 'file' && !loaded.has(ref) && !fileExists(lazy.path)) throw new CommandError(409, `media file ${ref.slice(6)} does not exist`);
+      if (lazy) await ensureLoaded(ref, false, { once });
     },
     async preload(ref, evict) {
       if (!lazySpecOf(ref)) return;
@@ -521,6 +530,7 @@ export function createRunner({
     if ((type === 'cut' || type === 'preview') && body !== null && typeof body === 'object' && !Array.isArray(body)) {
       const field = type === 'cut' ? 'to' : 'source';
       const ref = resolveSource(body[field], field);
+      if (isCueOwned(ref)) throw new CommandError(409, `${ref} is only available to scheduled cues`);
       if (lazySpecOf(ref) && fo.sources[ref]) {
         if (loaded.has(ref) && !loading.has(ref)) {
           loaded.set(ref, monotonic());
@@ -612,6 +622,8 @@ export function createRunner({
         continue; // never loaded: the engine does not have it
       } else {
         loaded.delete(n);
+        onceRefs.delete(n);
+        endedRefs.delete(n);
         delete engineSources[n];
         ops.push([`remove ${n}`, () => sup.deleteSource(n)]);
       }
@@ -667,6 +679,7 @@ export function createRunner({
     const now = monotonic();
     const sources = {};
     for (const [ref, s] of Object.entries(v.sources)) {
+      if (isCueOwned(ref)) continue;
       const h = hb?.sources?.[ref];
       const last = h?.lastFrameMonoMs;
       sources[ref] = {
@@ -703,11 +716,11 @@ export function createRunner({
       encoder,
       gpu: encoder === 'nvenc' ? gpu : null,
       error: err,
-      warnings: [...spec.warnings, ...[...retained.keys()].map((n) => `${n} was removed from the pipeline: it stays until it is cut away`)],
-      pendingRemoval: [...retained.keys()],
+      warnings: [...spec.warnings, ...[...retained.keys()].filter((n) => !isCueOwned(n)).map((n) => `${n} was removed from the pipeline: it stays until it is cut away`)],
+      pendingRemoval: [...retained.keys()].filter((n) => !isCueOwned(n)),
       frozen,
       reconfig: reconfigInfo,
-      roles: { primary: v.primary, backup: v.backup, placeholder: v.placeholder, extra: v.extra },
+      roles: { primary: v.primary, backup: v.backup, placeholder: v.placeholder, extra: v.extra.filter((r) => !isCueOwned(r)) },
       program: hb?.program ? { stream: spec.engine.stream, fps: hb.program.fps, frames: hb.program.frames, ptsGaps: hb.program.ptsGaps, lastFrameAgeMs: hb.program.lastFrameAgeMs, output: outState } : { stream: spec.engine.stream, output: outState },
       engine: { state: s.state, pid: s.pid, restarts: s.restarts, lastExit: s.lastExit, lastError: s.lastError },
       lastCut,
@@ -735,7 +748,7 @@ export function createRunner({
     },
     command,
     schedule: Object.freeze({
-      list: () => ({ cues: schedule.cues(), schedule: schedule.status() }),
+      list: () => ({ cues: schedule.cuesView(), schedule: schedule.status() }),
       put: (id, cue) => schedule.put(id, cue),
       remove: (id) => schedule.remove(id),
       run: (id, actor) => {
@@ -747,7 +760,7 @@ export function createRunner({
     updateFailover,
     reconfigure,
     status,
-    snapshot: () => ({ failover: serialize(fo), fileSig }),
+    snapshot: () => ({ failover: serialize(fo), fileSig, ...(schedule.snapshot() ? { schedule: schedule.snapshot() } : {}) }),
     // exposed for tests
     _state: () => fo,
     _onEngineEvent: onEngineEvent,

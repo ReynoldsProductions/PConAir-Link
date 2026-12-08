@@ -139,13 +139,13 @@ test('manager schedule: routes to the running pipeline; stopped ones list stored
     { ...PIPELINE, name: 'stored', enabled: false },
     { name: 'pt', mode: 'passthrough', enabled: true, sources: { primary: 'input:cam' } },
   ]);
-  assert.deepEqual(manager.schedule.put('main', 'c', { id: 'c' }), { cue: { id: 'c' } });
-  assert.deepEqual(manager.schedule.remove('main', 'c'), { ok: true });
+  assert.deepEqual(await manager.schedule.put('main', 'c', { id: 'c' }), { cue: { id: 'c' } });
+  assert.deepEqual(await manager.schedule.remove('main', 'c'), { ok: true });
   assert.deepEqual(await manager.schedule.run('main', 'c', 'tom'), { ok: true });
   assert.deepEqual(await manager.schedule.abort('main', 'tom'), { ok: true });
   assert.deepEqual(calls, [['put', 'c'], ['remove', 'c'], ['run', 'c', 'tom'], ['abort', 'tom']]);
   assert.deepEqual(manager.schedule.list('main'), { cues: [], schedule: {} });
-  assert.deepEqual(manager.schedule.list('stored').cues, []); // a stopped pipeline's saved state is dropped by reconcile
+  assert.deepEqual(manager.schedule.list('stored').cues, [{ id: 'kept' }]); // a disabled pipeline keeps its cues
   assert.throws(() => manager.schedule.put('stored', 'c', {}), { status: 409 });
   assert.throws(() => manager.schedule.list('nope'), { status: 404 });
   assert.throws(() => manager.schedule.put('nope', 'c', {}), { status: 404 });
