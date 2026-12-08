@@ -10,6 +10,7 @@ import {
   tiles, tally, tileHealth, tileLabel, autoReturnOn, isRemoving, logEvents, thumbUrl, liveStream, programStream, bannerNotes, tileForKey, isTypingTarget, eventText, eventLevel,
 } from './mc-model.js';
 import { humanizeMedia } from './media-model.js';
+import { createSchedulePanel } from './schedule-panel.js';
 
 const POLL_MS = 1000;
 const EVENTS_MS = 3000;
@@ -31,6 +32,8 @@ export function createMasterControl({ api }) {
   let pendingRef = null; // tile whose preview / cut request is in flight (a parked clip takes 1-3 s to load)
   let tileRefs = [];
   let events = []; // last audit feed
+
+  const schedulePanel = createSchedulePanel({ api, view });
 
   const others = () => [...document.querySelectorAll('body > main:not(#view-mc), body > nav.tabs')];
 
@@ -287,6 +290,7 @@ export function createMasterControl({ api }) {
     renderActions();
     renderSlots();
     renderEvents();
+    schedulePanel.update(p);
   }
 
   async function refresh() {
@@ -347,6 +351,7 @@ export function createMasterControl({ api }) {
   function enter(pipeline) {
     leave();
     name = pipeline;
+    schedulePanel.enter(pipeline);
     others().forEach((el) => { el.hidden = true; });
     view.hidden = false;
     document.body.classList.add('mc-open');
@@ -363,6 +368,7 @@ export function createMasterControl({ api }) {
     pvwPlayer?.stop();
     pgmPlayer = pvwPlayer = null;
     pvwStream = null;
+    schedulePanel.leave();
     name = null;
     p = null;
     events = [];

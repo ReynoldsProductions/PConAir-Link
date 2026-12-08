@@ -9,8 +9,10 @@ import {
 	C2CError,
 	isNotFound,
 	isNotImplemented,
+	loadSchedules,
 	type AllResult,
 	type ConsoleStatus,
+	type PipelineSchedule,
 	type PipelineView,
 } from './api.js'
 import {
@@ -18,12 +20,16 @@ import {
 	disconnectedValues,
 	pipelineValuesAll,
 	pipelineDisconnectedValues,
+	scheduleCueChoices,
 	type VariableValues,
 	pipelineSourceRefs,
 } from './state.js'
 import { UpgradeScripts } from './upgrades.js'
 
 export { UpgradeScripts }
+
+// Schedules change rarely; they are read at this interval (per pipeline), and again right after any action.
+const SCHEDULE_POLL_MS = 5000
 
 export type ModuleSchema = {
 	config: ModuleConfig
@@ -43,6 +49,8 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 	#inputNames: string[] = []
 	#pipelines: PipelineView[] = []
 	#pipelineNames: string[] = []
+	#schedules: Record<string, PipelineSchedule | null> = {}
+	#scheduleNextPollAt = 0
 	#sourceKey = ''
 
 	constructor(internal: unknown) {
@@ -62,6 +70,8 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 		this.#stopPolling()
 		this.#status = null
 		this.#pipelines = []
+		this.#schedules = {}
+		this.#scheduleNextPollAt = 0
 		this.#connected = false
 		this.#rebuildDefinitions()
 
@@ -86,6 +96,8 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 	isConnected = (): boolean => this.#connected
 	pipelineNames = (): string[] => this.#pipelineNames
 	pipeline = (name: string): PipelineView | undefined => this.#pipelines.find((p) => p.name === name)
+	schedules = (): Record<string, PipelineSchedule | null> => this.#schedules
+	schedule = (name: string): PipelineSchedule | null => this.#schedules[name] ?? null
 
 	client(): C2CClient {
 		if (!this.#client) throw new C2CError('module not configured', 0)
@@ -95,6 +107,7 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 	// Runs an action, logs failures, exposes them in $(label:last_error), then refreshes state.
 	// A 501 means the console doesn't implement the route yet: warn, don't fail the instance.
 	async run(what: string, fn: () => Promise<void>): Promise<void> {
+		this.#scheduleNextPollAt = 0 // refresh schedules in the poll that follows this action
 		try {
 			await fn()
 			this.setVariableValues({ last_error: '' })
@@ -129,8 +142,12 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 			const pipelineNames = pipelines.map((p) => p.name)
 			this.#status = status
 			this.#pipelines = pipelines
+			await this.#refreshSchedules(pipelines)
 			const inputsChanged = names.join(',') !== this.#inputNames.join(',')
-			const sourceKey = JSON.stringify(pipelines.map((p) => [p.name, pipelineSourceRefs(p)]))
+			const sourceKey = JSON.stringify([
+				pipelines.map((p) => [p.name, pipelineSourceRefs(p)]),
+				scheduleCueChoices(this.#schedules),
+			])
 			const pipelinesChanged =
 				pipelineNames.join(',') !== this.#pipelineNames.join(',') || sourceKey !== this.#sourceKey
 			if (inputsChanged || pipelinesChanged) {
@@ -143,7 +160,7 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 				this.#connected = true
 				this.updateStatus(InstanceStatus.Ok)
 			}
-			this.setVariableValues({ ...variableValues(status), ...pipelineValuesAll(pipelines) })
+			this.setVariableValues({ ...variableValues(status), ...pipelineValuesAll(pipelines, this.#schedules) })
 		} catch (err) {
 			if (this.#connected || this.#status === null) {
 				const e = err as C2CError
@@ -156,6 +173,7 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 			this.#connected = false
 			this.#status = null
 			this.#pipelines = []
+			this.#schedules = {}
 			this.setVariableValues({
 				...disconnectedValues(this.#inputNames),
 				...pipelineDisconnectedValues(this.#pipelineNames),
@@ -164,6 +182,13 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 			this.#polling = false
 			this.checkAllFeedbacks()
 		}
+	}
+
+	// Schedules are polled every SCHEDULE_POLL_MS rather than on every status poll. Failures map to null per pipeline.
+	async #refreshSchedules(pipelines: PipelineView[]): Promise<void> {
+		if (Date.now() < this.#scheduleNextPollAt) return
+		this.#scheduleNextPollAt = Date.now() + SCHEDULE_POLL_MS
+		this.#schedules = await loadSchedules(this.client(), pipelines)
 	}
 
 	#rebuildDefinitions(): void {

@@ -8,6 +8,8 @@ import {
 	pipelineRecording,
 	pipelineRole,
 	pipelineSlotState,
+	scheduleCueChoices,
+	scheduleRunningCue,
 	sourceTally,
 } from './state.js'
 
@@ -23,6 +25,7 @@ export type FeedbacksSchema = {
 	pipeline_locked: { type: 'boolean'; options: { pipeline: string } }
 	pipeline_auto_return: { type: 'boolean'; options: { pipeline: string } }
 	pipeline_source_tally: { type: 'boolean'; options: { pipeline: string; source: string; state: string } }
+	schedule_running: { type: 'boolean'; options: { pipeline: string; cue: string } }
 }
 
 export const RED = combineRgb(204, 0, 0)
@@ -206,6 +209,27 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 			callback: ({ options }) => pipelineAutoReturn(self.pipeline(options.pipeline)),
 		},
 		pipeline_source_tally: sourceTallyDefinition(self, pipeField),
+		schedule_running: {
+			type: 'boolean',
+			name: 'Schedule cue running',
+			description: 'True while a scheduled cue is running on the pipeline (only the chosen cue, or any cue).',
+			options: [
+				pipeField,
+				{
+					id: 'cue',
+					type: 'dropdown',
+					label: 'Cue',
+					choices: [{ id: ALL, label: 'Any cue' }, ...scheduleCueChoices(self.schedules())],
+					default: ALL,
+					allowCustom: true,
+				},
+			],
+			defaultStyle: { bgcolor: GREEN, color: WHITE },
+			callback: ({ options }) => {
+				const running = scheduleRunningCue(self.schedule(options.pipeline))
+				return running !== null && (options.cue === ALL || running === options.cue)
+			},
+		},
 	}
 	self.setFeedbackDefinitions(feedbacks)
 }
