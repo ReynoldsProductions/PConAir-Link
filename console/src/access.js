@@ -54,6 +54,14 @@ export const ROUTES = Object.freeze([
   { id: 'pipeline.record', methods: POST, re: R(`/api/pipelines/${N}/record/(start|stop)`), role: 'operator', key: true, action: 'record.pipeline', detail: true },
   { id: 'pipeline.control', methods: POST, re: R(`/api/pipelines/${N}/(cut|preview|take|swap|lock|emergency)`), role: 'operator', key: true, action: 'switcher.control', detail: true },
 
+  // Scheduled playout (docs/SCHEDULE_PLAN.md): reading and running/aborting follow the switcher controls above
+  // (operator, API key allowed); editing the cue list is operator only and never the API key.
+  { id: 'schedule.get', methods: GET, re: R(`/api/pipelines/${N}/schedule`), role: 'operator', key: true },
+  { id: 'schedule.put', methods: ['PUT'], re: R(`/api/pipelines/${N}/schedule/${N}`), role: 'operator', action: 'schedule.put' },
+  { id: 'schedule.delete', methods: ['DELETE'], re: R(`/api/pipelines/${N}/schedule/${N}`), role: 'operator', action: 'schedule.delete' },
+  { id: 'schedule.abort', methods: POST, re: R(`/api/pipelines/${N}/schedule/abort`), role: 'operator', key: true, action: 'schedule.abort' },
+  { id: 'schedule.run', methods: POST, re: R(`/api/pipelines/${N}/schedule/${N}/run`), role: 'operator', key: true, action: 'schedule.run' },
+
   // Narrow operator route: only failover.autoReturn (and stableSeconds). Everything else in a pipeline stays admin only.
   { id: 'pipeline.auto-return', methods: POST, re: R(`/api/pipelines/${N}/auto-return`), role: 'operator', key: true, action: 'pipeline.auto-return', snap: 'pipeline', detail: true },
 
@@ -108,6 +116,7 @@ export function describe(route, match, body = {}) {
     case 'pipeline.record': return { action: `record.${match[2]}`, target, detail: { kind: 'pgm', ...(body.clip ? { clip: body.clip } : {}) } };
     case 'input.record': return { action: `record.${match[2]}`, target, detail: { kind: 'input', ...(body.clip ? { clip: body.clip } : {}) } };
     case 'pipeline.control': return { action: `switcher.${match[2]}`, target, detail: body };
+    case 'schedule.put': case 'schedule.delete': case 'schedule.run': return { action: route.action, target, detail: { cueId: decodeURIComponent(match[2]) } };
     default: return { action: route.action, target, detail: route.detail ? body : undefined };
   }
 }
