@@ -1,7 +1,7 @@
 // Pure mapping from console status -> Companion variable definitions/values. No Companion imports,
 // so it can be unit-tested directly.
 
-import { OUTPUT_SLOTS, type ConsoleStatus, type InputStatus, type PipelineView } from './api.js'
+import { OUTPUT_SLOTS, type ConsoleStatus, type InputStatus, type PipelineSchedule, type PipelineView } from './api.js'
 
 export type VariableValues = Record<string, string | number | boolean | undefined>
 
@@ -17,6 +17,9 @@ export const PER_PIPELINE_VARIABLES: ReadonlyArray<[suffix: string, name: string
 	['out1_state', 'primary output state'],
 	['out2_state', 'secondary output state'],
 	['auto_return', 'auto-return to primary: on / off'],
+	['sched_running', 'running schedule cue id (empty when none)'],
+	['sched_next', 'next schedule cue label (empty when none)'],
+	['sched_next_at', 'next schedule cue time (ISO instant from the console, empty when none)'],
 ]
 
 export const PER_INPUT_VARIABLES: ReadonlyArray<[suffix: string, name: string]> = [
@@ -179,7 +182,7 @@ export function pipelineRecording(p: PipelineView | undefined): boolean {
 	return Boolean(p?.recording?.recording)
 }
 
-function pipelineValues(p: PipelineView): VariableValues {
+function pipelineValues(p: PipelineView, schedule: PipelineSchedule | null | undefined): VariableValues {
 	const rec = p.recording?.recording ?? null
 	return {
 		[pipelineVarId(p.name, 'state')]: p.status.state,
@@ -191,11 +194,17 @@ function pipelineValues(p: PipelineView): VariableValues {
 		[pipelineVarId(p.name, 'out1_state')]: pipelineSlotState(p, 'primary'),
 		[pipelineVarId(p.name, 'out2_state')]: pipelineSlotState(p, 'secondary'),
 		[pipelineVarId(p.name, 'auto_return')]: pipelineAutoReturn(p) ? 'on' : 'off',
+		[pipelineVarId(p.name, 'sched_running')]: scheduleRunningCue(schedule) ?? '',
+		[pipelineVarId(p.name, 'sched_next')]: scheduleNextLabel(schedule),
+		[pipelineVarId(p.name, 'sched_next_at')]: schedule?.next?.at ?? '',
 	}
 }
 
-export function pipelineValuesAll(pipelines: readonly PipelineView[]): VariableValues {
-	return Object.assign({}, ...pipelines.map(pipelineValues))
+export function pipelineValuesAll(
+	pipelines: readonly PipelineView[],
+	schedules: Readonly<Record<string, PipelineSchedule | null>> = {},
+): VariableValues {
+	return Object.assign({}, ...pipelines.map((p) => pipelineValues(p, schedules[p.name])))
 }
 
 // Values to publish when the console can't be reached.
@@ -212,6 +221,37 @@ export function pipelineDisconnectedValues(pipelineNames: readonly string[]): Va
 			[pipelineVarId(n, 'out1_state')]: 'unknown',
 			[pipelineVarId(n, 'out2_state')]: 'unknown',
 			[pipelineVarId(n, 'auto_return')]: 'unknown',
+			[pipelineVarId(n, 'sched_running')]: '',
+			[pipelineVarId(n, 'sched_next')]: '',
+			[pipelineVarId(n, 'sched_next_at')]: '',
 		})),
 	)
+}
+
+// ---- scheduled playout: running cue, next cue label, and the cue choices for actions and feedbacks ----
+
+export const scheduleRunningCue = (schedule: PipelineSchedule | null | undefined): string | null =>
+	schedule?.running?.cueId ?? null
+
+// The next cue's label (falls back to its id when the cue list does not carry it), empty when none is scheduled.
+export function scheduleNextLabel(schedule: PipelineSchedule | null | undefined): string {
+	const next = schedule?.next
+	if (!next) return ''
+	return schedule?.cues.find((c) => c.id === next.cueId)?.label || next.cueId
+}
+
+// Dropdown choices for a cue id across every polled pipeline; when two pipelines share an id the first wins.
+export function scheduleCueChoices(
+	schedules: Readonly<Record<string, PipelineSchedule | null>>,
+): { id: string; label: string }[] {
+	const seen = new Set<string>()
+	const choices: { id: string; label: string }[] = []
+	for (const [pipeline, schedule] of Object.entries(schedules)) {
+		for (const cue of schedule?.cues ?? []) {
+			if (seen.has(cue.id)) continue
+			seen.add(cue.id)
+			choices.push({ id: cue.id, label: `${pipeline}: ${cue.id} ${cue.label}`.trim() })
+		}
+	}
+	return choices
 }
