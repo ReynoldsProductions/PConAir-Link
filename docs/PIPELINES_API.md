@@ -206,6 +206,8 @@ stream isn't present in OME.
 } }, "error": null }
 ```
 
+**Clips are loaded on demand.** An extra media loop is reported with `"lazy": true` and `"state": "parked"` (not in the engine, no decoder used), `"loading"` while it is being put into the engine, then the normal engine state. `preview` / `cut` of a parked clip load it first (1-3 s; the HTTP request waits, up to 10 s, then `409 clip failed to load`). Loaded clips return to `parked` after 30 s off air and out of preview. At most 2 clips are loaded at once (`409` when both are on air / previewed). Parked clips never raise `source-lost`.
+
 **Start-up grace** (`failover.startupGraceSeconds`, 0–120, default 15): for that long after a pipeline's engine
 starts (pipeline start, engine-settings change, engine or container restart) no automatic failover happens;
 sources that have not delivered a frame are `status: "connecting"` (not lost). When it ends, sources that

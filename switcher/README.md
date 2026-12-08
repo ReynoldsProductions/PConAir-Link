@@ -98,6 +98,18 @@ instead of being stopped. Per pipeline `/status` `reconfig` says what happened t
 `{ at, mode: "live" | "restart" | "not-applied", restartRequired, reasons: ["format", ...], added, removed, updated,
 deferred, settings, error }`.
 
+### Clips are loaded on demand
+
+Media loops (mp4/mov/m4v/ts/mts) that are *extras* of a pipeline (not primary, backup or placeholder) are **lazy**:
+they have a tile and are valid for preview and cut, but they are not put into the engine (no NVDEC) until needed.
+`spec.js` marks them `lazy: true` and leaves them out of `live`; `capacity.js` reserves `lazySlots = min(lazyCount, 2)`
+(`MAX_LAZY_LOADED`) so there is always room for two loaded clips. The runner puts a clip into the engine when an
+operator previews or cuts to it (`ensureLoaded`: the request waits until the engine reports it live, up to 10 s, else
+409 `clip failed to load`), evicts the least recently used loaded clip when a third is needed (never the on-air or
+previewed one; 409 when both slots are busy), and removes a clip again after 30 s (`LAZY_IDLE_MS`) off air and out of
+preview. In `/status` a lazy source shows `lazy: true` and `state: parked | loading | <engine state>`; failover.js keeps
+parked clips out of loss detection, so they never raise `source-lost`. Only preview/cut of a parked clip takes 1-3 s.
+
 ### Source watchdog (engine)
 
 A live source that delivered frames and then went silent for 3 s is rebuilt (backoff 250/500/1000 ms). A

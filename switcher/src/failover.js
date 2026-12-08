@@ -32,12 +32,17 @@ const roleOf = (config, name) => {
 };
 
 const configSources = (c) => [c.primary, ...(c.backup ? [c.backup] : []), c.placeholder, ...c.extra];
+// A lazy extra (clip loaded on demand) that is not loaded: standby, not tracked for loss and never alerted on.
+const parkedSource = () => ({ status: 'parked', lastFrameAt: null, healthySince: null, lostAt: null });
+const isLazy = (config, name) => (config.lazy ?? []).includes(name);
 const freshSource = (now) => ({ status: 'up', lastFrameAt: now, healthySince: now, lostAt: null });
 // During the start-up grace period a source that has not delivered a frame yet is "connecting", not lost.
 const connectingSource = () => ({ status: 'connecting', lastFrameAt: null, healthySince: null, lostAt: null });
 // A source added on air (lane 3B) connects on its own deadline; the pipeline's start-up grace is not reset.
 export const NEW_SOURCE_GRACE_MS = 10_000;
-const addedSource = (config, now) => ({ ...connectingSource(), connectUntil: now + Math.max(config.startupGraceMs, NEW_SOURCE_GRACE_MS) });
+const addedSource = (config, now, name) => (isLazy(config, name) ? parkedSource() : { ...connectingSource(), connectUntil: now + Math.max(config.startupGraceMs, NEW_SOURCE_GRACE_MS) });
+// An operator-requested load: connecting on its own deadline (the runner gives up and parks it first).
+export const LAZY_LOAD_GRACE_MS = 15_000;
 const connectDeadline = (d, s) => s.connectUntil ?? d.graceUntil;
 const inGrace = (d, now) => d.graceUntil !== null && now < d.graceUntil;
 const isTracked = (d, name) => name !== d.config.placeholder;
@@ -89,7 +94,7 @@ function markUp(d, name, now, effects) {
     return;
   }
   d.sources[name] = { status: 'up', lastFrameAt: now, healthySince: now, lostAt: null };
-  if (prev.status === 'connecting') {
+  if (prev.status === 'connecting' || prev.status === 'parked') {
     alert(effects, d, now, 'info', 'source-connected', `${name} connected`, { source: name, role: roleOf(d.config, name) });
     return;
   }
@@ -147,7 +152,8 @@ function operatorCut(d, to, reason, event, effects) {
     return false;
   }
   if (!isUp(d, to)) {
-    const why = d.sources[to].status === 'connecting' ? 'connecting' : 'down';
+    const st = d.sources[to].status;
+    const why = st === 'connecting' || st === 'parked' ? st : 'down';
     alert(effects, d, now, 'warn', 'cut-rejected', `cannot cut to ${to}: source is ${why}`, { source: to, why: `source-${why}`, actor });
     return false;
   }
@@ -345,6 +351,19 @@ function onPreview(d, event, effects) {
   effects.push({ type: 'preview', source: event.source, at: event.now });
 }
 
+/** Runner: a lazy clip is being loaded into the engine (connecting, with its own deadline). */
+function onLoad(d, event) {
+  const s = d.sources[event.source];
+  if (!s || !isLazy(d.config, event.source) || s.status === 'up') return;
+  d.sources[event.source] = { ...connectingSource(), connectUntil: event.now + LAZY_LOAD_GRACE_MS };
+}
+
+/** Runner: a lazy clip left the engine (idle, evicted, failed to load): back to standby. Never the on-air source. */
+function onPark(d, event) {
+  if (!d.sources[event.source] || !isLazy(d.config, event.source) || event.source === d.onAir) return;
+  d.sources[event.source] = parkedSource();
+}
+
 function onTake(d, event, effects) {
   if (!d.preview) {
     alert(effects, d, event.now, 'warn', 'take-rejected', 'nothing in preview to take', { why: 'no-preview' });
@@ -387,7 +406,7 @@ function onConfigure(d, event, effects) {
   const keep = new Set([...configSources(next), d.onAir]);
   const sources = {};
   for (const name of keep) {
-    sources[name] = d.sources[name] ?? (name === next.placeholder ? freshSource(event.now) : addedSource(next, event.now));
+    sources[name] = d.sources[name] ?? (name === next.placeholder ? freshSource(event.now) : addedSource(next, event.now, name));
   }
   d.config = next;
   d.sources = sources;
@@ -412,6 +431,8 @@ const HANDLERS = {
   emergency: onEmergency,
   preview: onPreview,
   take: onTake,
+  load: onLoad,
+  park: onPark,
   swap: onSwap,
   lock: onLock,
   configure: onConfigure,
@@ -420,6 +441,7 @@ const HANDLERS = {
 // ---------------------------------------------------------------- public API
 
 function startSource(config, name, now) {
+  if (isLazy(config, name)) return parkedSource();
   return config.startupGraceMs > 0 && name !== config.placeholder ? connectingSource() : freshSource(now);
 }
 
@@ -470,7 +492,7 @@ export function serialize(state) {
   return JSON.parse(JSON.stringify(state));
 }
 
-const SOURCE_STATUS = new Set(['up', 'lost', 'connecting']);
+const SOURCE_STATUS = new Set(['up', 'lost', 'connecting', 'parked']);
 
 function checkSnapshot(data) {
   if (data === null || typeof data !== 'object') throw new RestoreError('snapshot must be an object');
@@ -502,7 +524,7 @@ export function restore(data, now) {
   }
   const sources = {};
   for (const [name, s] of Object.entries(data.sources)) {
-    sources[name] = s.status !== 'lost' ? startSource(config, name, now) : { status: 'lost', lastFrameAt: s.lastFrameAt ?? null, healthySince: null, lostAt: s.lostAt ?? null };
+    sources[name] = s.status !== 'lost' || isLazy(config, name) ? startSource(config, name, now) : { status: 'lost', lastFrameAt: s.lastFrameAt ?? null, healthySince: null, lostAt: s.lostAt ?? null };
   }
   for (const name of configSources(config)) sources[name] ??= startSource(config, name, now);
   const d = {
@@ -531,6 +553,7 @@ export function view(state) {
     backup: config.backup,
     placeholder: config.placeholder,
     extra: [...config.extra],
+    lazy: [...(config.lazy ?? [])],
     sources: Object.fromEntries(Object.entries(state.sources).map(([name, s]) => [name, {
       role: roleOf(config, name), status: s.status, healthy: s.status === 'up', healthySince: s.healthySince,
       ...(s.degraded ? { degraded: true } : {}),

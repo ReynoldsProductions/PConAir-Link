@@ -11,6 +11,7 @@ const edits = {
   label: { label: 'x' },
   failover: { failover: { ...PIPELINE.failover, lossTimeoutMs: 3000 } },
   'sources extra': { sources: { ...PIPELINE.sources, extra: ['bars', 'media:loop.mp4'] } },
+  'lazy media extra': { sources: { ...PIPELINE.sources, extra: ['media:clip.mp4', 'media:other.mp4'] } },
   'sources placeholder': { sources: { ...PIPELINE.sources, placeholder: 'bars' } },
   'sources slate explicit': { sources: { ...PIPELINE.sources, placeholder: 'slate' } },
   'drop backup': { sources: { primary: PIPELINE.sources.primary } },

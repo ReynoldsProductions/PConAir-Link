@@ -13,6 +13,8 @@ import { AUDIO, GOP_SECONDS, SIZES, defaultVideoKbps, validateFormat } from '../
 import { pipelineHealthDefaults } from './failover-config.js';
 
 export const DEFAULT_PLACEHOLDER = 'slate';
+// Extra media clips are lazy: parked until an operator previews or cuts to one. Capacity reserves this many loaded clips.
+export const MAX_LAZY_LOADED = 2;
 // No automatic failover for this long after an engine (re)start: sources are "connecting", not lost.
 export const DEFAULT_STARTUP_GRACE_SECONDS = 15;
 export const TAP_TEMPLATE = 'srt://ovenmediaengine:9998?streamid=default/app/{stream}';
@@ -102,6 +104,9 @@ export function buildSpec(pipeline, opts = {}) {
   const warnings = [];
   const sources = [];
   let live = 0;
+  let lazyCount = 0;
+  const roles = [pipeline.sources.primary, pipeline.sources.backup, placeholder];
+  const lazy = [];
   for (const ref of refs) {
     const { spec, live: isLive, missing } = engineSource(ref, opts);
     if (missing) {
@@ -111,6 +116,12 @@ export function buildSpec(pipeline, opts = {}) {
         continue;
       }
       warnings.push(`${ref}: file not found in the media folder`);
+    }
+    if (isLive && spec.type === 'file' && !roles.includes(ref)) {
+      lazyCount += 1;
+      lazy.push(ref);
+      sources.push({ ...spec, lazy: true });
+      continue;
     }
     if (isLive) live += 1;
     sources.push(spec);
@@ -127,6 +138,7 @@ export function buildSpec(pipeline, opts = {}) {
       primary: pipeline.sources.primary,
       backup: pipeline.sources.backup,
       placeholder,
+      lazy,
       extra: refs.filter((r) => ![pipeline.sources.primary, pipeline.sources.backup, placeholder].includes(r)),
       lossTimeoutMs: f.lossTimeoutMs,
       autoReturn: f.autoReturn,
@@ -147,6 +159,8 @@ export function buildSpec(pipeline, opts = {}) {
       stream: programStreamName(name),
     },
     live,
+    lazyCount,
+    lazySlots: Math.min(lazyCount, MAX_LAZY_LOADED),
     warnings,
   });
 }

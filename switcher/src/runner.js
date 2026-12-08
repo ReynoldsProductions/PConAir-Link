@@ -21,7 +21,13 @@
 // to freeze the program on its last frame (POST /settings {freeze}); released when the hold ends.
 
 import { ConfigError, init, reduce, restore, serialize, validateConfig, view } from './failover.js';
-import { planReconfig } from './spec.js';
+import { MAX_LAZY_LOADED, planReconfig } from './spec.js';
+
+// Lazy clips (spec source `lazy: true`, media extras) are put into the engine on demand and removed again after
+// LAZY_IDLE_MS off air and out of preview; at most MAX_LAZY_LOADED are loaded at once.
+export const LAZY_IDLE_MS = 30_000;
+export const LAZY_LOAD_TIMEOUT_MS = 10_000;
+const IDLE_SWEEP_MS = 1000;
 
 export const HB_GRACE_MS = 0;
 export const HB_ALERT_MS = 600;
@@ -48,7 +54,7 @@ function persistKey(s) {
 export function createRunner({
   spec: initialSpec, encoder, gpu = null, output, secrets = [], snapshot = null, makeSupervisor, monotonic,
   timers = { setTimeout, clearTimeout, setInterval, clearInterval }, log = console, onPersist = () => {},
-  wallClock = () => new Date(),
+  wallClock = () => new Date(), lazyIdleMs = LAZY_IDLE_MS, lazyLoadTimeoutMs = LAZY_LOAD_TIMEOUT_MS,
 }) {
   let spec = initialSpec;
   const name = spec.name;
@@ -57,7 +63,17 @@ export function createRunner({
   let frozen = false;
   let reconfigInfo = null;
   let engineChain = Promise.resolve();
-  const engineSourceList = () => [...spec.engine.sources, ...retained.values()];
+  const loaded = new Map(); // lazy clip name -> last time it was used (monotonic ms); in the engine
+  const loading = new Map(); // lazy clip name -> promise of the load in progress
+  const waiters = new Map(); // lazy clip name -> [fn] called on engine source/heartbeat news
+  let idleWatch = null;
+  const isLazySpec = (s) => s.lazy === true;
+  const toEngine = (s) => { const { lazy: _lazy, ...rest } = s; return rest; };
+  const lazySpecOf = (n) => spec.engine.sources.find((s) => s.name === n && isLazySpec(s));
+  const engineSourceList = () => [
+    ...spec.engine.sources.filter((s) => !isLazySpec(s) || loaded.has(s.name)).map(toEngine),
+    ...[...retained.values()].map(toEngine),
+  ];
   const engineHas = (n) => engineSourceList().some((s) => s.name === n);
   let fileSig = fileSigOf(spec.failover);
   let fo;
@@ -207,9 +223,10 @@ export function createRunner({
     }
     hb = ev;
     reconcileOnAir(recv, ev.program?.onAir);
+    for (const ref of waiters.keys()) notifyWaiters(ref);
     const frames = [];
     for (const [source, s] of Object.entries(ev.sources ?? {})) {
-      if (!fo.sources[source]) continue;
+      if (!fo.sources[source] || (lazySpecOf(source) && !loaded.has(source))) continue;
       const seen = lastSeen[source] ?? -Infinity;
       for (const t of s.frameTimes ?? []) {
         if (Number.isFinite(t) && t > seen) frames.push({ source, now: t + offset });
@@ -221,7 +238,7 @@ export function createRunner({
     for (const f of frames) dispatch({ type: 'frame', source: f.source, now: f.now });
     const rateAt = ev.nowMonoMs + offset;
     for (const [source, s] of Object.entries(ev.sources ?? {})) {
-      if (fo.sources[source] && (s.fps !== undefined || s.fpsNominal !== undefined)) {
+      if (fo.sources[source] && !(lazySpecOf(source) && !loaded.has(source)) && (s.fps !== undefined || s.fpsNominal !== undefined)) {
         dispatch({ type: 'rate', source, now: rateAt, fps: s.fps ?? null, nominal: s.fpsNominal ?? null });
       }
     }
@@ -260,7 +277,9 @@ export function createRunner({
         onHeartbeat(ev);
         break;
       case 'source': {
+        if (lazySpecOf(ev.source) && !loaded.has(ev.source)) break; // late news from a removed clip
         engineSources[ev.source] = { ...engineSources[ev.source], state: ev.state, detail: ev.detail ?? null };
+        notifyWaiters(ev.source);
         if (!fo.sources[ev.source]) break;
         const now = Math.min(toLocal(ev.t), failoverNow());
         if (ev.state === 'live') dispatch({ type: 'sourceUp', source: ev.source, now });
@@ -357,8 +376,105 @@ export function createRunner({
     if (bad) throw new CommandError(409, bad.message);
   }
 
-  /** Operator commands. Returns nothing; throws CommandError(400/409). */
+  // ---------------------------------------------------------------- lazy clips
+  const liveNow = (ref) => (hb?.sources?.[ref]?.state ?? engineSources[ref]?.state) === 'live';
+
+  function notifyWaiters(ref) {
+    if (!waiters.has(ref) || !liveNow(ref)) return;
+    const fns = waiters.get(ref);
+    waiters.delete(ref);
+    fns.forEach((fn) => fn(true));
+  }
+
+  /** Resolves true when the engine reports `ref` live, false after lazyLoadTimeoutMs. */
+  function waitLive(ref) {
+    if (liveNow(ref)) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const t = timers.setTimeout(() => {
+        waiters.set(ref, (waiters.get(ref) ?? []).filter((f) => f !== done));
+        resolve(false);
+      }, lazyLoadTimeoutMs);
+      const done = (ok) => { timers.clearTimeout(t); resolve(ok); };
+      waiters.set(ref, [...(waiters.get(ref) ?? []), done]);
+    });
+  }
+
+  /** Take a lazy clip out of the engine (idle, evicted, failed to load). Never call for the on-air source. */
+  function unload(ref, why) {
+    if (!loaded.has(ref)) return;
+    loaded.delete(ref);
+    delete engineSources[ref];
+    delete lastSeen[ref];
+    dispatch({ type: 'park', source: ref, now: failoverNow() });
+    enqueue(`unload ${ref}`, () => sup.deleteSource(ref));
+    log.info(`${tag} clip ${ref} unloaded from the engine (${why})`);
+  }
+
+  /** Free a slot for one more loaded clip: evict the least recently used one that is not on air / previewed. */
+  function makeRoom(ref, replacingPreview) {
+    while (loaded.size >= MAX_LAZY_LOADED) {
+      const victims = [...loaded.entries()]
+        .filter(([n]) => n !== ref && n !== fo.onAir && !loading.has(n) && (replacingPreview || n !== fo.preview))
+        .sort((a, b) => a[1] - b[1]);
+      if (!victims.length) throw new CommandError(409, `${MAX_LAZY_LOADED} clips are already in use (on air or previewed): cut away from one first`);
+      unload(victims[0][0], 'evicted: least recently used');
+    }
+  }
+
+  /** Load a parked clip into the engine and wait until it is up. Resolves when live; rejects CommandError(409). */
+  function ensureLoaded(ref, replacingPreview = false) {
+    if (loading.has(ref)) return loading.get(ref);
+    if (loaded.has(ref)) {
+      loaded.set(ref, monotonic());
+      return Promise.resolve();
+    }
+    makeRoom(ref, replacingPreview);
+    loaded.set(ref, monotonic());
+    dispatch({ type: 'load', source: ref, now: failoverNow() });
+    const clip = toEngine(lazySpecOf(ref));
+    enqueue(`load ${ref}`, () => sup.putSource(clip));
+    log.info(`${tag} loading clip ${ref} into the engine`);
+    const p = waitLive(ref).then((ok) => {
+      loading.delete(ref);
+      if (ok) {
+        loaded.set(ref, monotonic());
+        return;
+      }
+      if (ref !== fo.onAir) unload(ref, 'failed to load');
+      throw new CommandError(409, 'clip failed to load');
+    });
+    loading.set(ref, p);
+    p.catch(() => {}); // the caller handles it; never an unhandled rejection
+    return p;
+  }
+
+  function idleSweep() {
+    if (stopping) return;
+    const now = monotonic();
+    for (const [ref, last] of loaded) {
+      if (loading.has(ref)) continue;
+      if (ref === fo.onAir || ref === fo.preview) loaded.set(ref, now);
+      else if (now - last >= lazyIdleMs) unload(ref, `idle for ${Math.round(lazyIdleMs / 1000)} s`);
+    }
+  }
+
+  /**
+   * Operator commands. Sync (returns nothing, throws CommandError 400/409) except cut / preview of a lazy clip that
+   * is not loaded yet: that returns a promise that resolves once the clip is up and the command is applied.
+   */
   function command(type, body = {}) {
+    if ((type === 'cut' || type === 'preview') && body !== null && typeof body === 'object' && !Array.isArray(body)) {
+      const field = type === 'cut' ? 'to' : 'source';
+      const ref = resolveSource(body[field], field);
+      if (lazySpecOf(ref) && fo.sources[ref]) {
+        if (loaded.has(ref) && !loading.has(ref)) loaded.set(ref, monotonic());
+        else return ensureLoaded(ref, type === 'preview').then(() => exec(type, body));
+      }
+    }
+    return exec(type, body);
+  }
+
+  function exec(type, body = {}) {
     if (body === null || typeof body !== 'object' || Array.isArray(body)) throw new CommandError(400, 'body must be a JSON object');
     const actor = actorOf(body);
     const now = failoverNow();
@@ -404,24 +520,42 @@ export function createRunner({
     const ops = [];
     const deferred = [];
     const restored = new Set();
+    const prev = new Map(spec.engine.sources.map((s) => [s.name, s]));
     for (const s of plan.added) {
+      if (isLazySpec(s)) continue; // parked until an operator needs it
       if (!retained.has(s.name)) {
-        ops.push([`add ${s.name}`, () => sup.putSource(s)]);
+        ops.push([`add ${s.name}`, () => sup.putSource(toEngine(s))]);
         continue;
       }
       const kept = retained.get(s.name);
       retained.delete(s.name);
       restored.add(s.name);
-      if (JSON.stringify(kept) !== JSON.stringify(s)) ops.push([`update ${s.name}`, () => sup.putSource(s)]);
+      if (JSON.stringify(toEngine(kept)) !== JSON.stringify(toEngine(s))) ops.push([`update ${s.name}`, () => sup.putSource(toEngine(s))]);
     }
-    for (const s of plan.updated) ops.push([`update ${s.name}`, () => sup.putSource(s)]);
-    const prev = new Map(spec.engine.sources.map((s) => [s.name, s]));
+    for (const s of plan.updated) {
+      const was = prev.get(s.name);
+      if (isLazySpec(s)) {
+        if (!isLazySpec(was)) loaded.set(s.name, monotonic()); // a live source turned extra clip: already in the engine
+        else if (!loaded.has(s.name)) continue;
+        else if (JSON.stringify(toEngine(was)) === JSON.stringify(toEngine(s))) continue;
+      } else {
+        loaded.delete(s.name);
+        if (isLazySpec(was) && !loaded.has(s.name) && !engineSources[s.name]) { ops.push([`add ${s.name}`, () => sup.putSource(toEngine(s))]); continue; }
+        if (JSON.stringify(toEngine(was)) === JSON.stringify(toEngine(s))) continue;
+      }
+      ops.push([`update ${s.name}`, () => sup.putSource(toEngine(s))]);
+    }
     for (const n of plan.removed) {
       if (n === fo.onAir) {
         retained.set(n, prev.get(n));
         deferred.push(n);
         log.warn(`${tag} ${n} was removed from the pipeline while on air: it stays on air until it is cut away`);
+        loaded.delete(n);
+      } else if (isLazySpec(prev.get(n)) && !loaded.has(n)) {
+        continue; // never loaded: the engine does not have it
       } else {
+        loaded.delete(n);
+        delete engineSources[n];
         ops.push([`remove ${n}`, () => sup.deleteSource(n)]);
       }
     }
@@ -465,6 +599,12 @@ export function createRunner({
     return 'starting';
   }
 
+  function lazyState(ref, h) {
+    if (lazySpecOf(ref) && !loaded.has(ref)) return 'parked';
+    if (lazySpecOf(ref) && loading.has(ref)) return 'loading';
+    return h?.state ?? engineSources[ref]?.state ?? 'unknown';
+  }
+
   function status() {
     const v = view(fo);
     const now = monotonic();
@@ -477,9 +617,10 @@ export function createRunner({
         status: s.status,
         lastFrameAgeMs: Number.isFinite(last) && offset !== null ? Math.max(0, Math.round(now - (last + offset))) : null,
         role: s.role,
+        ...(lazySpecOf(ref) ? { lazy: true } : {}),
         ...(s.degraded ? { degraded: true } : {}),
         ...(Number.isFinite(h?.fps) ? { fps: h.fps } : {}),
-        state: h?.state ?? engineSources[ref]?.state ?? 'unknown',
+        state: lazyState(ref, h),
         ...(engineSources[ref]?.fastPath !== undefined ? { fastPath: engineSources[ref].fastPath } : {}),
       };
     }
@@ -523,12 +664,14 @@ export function createRunner({
       const engineConfig = { get: () => ({ ...spec.engine, sources: engineSourceList(), encoder, initial: fo.onAir, output }) };
       sup.start(engineConfig, secrets);
       gapWatch = timers.setInterval(gapCheck, 250);
+      idleWatch = timers.setInterval(idleSweep, IDLE_SWEEP_MS);
     },
     async stop() {
       stopping = true;
       timers.clearTimeout(timer);
       timers.clearInterval(gapWatch);
-      timer = gapWatch = null;
+      timers.clearInterval(idleWatch);
+      timer = gapWatch = idleWatch = null;
       await sup.stop();
     },
     command,
@@ -539,5 +682,6 @@ export function createRunner({
     // exposed for tests
     _state: () => fo,
     _onEngineEvent: onEngineEvent,
+    _loaded: () => [...loaded.keys()],
   });
 }

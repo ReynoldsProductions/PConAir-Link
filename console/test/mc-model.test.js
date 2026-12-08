@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  tiles, tally, isRemoving, logEvents, dedupeEvents, thumbUrl, liveStream, programStream, isBuiltin, bannerNotes, tileForKey, isTypingTarget, eventText, eventLevel, autoReturnOn, backupHeld,
+  tiles, tally, tileHealth, tileLabel, isRemoving, logEvents, dedupeEvents, thumbUrl, liveStream, programStream, isBuiltin, bannerNotes, tileForKey, isTypingTarget, eventText, eventLevel, autoReturnOn, backupHeld,
 } from '../public/mc-model.js';
 import { editWarnings } from '../public/pipeline-format.js';
 
@@ -152,4 +152,18 @@ test('auto-return: setting, backup-held note and event text', () => {
   assert.ok(bannerNotes({ switcher: sw }).some((n) => n.text === 'Backup held - auto-return off'));
   assert.ok(!bannerNotes({ switcher: sw, failover: { autoReturn: 'after-stable' } }).some((n) => /held/.test(n.text)));
   assert.match(eventText({ actor: 'bob', action: 'pipeline.auto-return', detail: { enabled: true } }), /auto-return to primary ON/);
+});
+
+test('tiles: parked clips are standby, loading while their request is pending, live clips normal', () => {
+  const [, , clip] = tiles(p);
+  const sw = (state, healthy = false) => ({ reachable: true, onAir: 'input:a', preview: null, sources: { 'media:loop.mp4': { state, healthy, lazy: true } } });
+  assert.equal(tileHealth(clip, sw('parked')), 'standby');
+  assert.equal(tileLabel(clip, sw('parked')), 'standby');
+  assert.equal(tileLabel(clip, sw('parked'), 'media:loop.mp4'), 'loading...');
+  assert.equal(tileLabel(clip, sw('loading')), 'loading...');
+  assert.equal(tileHealth(clip, sw('live', true)), 'ok');
+  assert.equal(tileLabel(clip, sw('live', true)), '');
+  assert.equal(tileLabel(clip, { ...sw('live', true), preview: 'media:loop.mp4' }), 'PREVIEW');
+  assert.equal(tileLabel(clip, sw('retrying')), 'NO SIGNAL');
+  assert.equal(tileHealth(clip, { reachable: false }), 'unknown');
 });

@@ -36,6 +36,8 @@ body.mc-open header { position: static; }
 .mc-tile[data-tally="program"] { border-color: var(--rec); box-shadow: 0 0 0 2px var(--rec) inset; }
 .mc-tile[data-tally="preview"] { border-color: var(--live); }
 .mc-tile[data-health="lost"] { border-style: dashed; }
+.mc-tile[data-health="standby"] { opacity: .6; border-style: dotted; }
+.mc-tile[data-health="standby"] .tile-state { color: var(--muted); font-weight: 600; }
 .tile-btn { display: block; width: 100%; padding: 0; background: transparent; border: 0; color: var(--text); text-align: left; cursor: pointer; }
 .tile-shot { position: relative; aspect-ratio: 16 / 9; background: #11141a; display: grid; place-items: center; }
 .tile-shot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
