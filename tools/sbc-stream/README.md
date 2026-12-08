@@ -8,8 +8,8 @@ YouTube hiccup), health is logged every 30 s, and `install.sh` makes it a system
 
 ```bash
 sudo apt update && sudo apt install -y git
-git clone https://github.com/ReynoldsProductions/SRT_Recorder.git
-cd SRT_Recorder/tools/sbc-stream
+git clone https://github.com/ReynoldsProductions/PConAir-Link.git
+cd PConAir-Link/tools/sbc-stream
 sudo ./install.sh          # installs ffmpeg + the service, asks for the YouTube stream key (input hidden)
 ```
 
