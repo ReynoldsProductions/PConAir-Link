@@ -229,7 +229,12 @@ function planDue({ due, now, running, endingNow, onAir, durations }) {
   return { actions, consumed, started };
 }
 
-function planLoads({ candidates, loaded, onAir, maxLoaded }) {
+// A clip that cannot get a slot yet is only worth an alert once it is needed within about one load time (1-3 s).
+// Earlier than that the slots usually free on their own, e.g. for one evaluation while a playlist advances and
+// the previous clip is still on air.
+export const NO_SLOT_ALERT_MS = 3000;
+
+function planLoads({ candidates, loaded, onAir, maxLoaded, now }) {
   const sorted = [...candidates].sort((a, b) => a.at - b.at);
   const protect = new Set([onAir, ...sorted.map((c) => c.source)]);
   const pool = [...loaded];
@@ -244,7 +249,7 @@ function planLoads({ candidates, loaded, onAir, maxLoaded }) {
     }
     const victim = pool.find((s) => !protect.has(s));
     if (victim === undefined) {
-      actions.push(alert('warn', 'no-slot', c.cueId, `no free clip slot to preload ${c.source}`));
+      if (c.at - now <= NO_SLOT_ALERT_MS) actions.push(alert('warn', 'no-slot', c.cueId, `no free clip slot to preload ${c.source}`));
     } else {
       pool.splice(pool.indexOf(victim), 1, c.source);
       actions.push({ type: 'preload', source: c.source, cueId: c.cueId, evict: victim });
@@ -322,7 +327,7 @@ export function evaluate(input = {}) {
   if (endingNow || abort) {
     for (const { cue } of due) if (!plan.consumed.has(cue.id) && !manualStarted) candidates.push({ source: cue.items[0].source, at: now, cueId: cue.id });
   }
-  actions.push(...planLoads({ candidates, loaded, onAir, maxLoaded }));
+  actions.push(...planLoads({ candidates, loaded, onAir, maxLoaded, now }));
 
   let next = null;
   for (const cue of cues) {
