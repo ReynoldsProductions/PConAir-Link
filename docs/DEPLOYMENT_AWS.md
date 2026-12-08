@@ -4,6 +4,17 @@ Status: **proposal, nothing built.** Reworked 2026-12-08. Companion docs: [OIDC_
 [SECURITY.md](SECURITY.md), [DMZ_RELAY_PLAN.md](DMZ_RELAY_PLAN.md), [HANDOFF.md](HANDOFF.md).
 Estimates are rough, for one engineer. Cloud prices are approximate and must be re-checked.
 
+## At a glance
+
+| | |
+|---|---|
+| **Goal** | Run SRT_Recorder in an enterprise customer's own AWS (later GCP) account, with Okta SSO, encrypted storage and the controls a security review asks for |
+| **Approach** | Eight workstreams, ranked by impact, built and proven on the SkullAi lab first. AWS comes last, behind a gate (section 4) |
+| **Order** | WS1 OIDC/Okta, WS2 alerts and metrics, WS3 drills, WS4 secrets and tokens, WS5 archive, WS6 packaging, WS7 audit, WS8 IaC |
+| **AWS spend** | $0 until the gate. The AWS account already exists and is connected to Claude only at the gate. The user can file the GPU quota request in the AWS console before then, with no connection needed |
+| **Lab work** | Runs as lanes under [RESTREAM_ORCHESTRATION.md](RESTREAM_ORCHESTRATION.md) (worktree, project `wt-<id>`, PR gate). Supporting services and setup order are in [LAB_SERVICES.md](LAB_SERVICES.md) |
+| **Review** | Section 8 is the checklist for the lab-side reviewer; [LAB_SERVICES.md](LAB_SERVICES.md) section 9 holds the questions only the lab can answer |
+
 ## 1. Principles
 
 1. **Impact first.** Order work by what unblocks customers or protects a live show, not by what is easiest to draw.
@@ -56,6 +67,9 @@ Estimates are rough, for one engineer. Cloud prices are approximate and must be 
 | **M4 Enterprise-ready** | about week 12+ | Signed CI images, SBOM/scan, internal TLS, audit export, upgrade/rollback, per-integration tokens |
 
 ## 4. The AWS gate: what we must prove locally first, and what the (small) spend buys
+
+The AWS account already exists. Claude is connected to it only when this checklist is green, with a billing alarm set first and a scoped, short-lived role for the spike
+(no standing admin access).
 
 **Gate checklist (no AWS spend until all are green):**
 - [ ] Okta SSO works end to end on the lab console (WS1) and the mock/Keycloak suite is green in CI.
@@ -146,3 +160,47 @@ a **tested** restore drill before the first customer (WS3 makes it routine).
 4. **Do editors need live footage during a shoot?** Default: post-take S3 only; FSx/EFS later if asked.
 5. **Availability promise:** default "restore in under 30 minutes" until WS3 gives measured numbers; "survive an AZ loss mid-show" is a separate, costlier tier.
 6. **Who runs workstreams 1 and 2?** They are independent and can proceed in parallel.
+
+## 8. How the work is run, and the review checklist
+
+### Conventions (inherited from the repo, not new)
+- Each workstream is a lane: its own worktree, compose project `wt-<id>`, host ports from its block (`20000 + 100 x lane`), TDD, 80 %+ line coverage, console stays free of runtime npm dependencies.
+- PRs: conventional titles, body with *What / Why / How it was tested / Open questions*, opened ready for review, merged by the orchestrator after CI and the SkullAi gate.
+- Findings go to `docs/findings/<id>.md`. The repo is public, so no tenant ids, real emails, account numbers or secrets in code, docs or findings.
+- Lab-only services use projects `lab-<name>` and ports 29000-29099 (proposal) and never touch the live stack. Details and the exception list for third-party images: [LAB_SERVICES.md](LAB_SERVICES.md).
+- **Security-critical code gets an independent review before merge**: the JWT/OIDC verification and session handling (WS1), secrets handling (WS4), the archive deleter (WS5). Review the negative tests, not just the happy path.
+
+### Suggested lane split
+| Lane | Scope | Depends on | Needs from the lab |
+|---|---|---|---|
+| ws1a | `console/src/oidc/` core, mock IdP, unit tests (OIDC_DESIGN tasks 1-2) | none | nothing |
+| ws1b | Console glue, UI, break-glass, audit (tasks 3-4) | ws1a | L1 hostname/cert for LAN runs |
+| ws1c | Keycloak interop, real Okta validation (tasks 5-6) | ws1b | L2, L3 |
+| ws2 | Metrics, health, alerts, safe-to-deploy | none | L4, L5 |
+| ws3 | Drills and measurements | ws2 helpful | L11, L12, L13, quiet window |
+| ws4, ws5, ws6, ws7 | As in section 3 | ws1/ws2 partly | L6, L8, L9, L10 as listed in LAB_SERVICES |
+| ws8 | Terraform, Packer, offline checks | app stable | L7 |
+
+### Checklist for the lab-side reviewer
+Tick or correct each; anything not ticked blocks starting that workstream.
+- [ ] Preflight facts match: host OS, Docker and Compose versions, NVIDIA runtime, ZFS pool and free space, current load, existing `~/stack` services ([LAB_SERVICES.md](LAB_SERVICES.md) step 0).
+- [ ] Services we plan to add do not duplicate something the lab already runs (Prometheus, DNS, CA, S3, notifications).
+- [ ] The image policy exceptions are decided (LAB_SERVICES section 9, question 1).
+- [ ] Port block 29000-29099 is free and outside every lane block.
+- [ ] A second host/VM exists or is obtainable for the relay/core split, with a firewall rule path.
+- [ ] A hostname, DNS entry and certificate approach are chosen for the lab console (private CA or a real domain).
+- [ ] An Okta tenant owner (project mailbox) and an alert channel are named.
+- [ ] Quiet windows are agreed for WS3 drills, and `uptime` is recorded in each finding.
+- [ ] Nothing in the plan restarts Docker, changes drivers or edits `~/stack`; host changes are exactly those in LAB_SERVICES section 8, each approved by the owner.
+- [ ] Known lab skills, scripts and conventions not present in the repo docs are written down and added to the plan before lanes start.
+
+### Risks to watch
+| Risk | Mitigation |
+|---|---|
+| OIDC verification bug (wrong audience, `alg` confusion, replay) is a login bypass | Negative-test table in OIDC_DESIGN section 11, independent review, second IdP, real Okta pass |
+| Lab services starve the shared host or skew drill numbers | Always-on set under 1 GB, on-demand with limits, record load average, no runs during shows |
+| A third-party image changes its licence or distribution (MinIO, LocalStack were in the news in 2025; verify) | Pin by digest, keep an alternative named per service, treat each as replaceable |
+| A public repo leaks tenant details or an unfixed weakness | Secrets live in `~/lab-secrets`, sanitized findings, private channel for real vulnerabilities |
+| The shared console password or API key stays in use after SSO ships | WS4 per-integration tokens, `C2C_LOCAL_LOGIN=breakglass` as the enterprise default |
+| P6000 numbers get quoted for cloud GPUs | `capacity.json` has no T4/A10G row until the AWS spike measures one; the default is the cautious class |
+| AWS spike overruns | Billing alarm first, a one-day plan, instances tagged and torn down by a script, scoped role |
