@@ -1,7 +1,8 @@
 // Input (camera) registry: name, relay port, SRT passphrase, latency, enabled.
 // Stored in a JSON file shared by the console (read/write) and the relay manager (read-only).
 
-import { readFile, writeFile, rename, mkdir, chmod } from 'node:fs/promises';
+import { readFile, mkdir } from 'node:fs/promises';
+import { writeFileAtomic, matchDirOwner } from './atomic-write.js';
 import { dirname } from 'node:path';
 import { randomInt } from 'node:crypto';
 import { isReservedInputName } from './pipelines/contract.js';
@@ -65,15 +66,13 @@ export function createInputsStore(path, { portMin, portMax, seed = [], log = con
 
   async function persist(next) {
     await mkdir(dirname(path), { recursive: true });
-    const tmp = `${path}.tmp`;
-    await writeFile(tmp, JSON.stringify({ version: 1, inputs: next }, null, 2), { mode: 0o600 });
-    await chmod(tmp, 0o600);
-    await rename(tmp, path);
+    await writeFileAtomic(path, JSON.stringify({ version: 1, inputs: next }, null, 2));
   }
 
   async function load() {
     try {
       inputs = Object.freeze(parseInputsFile(await readFile(path, 'utf8'), range));
+      await matchDirOwner(path).catch(() => {}); // a previous version may have left it root-owned
     } catch (err) {
       if (err.code !== 'ENOENT') {
         const hint = err.reservedName ? ` - rename it in ${path} (and update anything that uses it), then restart` : '';

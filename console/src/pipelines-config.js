@@ -2,7 +2,8 @@
 // c2c-egress / c2c-switcher (read-only). Mirrors inputs-config.js: frozen objects, atomic 0600
 // writes, serialized mutations. See docs/PIPELINES_API.md.
 
-import { readFile, writeFile, rename, mkdir, chmod } from 'node:fs/promises';
+import { readFile, mkdir } from 'node:fs/promises';
+import { writeFileAtomic, matchDirOwner } from './atomic-write.js';
 import { dirname } from 'node:path';
 import { MODES, ENCODERS, AUTO_RETURN, ContractError, validatePipelineName } from './pipelines/contract.js';
 import { validateFormat, FormatError } from './formats.js';
@@ -110,17 +111,14 @@ export function createPipelinesStore(path, { portMin = EGRESS_PORT_DEFAULTS.port
 
   async function persist(next) {
     await mkdir(dirname(path), { recursive: true });
-    const tmp = `${path}.tmp`;
-    await writeFile(tmp, JSON.stringify(encryptDocument({ version: 1, pipelines: next }, box), null, 2), { mode: 0o600 });
-    await chmod(tmp, 0o600);
-    await rename(tmp, path);
+    await writeFileAtomic(path, JSON.stringify(encryptDocument({ version: 1, pipelines: next }, box), null, 2));
   }
 
   async function load() {
     try {
       const doc = decryptDocument(JSON.parse(await readFile(path, 'utf8')), box);
       pipelines = Object.freeze(parsePipelinesFile(JSON.stringify(doc), range));
-      await chmod(path, 0o600).catch(() => {}); // files written by older versions may be group/world readable
+      await matchDirOwner(path).catch(() => {}); // older versions left files group/world readable, or root-owned
       // Turning C2C_SECRETS_KEY on: rewrite the file once so secrets already on disk become encrypted.
       if (box && hasPlaintextSecrets(doc)) {
         await persist(pipelines);
