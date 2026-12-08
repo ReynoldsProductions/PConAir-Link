@@ -11,7 +11,7 @@ import { startTestApp, AUTH, OP_AUTH, API_KEY } from './helpers.js';
 const quiet = { info() {}, error() {} };
 const mp4 = (extra = 100) => Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypqt  '), Buffer.alloc(extra)]);
 async function* chunks(buf, size = 64) { for (let i = 0; i < buf.length; i += size) yield buf.subarray(i, i + size); }
-const tmp = () => mkdtemp(join(tmpdir(), 'c2c-loop-'));
+const tmp = () => mkdtemp(join(tmpdir(), 'pcl-loop-'));
 const probeJson = (video = {}) => JSON.stringify({
   format: { format_name: 'mov,mp4,m4a,3gp,3g2,mj2' },
   streams: [{ codec_type: 'video', codec_name: 'prores', width: 1920, height: 1080, avg_frame_rate: '25/1', duration: '10.0', ...video }, { codec_type: 'audio' }],
@@ -244,7 +244,7 @@ test('API: loop upload answers 202, list shows state/progress, DELETE cancels, k
     await media.load();
     const t = await startTestApp({ media });
     try {
-      const H = { Authorization: AUTH, 'X-C2C-Request': '1', 'Content-Type': 'application/octet-stream' };
+      const H = { Authorization: AUTH, 'X-PCL-Request': '1', 'Content-Type': 'application/octet-stream' };
       const res = await fetch(`${t.base}/api/media?name=loop.mov`, { method: 'POST', headers: H, body: mp4() });
       assert.equal(res.status, 202);
       const { name, state } = (await res.json()).data;

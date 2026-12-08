@@ -191,7 +191,7 @@ export function createPipelinesRoutes({ config, pipelines, egressClient, switche
 
     if (authKind === 'bearer' && !BEARER_OK.test(pathname)) throw new HttpError(403, 'API key may only start/stop pipelines and outputs and operate the switcher');
     const actor = authKind === 'bearer' ? 'api-key' : (who ?? config.consoleUser ?? 'operator');
-    if (authKind === 'basic' && req.headers['x-c2c-request'] !== '1') throw new HttpError(403, 'missing X-C2C-Request header');
+    if (authKind === 'basic' && req.headers['x-pcl-request'] !== '1') throw new HttpError(403, 'missing X-PCL-Request header');
     log.info(`[audit] ${authKind} ${ip} ${method} ${pathname}`);
 
     return guard(async () => {

@@ -1,4 +1,4 @@
-// Console-side client for c2c-egress GET /status. Never throws: any failure means "unknown".
+// Console-side client for pcl-egress GET /status. Never throws: any failure means "unknown".
 
 export function createEgressStatusClient({ url, fetchImpl = fetch, timeoutMs = 1500 } = {}) {
   return Object.freeze({

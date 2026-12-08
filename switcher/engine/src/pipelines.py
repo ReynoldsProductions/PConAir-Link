@@ -81,7 +81,7 @@ AUDIO_DECODERS = {"audio/mpeg": "aacparse ! avdec_aac"}
 
 
 def audio_decoder(caps_name):
-    """Decoder for a demuxer audio pad, or None (AAC is what c2c-relay / OME deliver; others are skipped)."""
+    """Decoder for a demuxer audio pad, or None (AAC is what pcl-relay / OME deliver; others are skipped)."""
     return AUDIO_DECODERS.get(caps_name)
 
 

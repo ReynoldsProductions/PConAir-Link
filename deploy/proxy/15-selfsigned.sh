@@ -3,7 +3,7 @@
 # To use a real certificate, mount your own tls.crt (full chain) and tls.key at /certs instead.
 set -eu
 CERT_DIR=/certs
-CN="${PROXY_CERT_CN:-c2c-console}"
+CN="${PROXY_CERT_CN:-pcl-console}"
 SAN="${PROXY_CERT_SAN:-DNS:localhost,IP:127.0.0.1}"
 
 if [ -s "$CERT_DIR/tls.crt" ] && [ -s "$CERT_DIR/tls.key" ]; then

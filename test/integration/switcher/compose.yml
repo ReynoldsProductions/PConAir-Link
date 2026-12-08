@@ -1,12 +1,12 @@
-# c2c-switcher integration rig (lane 2A). TEST-ONLY secrets (TESTKEY-*). Run via run.sh.
+# pcl-switcher integration rig (lane 2A). TEST-ONLY secrets (TESTKEY-*). Run via run.sh.
 #
 #   ome        : OvenMediaEngine v0.21.0 with the repo's test Server.xml (provider :9999 with the backhaul
 #                passphrase, SRT tap :9998, FILE recorder into ${WORK}/rec).
 #   studio-a/b : synthetic 1080p59.94 studios (testsrc2 + label + tone, x264 ultrafast), published into OME
-#                over SRT exactly like c2c-relay (streams studioa / studiob).
+#                over SRT exactly like pcl-relay (streams studioa / studiob).
 #   switcher   : the image under test. Reads pipelines.json, reads the studios from the OME tap and
 #                publishes pgm-main back into OME.
-#   egress     : c2c-egress, unchanged: reads pgm-main from the tap and pushes it to sink-rtmp.
+#   egress     : pcl-egress, unchanged: reads pgm-main from the tap and pushes it to sink-rtmp.
 #   sink-rtmp  : local mediamtx RTMP sink.   probe: ffmpeg/ffprobe toolbox on the same network.
 # Host ports (127.0.0.1 only, lane block 21000-21099): switcher API, egress status, OME REST API.
 name: ${INT_PROJECT:-wt-2a}
@@ -47,7 +47,7 @@ services:
     build:
       context: ../../..
       dockerfile: switcher/Dockerfile
-    image: ${INT_PROJECT:-wt-2a}-c2c-switcher:itest
+    image: ${INT_PROJECT:-wt-2a}-pcl-switcher:itest
     environment:
       - PIPELINES_FILE=/data/pipelines.json
       - OME_SRT_PASSPHRASE=TESTKEY-OMEBACKHAUL01
@@ -68,7 +68,7 @@ services:
     build:
       context: ../../../console
       dockerfile: Dockerfile.egress
-    image: ${INT_PROJECT:-wt-2a}-c2c-egress:itest
+    image: ${INT_PROJECT:-wt-2a}-pcl-egress:itest
     environment:
       - PIPELINES_FILE=/data/pipelines.json
       - EGRESS_SOURCE_URL_TEMPLATE=srt://ome:9998?streamid=default/app/{stream}

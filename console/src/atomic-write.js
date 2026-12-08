@@ -1,5 +1,5 @@
 // Atomic writes for config files that other containers read (pipelines.json, inputs.json).
-// The console may run as root (delete-to-trash needs it) while c2c-switcher / c2c-egress / c2c-relay run as
+// The console may run as root (delete-to-trash needs it) while pcl-switcher / pcl-egress / pcl-relay run as
 // uid 1000 and read these files through a read-only mount. A 0600 file owned by root is then unreadable to them,
 // so every write hands the file to the owner of its directory (the shared data dir), keeping mode 0600.
 import { writeFile, rename, chmod, chown, stat } from 'node:fs/promises';

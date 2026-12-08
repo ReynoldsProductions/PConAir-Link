@@ -1,4 +1,4 @@
-// Which socket peers may vouch for X-Forwarded-* headers. C2C_TRUSTED_PROXIES is a comma list of IPs, IPv4/IPv6
+// Which socket peers may vouch for X-Forwarded-* headers. PCL_TRUSTED_PROXIES is a comma list of IPs, IPv4/IPv6
 // CIDRs and/or host names (the compose proxy service name). Host names are resolved at start and re-resolved
 // periodically, because a container's address changes when it is recreated. Anything not listed is an ordinary
 // client: its forwarded headers are ignored.
@@ -16,7 +16,7 @@ export function parseTrustedEntry(entry) {
   const prefix = Number(bits);
   if (family && Number.isInteger(prefix) && prefix >= 0 && prefix <= (family === 4 ? 32 : 128)) return { kind: 'cidr', addr, prefix, family };
   if (!family && bits === undefined && /^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$/.test(text)) return { kind: 'host', host: text };
-  throw new Error(`invalid C2C_TRUSTED_PROXIES entry: "${text}"`);
+  throw new Error(`invalid PCL_TRUSTED_PROXIES entry: "${text}"`);
 }
 
 export function parseTrustedList(raw) {

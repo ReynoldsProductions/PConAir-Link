@@ -9,7 +9,7 @@
 #      DIAG_DIR        (required) directory holding the capture
 #      RECORDINGS_DIR  (required) where OME writes recordings (deploy/.env RECORDINGS_DIR)
 #      OME_API_TOKEN   (required) see tools/ome-rec.sh
-#      MODE            relay (default): AES SRT into the c2c-relay port, like a real camera
+#      MODE            relay (default): AES SRT into the pcl-relay port, like a real camera
 #                      direct: plain SRT straight into OME's listener with a stream ID (isolates the relay)
 #                              OME publishes no host SRT port, so set SRT_HOST to the OME container IP
 #      SRT_PORT        relay port (default 8897) or OME SRT port for direct mode (default 9999)

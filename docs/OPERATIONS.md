@@ -9,10 +9,10 @@ cp .env.example .env
 python3 -c "import secrets;print(secrets.token_urlsafe(32))"
 chmod 600 .env
 docker compose up -d --build
-docker compose logs -f c2c-relay c2c-console
+docker compose logs -f pcl-relay pcl-console
 ```
 
-Open `http://<server>:3020` and log in as `engineer` with `C2C_CONSOLE_PASSWORD`.
+Open `http://<server>:3020` and log in as `engineer` with `PCL_CONSOLE_PASSWORD`.
 
 What's exposed: the console (TCP `CONSOLE_PORT`) and the relay port range (UDP `RELAY_PORT_MIN`–`RELAY_PORT_MAX`).
 OvenMediaEngine's SRT (9999), API (8081) and LL-HLS (3333) stay on the internal Docker network. Keep it
@@ -57,14 +57,14 @@ for why (an idle port with nothing listening is lower-risk than one with an alwa
 ## Download and delete recordings
 
 - **Download**: the **Download** link on each finished row of the Recordings list (operators and admins; resumable, not available to the API key).
-- **Delete** (admin, off by default): moves the file and its `.xml` sidecar to `<recordings>/.trash/` after a second click on the button. Nothing is erased yet. The **Trash** section lists everything with **Restore**, **Delete now** and **Empty trash** (each erase also needs a second click). Items are removed automatically after `C2C_TRASH_RETENTION_DAYS` (default 30), checked hourly.
+- **Delete** (admin, off by default): moves the file and its `.xml` sidecar to `<recordings>/.trash/` after a second click on the button. Nothing is erased yet. The **Trash** section lists everything with **Restore**, **Delete now** and **Empty trash** (each erase also needs a second click). Items are removed automatically after `PCL_TRASH_RETENTION_DAYS` (default 30), checked hourly.
 - It refuses a file that belongs to a take still recording (or if OME can't be asked), and one a replay clip is still being cut from.
 - **Turn it on** in `.env`, then `docker compose up -d` (recreate, not restart):
 
   ```
-  C2C_RECORDINGS_DELETE=1
-  C2C_RECORDINGS_MOUNT=rw
-  C2C_CONSOLE_USER=0:0
+  PCL_RECORDINGS_DELETE=1
+  PCL_RECORDINGS_MOUNT=rw
+  PCL_CONSOLE_USER=0:0
   ```
 
   OME creates the shoot folders as root, so the console needs to run as root to move files out of them. That is the cost of this feature: the console container then has write access to the recordings and owns new files in `./data`. Leave all three unset to keep the console unable to touch recordings. The trash sits inside the recordings folder (same disk, so a delete is an instant move and frees no space until the trash is purged).
@@ -73,9 +73,9 @@ for why (an idle port with nothing listening is lower-risk than one with an alwa
 ## Bitfocus Companion (v5)
 
 1. Build the package: `cd companion-module && yarn install && yarn package` (Node 26, Yarn 4 via corepack)
-   → `c2c-console-<version>.tgz`.
+   → `pcl-console-<version>.tgz`.
 2. Companion → **Modules → Import module package** → pick the `.tgz`.
-3. Add a connection **PConAir Link** (the module's id stays `c2c-console`): host, port `3020`, API key = `C2C_API_KEY`.
+3. Add a connection **PConAir Link** (the module's id stays `pcl-console`): host, port `3020`, API key = `PCL_API_KEY`.
 4. Presets → *Recording*: REC toggle with tally per input, signal/format tile, reset take, REC ALL / STOP ALL,
    shoot name, "Shoot = today".
 
@@ -89,27 +89,27 @@ Variables include `<input>_button_line` (`● T002 00:01:23` while recording, `n
 
 | Secret | Where | How |
 |---|---|---|
-| Console password / API key | `.env` | Edit, then `docker compose up -d c2c-console`. Update Companion's API key |
-| OME API token | `.env` `OME_API_TOKEN` (substituted into `Server.xml`) | Edit, then `docker compose up -d --force-recreate ovenmediaengine c2c-console`. This restarts OME: stop recordings first |
-| OME SRT backhaul passphrase | `.env` `OME_SRT_PASSPHRASE` (substituted into `Server.xml` and passed to `c2c-relay`) | Edit, then `docker compose up -d --force-recreate ovenmediaengine c2c-relay`. Drops every connected camera (the relay restarts); do this between shoots |
+| Console password / API key | `.env` | Edit, then `docker compose up -d pcl-console`. Update Companion's API key |
+| OME API token | `.env` `OME_API_TOKEN` (substituted into `Server.xml`) | Edit, then `docker compose up -d --force-recreate ovenmediaengine pcl-console`. This restarts OME: stop recordings first |
+| OME SRT backhaul passphrase | `.env` `OME_SRT_PASSPHRASE` (substituted into `Server.xml` and passed to `pcl-relay`) | Edit, then `docker compose up -d --force-recreate ovenmediaengine pcl-relay`. Drops every connected camera (the relay restarts); do this between shoots |
 | Camera SRT passphrase | `data/inputs.json` | Console → Camera setup → **New passphrase**, then update the camera |
 
 Use `docker compose up -d` (not `restart`) after editing `.env` so the containers get the new values.
 
 ## Access control
 
-- **People** use HTTP Basic with a personal account (roles `operator` and `admin`, see [SECURITY.md](SECURITY.md)). The first start turns `engineer` / `C2C_CONSOLE_PASSWORD` into the initial admin. **Companion** uses the Bearer `C2C_API_KEY` (an operator limited to the Companion routes).
+- **People** use HTTP Basic with a personal account (roles `operator` and `admin`, see [SECURITY.md](SECURITY.md)). The first start turns `engineer` / `PCL_CONSOLE_PASSWORD` into the initial admin. **Companion** uses the Bearer `PCL_API_KEY` (an operator limited to the Companion routes).
 - The API key is limited to status and record control: every `/api/config/*` route (input registry, which returns
   the camera SRT passphrases) answers 403 to it. Manage inputs from the browser.
-- **Relay sync token (DMZ host):** `C2C_SYNC_TOKEN` is a third credential, read-only and single-purpose: it opens
+- **Relay sync token (DMZ host):** `PCL_SYNC_TOKEN` is a third credential, read-only and single-purpose: it opens
   `GET /api/relay/inputs` (the input list, passphrases included) and 403s everywhere else. The API key and console
-  login cannot read that route. Pin it with `C2C_SYNC_ALLOWED_IPS`. See [`deploy/dmz/README.md`](../deploy/dmz/README.md).
+  login cannot read that route. Pin it with `PCL_SYNC_ALLOWED_IPS`. See [`deploy/dmz/README.md`](../deploy/dmz/README.md).
 - **Lockout:** 8 failed logins from one address within 10 minutes locks that address out (429) for 5 minutes.
-  The counter is in memory, so restarting `c2c-console` clears it.
+  The counter is in memory, so restarting `pcl-console` clears it.
 - **Audit log:** every state-changing API call is logged as `[audit] <basic|bearer> <ip> <METHOD> <path>`, failed
-  logins as `[auth] failed login from <ip>`. View with `docker compose logs c2c-console | grep -E '\[(audit|auth)\]'`.
+  logins as `[auth] failed login from <ip>`. View with `docker compose logs pcl-console | grep -E '\[(audit|auth)\]'`.
 - **Reverse proxy:** behind a proxy every client shares the proxy's address, so one bad actor would lock everyone out.
-  Set `C2C_TRUST_PROXY=1` there so the rightmost `X-Forwarded-For` entry (the one your proxy appends) is used instead.
+  Set `PCL_TRUST_PROXY=1` there so the rightmost `X-Forwarded-For` entry (the one your proxy appends) is used instead.
   Leave it unset when clients connect directly, or anyone can forge the header.
 
 ## Editing a pipeline that is on air
@@ -187,7 +187,7 @@ converted after upload (state `conforming`, then `ready`); only `ready` loops ca
 | `MEDIA_CONFORM_ENCODER` | `software` | `nvenc` needs an ffmpeg with NVENC and a GPU in the console container (the stock image has neither) |
 | `MEDIA_CONFORM_THREADS` | 0 (auto) | x264 threads; lower it if conforming disturbs a live show |
 
-- Conforming runs ffmpeg inside `c2c-console` (the image already carries ffmpeg for stills), one job at a time, at
+- Conforming runs ffmpeg inside `pcl-console` (the image already carries ffmpeg for stills), one job at a time, at
   `nice 10`, so it never blocks the console. Expect roughly 1-3x real time for 1080p on a CPU like the SkullAi
   i7-5820K; do large uploads between shows because x264 competes with the software encoder for CPU.
 - Disk: while converting, `MEDIA_DIR` holds the source plus the output (source is deleted when done). Leave room
@@ -203,7 +203,7 @@ converted after upload (state `conforming`, then `ready`); only `ready` loops ca
   Zero packets means the camera refused its own settings (for an FX2, usually a URL with anything after the host).
 - What stream ID / encryption did it offer? Capture to a pcap and run `python3 -I tools/srt_handshake_sid.py file.pcap`.
 - Make sure the source IP really is the camera. A forgotten VLC/ffplay preview retrying a read can look like a camera.
-- Relay logs: `docker logs c2c-relay` (passphrases are redacted). Relay status: the console card, or `/status` on the relay's port 8090 (internal).
+- Relay logs: `docker logs pcl-relay` (passphrases are redacted). Relay status: the console card, or `/status` on the relay's port 8090 (internal).
 - Camera dropped and its reconnects are refused ("connection error" on the camera): the relay still holds the old
   session. The stall watchdog ends a session after `RELAY_STALL_MS` (default 5 s) without video, so the port frees
   itself about 10 s after the video stops; the log says `no video for N s: ending the session so the camera can

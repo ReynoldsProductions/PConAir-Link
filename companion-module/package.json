@@ -1,5 +1,5 @@
 {
-	"name": "companion-module-c2c-console",
+	"name": "companion-module-pcl-console",
 	"version": "0.1.0",
 	"main": "dist/main.js",
 	"type": "module",

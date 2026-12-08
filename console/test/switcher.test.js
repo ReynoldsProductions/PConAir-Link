@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { startTestApp, API_KEY } from './helpers.js';
 import { createSwitcherClient } from '../src/pipelines/switcher-client.js';
 
-// Fake c2c-switcher: records commands, serves /status and /capabilities, can be told to fail commands.
+// Fake pcl-switcher: records commands, serves /status and /capabilities, can be told to fail commands.
 async function fakeSwitcher() {
   const fake = { calls: [], status: { pipelines: {} }, capabilities: { encoders: ['software'] }, reply: null, statusCode: 200 };
   const server = createServer((req, res) => {

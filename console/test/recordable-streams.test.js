@@ -11,7 +11,7 @@ import { parseInfoXml } from '../src/recordings.js';
 import { fakeOme, quietLog } from './helpers.js';
 
 async function setup({ withPipelines = true, stateFile } = {}) {
-  const dir = await mkdtemp(join(tmpdir(), 'c2c-rs-'));
+  const dir = await mkdtemp(join(tmpdir(), 'pcl-rs-'));
   if (stateFile) await writeFile(join(dir, 'state.json'), JSON.stringify(stateFile));
   const state = createStateStore(join(dir, 'state.json'), { log: quietLog });
   await state.load();
@@ -190,7 +190,7 @@ test('sidecar events: escaping, empty default, round trip', async () => {
 });
 
 test('writeSidecarEvents: no-op when empty, atomic write otherwise', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'c2c-sc-'));
+  const dir = await mkdtemp(join(tmpdir(), 'pcl-sc-'));
   try {
     const path = join(dir, 'a.xml');
     const base = '<files><file><id>a</id></file></files>';

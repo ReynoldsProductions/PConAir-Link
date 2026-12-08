@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # NVENC/NVDEC capacity bench (1080p59.94, 9 Mbps, GOP 2 s). Run on a GPU host, inside the image:
-#   mkdir -p /dev/shm/c2c-bench
-#   docker run --rm --gpus all -v /dev/shm/c2c-bench:/bench --entrypoint bench.sh c2c-encoder:legacy all
+#   mkdir -p /dev/shm/pcl-bench
+#   docker run --rm --gpus all -v /dev/shm/pcl-bench:/bench --entrypoint bench.sh pcl-encoder:legacy all
 # Subcommands: prep | unthrottled <mode> <codec> <preset> "<N list>" | realtime <mode> <codec> <preset> "<N list>" [seconds] | all
 #   mode  = encode    (raw NV12 file -> hwupload_cuda -> NVENC; no NVDEC involved)
 #           transcode (H.264 file -> NVDEC -> NVENC, frames stay on the GPU)

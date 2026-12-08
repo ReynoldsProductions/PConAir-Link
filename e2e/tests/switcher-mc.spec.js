@@ -1,11 +1,11 @@
 import { test, expect } from '@playwright/test';
 
-// Master-control view (#/mc/<pipeline>) against the console with the fake c2c-switcher (support/stack.js).
+// Master-control view (#/mc/<pipeline>) against the console with the fake pcl-switcher (support/stack.js).
 test.describe.configure({ mode: 'serial' });
 
 const SW = `http://127.0.0.1:${Number(process.env.E2E_SWITCHER_PORT || Number(process.env.E2E_PORT || 20810) + 1)}`;
 const SHOTS_3F = '../docs/findings/3F/';
-const CSRF = { 'X-C2C-Request': '1' };
+const CSRF = { 'X-PCL-Request': '1' };
 const ADMIN = { username: 'engineer', password: process.env.E2E_PASSWORD || 'e2e-password-123' };
 const OPERATOR = { username: 'mc-op', password: 'operator-e2e-pass-2' };
 const status = (over = {}) => ({

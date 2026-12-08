@@ -8,7 +8,7 @@ import { createAuthenticator } from '../src/auth.js';
 
 const quiet = { info() {}, error() {} };
 const PW = 'correct-horse-battery';
-const tmp = async () => join(await mkdtemp(join(tmpdir(), 'c2c-users-')), 'users.json');
+const tmp = async () => join(await mkdtemp(join(tmpdir(), 'pcl-users-')), 'users.json');
 
 async function store(path) {
   const s = createUsersStore(path ?? await tmp(), { log: quiet, clock: () => new Date('2026-01-01T00:00:00Z') });

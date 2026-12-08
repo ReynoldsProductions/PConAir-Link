@@ -1,6 +1,6 @@
 # Rendered by the nginx image's envsubst step (only ${...} variables that are set in the environment).
 # TLS terminates here; the console speaks plain HTTP on the internal network and trusts X-Forwarded-*
-# (C2C_TRUST_PROXY=1) from this proxy only.
+# (PCL_TRUST_PROXY=1) from this proxy only.
 
 server {
     listen 8080;
@@ -26,7 +26,7 @@ server {
 
     # Docker's resolver + a variable: nginx starts even while the console is down and follows its restarts.
     resolver 127.0.0.11 valid=10s ipv6=off;
-    set $console http://c2c-console:3020;
+    set $console http://pcl-console:3020;
 
     location / {
         proxy_pass $console;

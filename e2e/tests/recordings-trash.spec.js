@@ -5,7 +5,7 @@ import { test, expect } from '@playwright/test';
 test.describe.configure({ mode: 'serial' });
 
 const SHOTS = '../docs/screenshots/';
-const CSRF = { 'X-C2C-Request': '1' };
+const CSRF = { 'X-PCL-Request': '1' };
 const ADMIN = { username: 'engineer', password: process.env.E2E_PASSWORD || 'e2e-password-123' };
 const OPERATOR = { username: 'rec-op', password: 'operator-e2e-pass-6' };
 const T1 = 'E2E/cam1/demo_T001_2026-12-08_10-00-00_s0.ts';

@@ -44,7 +44,7 @@ test('nextFreePort finds gaps and returns null when full', () => {
 });
 
 test('store seeds on first run (mode 600), persists CRUD, name immutable', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'c2c-inputs-'));
+  const dir = await mkdtemp(join(tmpdir(), 'pcl-inputs-'));
   try {
     const path = join(dir, 'inputs.json');
     const s = createInputsStore(path, { ...range, seed: [{ name: 'cam1', port: 8897, passphrase: PP }], log: quiet });
@@ -67,7 +67,7 @@ test('store seeds on first run (mode 600), persists CRUD, name immutable', async
 });
 
 test('store rejects a corrupt file instead of silently replacing it', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'c2c-inputs-'));
+  const dir = await mkdtemp(join(tmpdir(), 'pcl-inputs-'));
   try {
     const path = join(dir, 'inputs.json');
     await writeFile(path, '{"inputs":[{"name":"x","port":1}]}');
@@ -80,7 +80,7 @@ test('store rejects a corrupt file instead of silently replacing it', async () =
 test('input names starting with pgm- are reserved', async () => {
   assert.throws(() => validateInput({ name: 'PGM-main', port: 8898, passphrase: PP }, { ...range }), /reserved.*pgm-/);
   assert.doesNotThrow(() => validateInput({ name: 'pgmcam', port: 8898, passphrase: PP }, { ...range }));
-  const dir = await mkdtemp(join(tmpdir(), 'c2c-inputs-'));
+  const dir = await mkdtemp(join(tmpdir(), 'pcl-inputs-'));
   try {
     const path = join(dir, 'inputs.json');
     await writeFile(path, JSON.stringify({ inputs: [{ name: 'pgm-old', port: 8897, passphrase: PP }] }));

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# c2c-switcher Phase 2 exit test (compose project wt-2a, host ports 21000-21099 on 127.0.0.1, TEST-ONLY secrets).
+# pcl-switcher Phase 2 exit test (compose project wt-2a, host ports 21000-21099 on 127.0.0.1, TEST-ONLY secrets).
 #
 #   test/integration/switcher/run.sh                                # GPU (encoder auto -> nvenc), 1080p59.94
 #   ENCODER=software SIZE=720p test/integration/switcher/run.sh     # software path at 720p59.94

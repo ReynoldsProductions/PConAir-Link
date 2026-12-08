@@ -45,7 +45,7 @@ test('loadConfig: pipelines/egress settings, defaults and validation', () => {
   assert.deepEqual([c.pipelinesFile, c.egressPortMin, c.egressPortMax, c.egressStatusUrl], ['/data/pipelines.json', 9100, 9115, null]);
   const d = loadConfig({ ...baseEnv, PIPELINES_FILE: '/x/p.json', EGRESS_PORT_MIN: '9200', EGRESS_PORT_MAX: '9210', EGRESS_STATUS_URL: 'http://egress:8091/' });
   assert.deepEqual([d.pipelinesFile, d.egressPortMin, d.egressPortMax, d.egressStatusUrl], ['/x/p.json', 9200, 9210, 'http://egress:8091']);
-  assert.equal(c.switcherStatusUrl, 'http://c2c-switcher:8092');
+  assert.equal(c.switcherStatusUrl, 'http://pcl-switcher:8092');
   assert.equal(loadConfig({ ...baseEnv, SWITCHER_STATUS_URL: 'http://sw:1/' }).switcherStatusUrl, 'http://sw:1');
   assert.throws(() => loadConfig({ ...baseEnv, EGRESS_PORT_MIN: '9300', EGRESS_PORT_MAX: '9200' }), ConfigError);
   assert.throws(() => loadConfig({ ...baseEnv, EGRESS_PORT_MIN: 'x' }), ConfigError);

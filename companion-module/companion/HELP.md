@@ -5,7 +5,7 @@ Controls the PConAir Link console: SRT recording, program pipelines and schedule
 ## Setup
 
 - **Console IP / port**: the console host and port (default `3020`).
-- **API key**: the console's `API_KEY` (`C2C_API_KEY` in its `.env`).
+- **API key**: the console's `API_KEY` (`PCL_API_KEY` in its `.env`).
 
 Inputs (cameras) are discovered from the console automatically. Add or remove them in the console web UI; the module updates its dropdowns, variables and presets within a second.
 

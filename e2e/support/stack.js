@@ -1,6 +1,6 @@
 // Starts everything the E2E tests need and stays in the foreground (Playwright's webServer):
 //   - a stub OME REST API (no streams, no records)
-//   - a fake c2c-egress /status that reports every enabled slot of every enabled pipeline as live
+//   - a fake pcl-egress /status that reports every enabled slot of every enabled pipeline as live
 //   - the real console, run from source with a fresh temp data dir
 // Ports come from E2E_PORT (console, default 20810); the stubs use ephemeral ports.
 
@@ -12,7 +12,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const dir = mkdtempSync(join(tmpdir(), 'c2c-e2e-'));
+const dir = mkdtempSync(join(tmpdir(), 'pcl-e2e-'));
 mkdirSync(join(dir, 'rec'));
 // Two finished recordings (with OME sidecars) for the download / delete / trash spec.
 mkdirSync(join(dir, 'rec', 'E2E', 'cam1'), { recursive: true });
@@ -42,7 +42,7 @@ const egress = createServer((req, res) => {
   json(res, { pipelines: status, error: null });
 });
 
-// Fake c2c-switcher on a fixed port (E2E_SWITCHER_PORT, default console port + 1) so tests can drive it:
+// Fake pcl-switcher on a fixed port (E2E_SWITCHER_PORT, default console port + 1) so tests can drive it:
 //   GET /__calls -> commands received;  POST /__set { reachable?, roles?: { <pipeline>: {...status} } }
 const switcherState = { reachable: true, pipelines: {}, calls: [] };
 // Fake schedule backend (docs/PIPELINES_API.md "Scheduled playout"): cues per pipeline, run / abort, a 409 while running.

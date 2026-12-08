@@ -66,7 +66,7 @@ export function createMediaRoutes({ media, pipelines, limiter = createUploadLimi
     // Previews are readable by operators and the API key (access.js decides who); everything else is an admin's own login.
     const preview = method === 'GET' && (pathname === `${PREFIX}/summary` || pathname === `${PREFIX}/${DEFAULT_SLATE}` || /^\/api\/media\/[^/]+\/thumb$/.test(pathname));
     if (!preview && authKind !== 'basic') throw new HttpError(403, 'media requires an administrator login (API key not allowed)');
-    if (method !== 'GET' && req.headers['x-c2c-request'] !== '1') throw new HttpError(403, 'missing X-C2C-Request header');
+    if (method !== 'GET' && req.headers['x-pcl-request'] !== '1') throw new HttpError(403, 'missing X-PCL-Request header');
     if (method === 'GET' && pathname === `${PREFIX}/summary`) return done({ media: media.list().map(summaryOf) });
 
     if (method === 'GET' && pathname === `${PREFIX}/recordings`) return done({ recordings: await media.recordingFiles() });

@@ -27,7 +27,7 @@ permissions:
 
 jobs:
   build:
-    name: Build c2c-egress image
+    name: Build pcl-egress image
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -35,10 +35,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Build
-        run: docker build -f console/Dockerfile.egress -t c2c-egress:ci console
+        run: docker build -f console/Dockerfile.egress -t pcl-egress:ci console
       - name: Container starts, serves /healthz and /status without a pipelines file
         run: |
-          docker run -d --name egress-ci -p 18091:8091 c2c-egress:ci
+          docker run -d --name egress-ci -p 18091:8091 pcl-egress:ci
           for i in $(seq 1 20); do curl -fs http://127.0.0.1:18091/healthz && break; sleep 1; done
           curl -fs http://127.0.0.1:18091/status | tee /dev/stderr | grep -q '"pipelines"'
           docker exec egress-ci ffmpeg -hide_banner -protocols 2>&1 | grep -qw srt
@@ -48,5 +48,5 @@ jobs:
         env:
           OME_API_TOKEN: ci
           OME_SRT_PASSPHRASE: ci-passphrase-1234
-          C2C_CONSOLE_PASSWORD: ci
+          PCL_CONSOLE_PASSWORD: ci
           RECORDINGS_DIR: /tmp

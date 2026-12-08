@@ -113,7 +113,7 @@ export function loadConfig(env = process.env) {
     ffprobeBin: env.FFPROBE_BIN || 'ffprobe',
     ffmpegBin: env.FFMPEG_BIN || 'ffmpeg',
     // 32-byte key (base64 or hex): encrypts stream keys/passphrases inside pipelines.json. Unset = plain (mode 0600).
-    secretsKey: secretsKey(env.C2C_SECRETS_KEY),
+    secretsKey: secretsKey(env.PCL_SECRETS_KEY),
     mediaMaxLoopBytes: positive(env.MEDIA_MAX_LOOP_BYTES, 2 * 1024 * 1024 * 1024, 'MEDIA_MAX_LOOP_BYTES'),
     mediaMaxLoopSeconds: positive(env.MEDIA_MAX_LOOP_SECONDS, 3600, 'MEDIA_MAX_LOOP_SECONDS'),
     mediaConformEncoder: conformEncoder(env.MEDIA_CONFORM_ENCODER),
@@ -128,7 +128,7 @@ export function loadConfig(env = process.env) {
     egressPortMin,
     egressPortMax,
     egressStatusUrl: (env.EGRESS_STATUS_URL || '').replace(/\/+$/, '') || null,
-    switcherStatusUrl: (env.SWITCHER_STATUS_URL || 'http://c2c-switcher:8092').replace(/\/+$/, ''),
+    switcherStatusUrl: (env.SWITCHER_STATUS_URL || 'http://pcl-switcher:8092').replace(/\/+$/, ''),
     // Live thumbnails (docs/PIPELINES_API.md): grabbers run on demand, at most THUMBS_MAX at once.
     thumbsMax: positive(env.THUMBS_MAX, 16, 'THUMBS_MAX'),
     thumbsIdleMs: positive(env.THUMBS_IDLE_SECONDS, 30, 'THUMBS_IDLE_SECONDS') * 1000,
@@ -143,8 +143,8 @@ export function loadConfig(env = process.env) {
     // Optional allowlist of client addresses the sync token may be used from (the relay host).
     syncAllowedIps: Object.freeze((env.SYNC_ALLOWED_IPS || '').split(',').map((a) => a.trim()).filter(Boolean)),
     // Set to 1 only when the console sits behind your own reverse proxy (see docs/OPERATIONS.md).
-    // Peers allowed to set X-Forwarded-For / -Proto when TRUST_PROXY=1: IPs, CIDRs or host names (compose: c2c-proxy).
-    trustedProxies: Object.freeze(trustedProxies(env.C2C_TRUSTED_PROXIES)),
+    // Peers allowed to set X-Forwarded-For / -Proto when TRUST_PROXY=1: IPs, CIDRs or host names (compose: pcl-proxy).
+    trustedProxies: Object.freeze(trustedProxies(env.PCL_TRUSTED_PROXIES)),
     trustProxy: ['1', 'true'].includes(String(env.TRUST_PROXY ?? '').toLowerCase()),
     staleAfterMs: Number(env.STALE_AFTER_MS ?? 5000),
   });

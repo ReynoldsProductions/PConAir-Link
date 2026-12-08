@@ -9,7 +9,7 @@ import {
 	pipelineDisconnectedValues,
 	pipelineVarId,
 } from '../dist/state.js'
-import { C2CClient } from '../dist/api.js'
+import { PclClient } from '../dist/api.js'
 
 const pipe = (over = {}) => ({
 	name: 'main',
@@ -92,7 +92,7 @@ test('client posts preview and take to the console routes', async () => {
 		})
 	}
 	try {
-		const c = new C2CClient({ host: '127.0.0.1', port: 3020, apiKey: 'k'.repeat(32) })
+		const c = new PclClient({ host: '127.0.0.1', port: 3020, apiKey: 'k'.repeat(32) })
 		await c.pipelinePreview('main', 'input:b')
 		await c.pipelineTake('main')
 	} finally {

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Start/stop/list OvenMediaEngine recordings directly through its REST API, bypassing c2c-console.
+# Start/stop/list OvenMediaEngine recordings directly through its REST API, bypassing pcl-console.
 # For debugging OME itself; normal recording control belongs in the console.
 #
 #   ome-rec.sh streams              # inbound streams OME currently sees

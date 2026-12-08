@@ -8,7 +8,7 @@ export function sendFile(file, onProgress) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `/api/media?name=${encodeURIComponent(file.name)}`);
-    xhr.setRequestHeader('X-C2C-Request', '1');
+    xhr.setRequestHeader('X-PCL-Request', '1');
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
     xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100)); };
     xhr.onerror = () => reject(new Error('upload failed (connection closed - the file may be too large)'));

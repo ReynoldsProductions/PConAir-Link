@@ -172,17 +172,17 @@ test('remove is an alias of delete (same function, same request)', async () => {
   assert.equal(f.calls[0].init.method, 'DELETE');
   assert.equal(f.calls[1].init.method, 'DELETE');
   assert.equal(f.calls[1].url, 'http://sw:9000/pipelines/main/schedule/mid-1');
-  assert.equal(f.calls[1].init.headers['x-c2c-actor'], 'eve');
+  assert.equal(f.calls[1].init.headers['x-pcl-actor'], 'eve');
 });
 
-test('actor: sent as x-c2c-actor on writes when given', async () => {
+test('actor: sent as x-pcl-actor on writes when given', async () => {
   const f = fakeFetch({ status: 200, body: { ok: true } });
   const c = createSwitcherClient({ url: 'http://sw:9000', fetchImpl: f.fetchImpl });
   await c.schedule.put('main', 'mid-1', cue, { actor: 'engineer' });
   await c.schedule.delete('main', 'mid-1', { actor: 'engineer' });
   await c.schedule.run('main', 'mid-1', { actor: 'engineer' });
   await c.schedule.abort('main', { actor: 'engineer' });
-  assert.deepEqual(f.calls.map((x) => x.init.headers['x-c2c-actor']), ['engineer', 'engineer', 'engineer', 'engineer']);
+  assert.deepEqual(f.calls.map((x) => x.init.headers['x-pcl-actor']), ['engineer', 'engineer', 'engineer', 'engineer']);
   assert.equal(f.calls[0].init.headers['content-type'], 'application/json', 'content-type kept alongside the actor');
   assert.deepEqual(JSON.parse(f.calls[0].init.body), cue, 'the actor is a header, not a body field');
   assert.equal(f.calls[2].init.body, '{}');
@@ -200,7 +200,7 @@ test('actor: omitted when absent, empty, blank or not a string', async () => {
   await c.schedule.abort('main', { actor: 42 });
   await c.schedule.abort('main', null);
   assert.equal(f.calls.length, 8);
-  for (const x of f.calls) assert.equal(Object.hasOwn(x.init.headers, 'x-c2c-actor'), false);
+  for (const x of f.calls) assert.equal(Object.hasOwn(x.init.headers, 'x-pcl-actor'), false);
 });
 
 test('actor: control characters stripped and value capped at 100 characters', async () => {
@@ -209,18 +209,18 @@ test('actor: control characters stripped and value capped at 100 characters', as
   await c.schedule.abort('main', { actor: 'ada\r\nX-Evil: 1\x7f\x9b' });
   await c.schedule.abort('main', { actor: 'x'.repeat(250) });
   await c.schedule.abort('main', { actor: `  ${'é'.repeat(150)}  ` });
-  assert.equal(f.calls[0].init.headers['x-c2c-actor'], 'adaX-Evil: 1');
-  assert.equal(f.calls[1].init.headers['x-c2c-actor'], 'x'.repeat(100));
-  assert.equal(f.calls[2].init.headers['x-c2c-actor'], 'é'.repeat(100));
+  assert.equal(f.calls[0].init.headers['x-pcl-actor'], 'adaX-Evil: 1');
+  assert.equal(f.calls[1].init.headers['x-pcl-actor'], 'x'.repeat(100));
+  assert.equal(f.calls[2].init.headers['x-pcl-actor'], 'é'.repeat(100));
 });
 
 test('actor: non-Latin-1 characters dropped so fetch can send the header', async () => {
   const f = fakeFetch({ status: 200, body: { ok: true } });
   const c = createSwitcherClient({ url: 'http://sw:9000', fetchImpl: f.fetchImpl });
   assert.deepEqual(await c.schedule.abort('main', { actor: 'Zoë 日本' }), { ok: true, status: 200, data: { ok: true } });
-  assert.equal(f.calls[0].init.headers['x-c2c-actor'], 'Zoë');
+  assert.equal(f.calls[0].init.headers['x-pcl-actor'], 'Zoë');
   await c.schedule.abort('main', { actor: '日本' });
-  assert.equal(Object.hasOwn(f.calls[1].init.headers, 'x-c2c-actor'), false);
+  assert.equal(Object.hasOwn(f.calls[1].init.headers, 'x-pcl-actor'), false);
 });
 
 test('sanitizeActor: direct table', () => {

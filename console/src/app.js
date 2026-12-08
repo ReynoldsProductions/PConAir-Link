@@ -97,7 +97,7 @@ const cameraSettings = (input, host) => ({
 
 // Client address for throttling/audit. X-Forwarded-For is honoured (rightmost entry, i.e. the one
 // our own reverse proxy appended) only when the socket peer is a trusted proxy (TRUST_PROXY plus
-// C2C_TRUSTED_PROXIES); a client hitting the console directly can't spoof its address or the scheme.
+// PCL_TRUSTED_PROXIES); a client hitting the console directly can't spoof its address or the scheme.
 function clientIp(req, fromTrustedProxy) {
   if (fromTrustedProxy) {
     const last = String(req.headers['x-forwarded-for'] ?? '').split(',').pop().trim();
@@ -273,7 +273,7 @@ export function createApp({ config, relayInfo = () => EMPTY_RELAY_INFO, recordin
     }
     if (req.method !== 'GET') {
       // CSRF guard for ambient Basic credentials; Bearer clients are exempt.
-      if (principal.kind === 'basic' && req.headers['x-c2c-request'] !== '1') throw new HttpError(403, 'missing X-C2C-Request header');
+      if (principal.kind === 'basic' && req.headers['x-pcl-request'] !== '1') throw new HttpError(403, 'missing X-PCL-Request header');
       const key = `${principal.kind}:${principal.user}`;
       const wait = control.retryAfter(key);
       if (wait) throw Object.assign(new HttpError(429, 'too many control requests - slow down'), { retryAfter: wait });

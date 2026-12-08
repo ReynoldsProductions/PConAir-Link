@@ -37,7 +37,7 @@ test('validateInput: relayRange refusal names the port and the relay range', () 
 });
 
 async function store(getRelayRange, seed = []) {
-  const dir = await mkdtemp(join(tmpdir(), 'c2c-rr-'));
+  const dir = await mkdtemp(join(tmpdir(), 'pcl-rr-'));
   const s = createInputsStore(join(dir, 'inputs.json'), { ...CONF, seed, log: quiet, getRelayRange });
   await s.load();
   return { s, dir };
@@ -71,7 +71,7 @@ test('store: stale out-of-range input loads, can be relabelled/disabled, but not
 });
 
 test('store: loading from file also ignores the relay range', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'c2c-rr-'));
+  const dir = await mkdtemp(join(tmpdir(), 'pcl-rr-'));
   try {
     await writeFile(join(dir, 'inputs.json'), JSON.stringify({ inputs: [{ name: 'teradek', port: 8903, passphrase: PP }] }));
     const s = createInputsStore(join(dir, 'inputs.json'), { ...CONF, log: quiet, getRelayRange: () => RELAY });

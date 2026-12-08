@@ -1,11 +1,11 @@
 # Thumbnails rig (lane 3C). TEST-ONLY secrets (TESTKEY-*). Run via run.sh; host ports 23400-23499 on 127.0.0.1.
 #   ome       : OvenMediaEngine v0.21.0 with the repo's test Server.xml (SRT tap :9998)
-#   studio-a/b: synthetic 1080p59.94 NVENC studios (c2c-encoder:legacy) publishing streams studioa / studiob
+#   studio-a/b: synthetic 1080p59.94 NVENC studios (pcl-encoder:legacy) publishing streams studioa / studiob
 #   console   : the image under test (ffmpeg grabbers inside it)
 name: ${INT_PROJECT:-wt-3c}
 
 x-studio: &studio
-  image: c2c-encoder:legacy
+  image: pcl-encoder:legacy
   entrypoint: ["sh", "/studio.sh"]
   runtime: nvidia
   environment: &studio-env
@@ -41,7 +41,7 @@ services:
   console:
     build:
       context: ../../../console
-    image: ${INT_PROJECT:-wt-3c}-c2c-console:itest
+    image: ${INT_PROJECT:-wt-3c}-pcl-console:itest
     environment:
       - CONSOLE_PASSWORD=TESTKEY-console-password
       - API_KEY=TESTKEY-api-key-0123456789abcdef

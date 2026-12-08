@@ -137,7 +137,7 @@ export const toPipelineSchedule = (raw: ScheduleResponse): PipelineSchedule => (
 // A cue id as the console accepts it in a path (docs/PIPELINES_API.md, validated again by the console).
 export const CUE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
 
-export class C2CError extends Error {
+export class PclError extends Error {
 	readonly status: number
 	constructor(message: string, status: number) {
 		super(message)
@@ -146,12 +146,12 @@ export class C2CError extends Error {
 }
 
 // Routes that a console may not implement yet (program recording returns 501 until its PR lands).
-export const isNotImplemented = (err: unknown): boolean => err instanceof C2CError && err.status === 501
-export const isNotFound = (err: unknown): boolean => err instanceof C2CError && err.status === 404
+export const isNotImplemented = (err: unknown): boolean => err instanceof PclError && err.status === 501
+export const isNotFound = (err: unknown): boolean => err instanceof PclError && err.status === 404
 
 type FetchLike = (url: string, init: RequestInit) => Promise<Response>
 
-export class C2CClient {
+export class PclClient {
 	readonly #base: string
 	readonly #apiKey: string
 	readonly #fetch: FetchLike
@@ -174,16 +174,16 @@ export class C2CClient {
 				signal: AbortSignal.timeout(this.#timeoutMs),
 			})
 		} catch (err) {
-			throw new C2CError(`console unreachable: ${(err as Error).message}`, 0)
+			throw new PclError(`console unreachable: ${(err as Error).message}`, 0)
 		}
-		if (res.status === 401) throw new C2CError('authentication failed — check the API key', 401)
+		if (res.status === 401) throw new PclError('authentication failed — check the API key', 401)
 		let payload: { success?: boolean; data?: T; error?: string | null }
 		try {
 			payload = (await res.json()) as typeof payload
 		} catch {
-			throw new C2CError(`unexpected response (HTTP ${res.status})`, res.status)
+			throw new PclError(`unexpected response (HTTP ${res.status})`, res.status)
 		}
-		if (!res.ok || !payload.success) throw new C2CError(payload.error ?? `HTTP ${res.status}`, res.status)
+		if (!res.ok || !payload.success) throw new PclError(payload.error ?? `HTTP ${res.status}`, res.status)
 		return payload.data as T
 	}
 
@@ -248,7 +248,7 @@ export class C2CClient {
 // and an unreachable console (status 0); each maps to null, as does anything else, so one pipeline's schedule
 // problem cannot break the status poll.
 export async function loadSchedules(
-	client: Pick<C2CClient, 'pipelineSchedule'>,
+	client: Pick<PclClient, 'pipelineSchedule'>,
 	pipelines: readonly Pick<PipelineView, 'name' | 'switcher'>[],
 ): Promise<Record<string, PipelineSchedule | null>> {
 	const entries = await Promise.all(

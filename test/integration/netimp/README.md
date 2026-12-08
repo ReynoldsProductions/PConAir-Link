@@ -1,4 +1,4 @@
-# Network-impairment test (c2c-switcher, lane 3S)
+# Network-impairment test (pcl-switcher, lane 3S)
 
 Runs the switcher against two synthetic studios in its own compose project, impairs the **primary** studio's
 network with tc/netem in stages, and prints a per-stage table plus PASS/FAIL. Port of the 2026-12-06 live-stack
@@ -20,7 +20,7 @@ Needs Docker with the NVIDIA runtime (NVENC studios, GPU engine), node and pytho
 | Service | What |
 |---|---|
 | `ome` | OvenMediaEngine v0.21.0 with `../ome/Server.xml` (identical to the deployed file below the sync marker) |
-| `studio-a` / `studio-b` | ffmpeg `testsrc2` / `testsrc` 1080p59.94, `h264_nvenc` 8 Mbit/s CBR, GOP 2 s, AAC → OME SRT :9999, latency `LAT_MS` (`c2c-encoder:legacy`, built from `encoder/` if missing) |
+| `studio-a` / `studio-b` | ffmpeg `testsrc2` / `testsrc` 1080p59.94, `h264_nvenc` 8 Mbit/s CBR, GOP 2 s, AAC → OME SRT :9999, latency `LAT_MS` (`pcl-encoder:legacy`, built from `encoder/` if missing) |
 | `netem` | debian + iproute2 in **studio-a's network namespace** (`network_mode: service:studio-a`, `NET_ADMIN`) |
 | `switcher` | the image under test; `switcher/src` and `switcher/engine/src` are bind-mounted from the checkout |
 | `tapmon` | `tapmon.py`: an independent OME tap client of both studios (same GStreamer/libsrt as the engine), one log line per access unit |

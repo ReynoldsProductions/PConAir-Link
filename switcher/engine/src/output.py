@@ -1,7 +1,7 @@
 """One isolated output: own GstPipeline fed with the program's MPEG-TS, restarted on failure.
 
 Production has exactly one output: the SRT publish of `pgm-<name>` into OME (real destinations belong to
-c2c-egress). `srtsink` in caller mode stays PLAYING while its receiver is gone (findings 0.2b gap 7), so the
+pcl-egress). `srtsink` in caller mode stays PLAYING while its receiver is gone (findings 0.2b gap 7), so the
 health check watches the SRT statistics: the output is only `live` while the peer keeps acknowledging
 packets, and it is rebuilt when ACKs stop for OUTPUT_STALL_MS.
 """

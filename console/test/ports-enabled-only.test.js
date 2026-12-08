@@ -72,7 +72,7 @@ test('manager: only enabled inputs get listeners, first of two enabled sharing a
 });
 
 async function store(seed) {
-  const dir = await mkdtemp(join(tmpdir(), 'c2c-pe-'));
+  const dir = await mkdtemp(join(tmpdir(), 'pcl-pe-'));
   const path = join(dir, 'inputs.json');
   await writeFile(path, JSON.stringify({ version: 1, inputs: seed }));
   const s = createInputsStore(path, { ...R, log: quiet });

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Synthetic studio for the switcher rig: testsrc2 + big label + wall clock + frame counter, tone, H.264/AAC,
-# published into OME over SRT with the backhaul passphrase, like c2c-relay. Env: LABEL, TONE (Hz), STREAM,
+# published into OME over SRT with the backhaul passphrase, like pcl-relay. Env: LABEL, TONE (Hz), STREAM,
 # PASS, SIZE (default 1920x1080), RATE (default 60000/1001).
 set -eu
 SIZE=${SIZE:-1920x1080}

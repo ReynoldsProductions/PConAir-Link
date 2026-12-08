@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start a looping synthetic source publishing to the rig's OME over SRT exactly like c2c-relay
+# Start a looping synthetic source publishing to the rig's OME over SRT exactly like pcl-relay
 # (ffmpeg -re -c copy -f mpegts srt://ome:9999?streamid=<urlencoded srt://ome:9999/app/NAME>&passphrase=...).
 # Also sends a copy of the same packets to udp://<docker gateway>:20304 so tsmon.py can timestamp "send time".
 # Usage: src-start.sh NAME [clip=base.ts]      Stop: docker rm -f wt-01-src-NAME

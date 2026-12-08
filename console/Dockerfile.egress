@@ -1,11 +1,11 @@
-# c2c-egress — output supervisor (one ffmpeg stream-copy per enabled output slot). Shares code with c2c-console.
+# pcl-egress — output supervisor (one ffmpeg stream-copy per enabled output slot). Shares code with pcl-console.
 #
 # Base: Debian trixie's own ffmpeg (7.1.x, TLS via GnuTLS, libsrt 1.5.4).
 # NOT linuxserver/ffmpeg: its OpenSSL-based TLS fails every RTMPS publish ("tls: bad record MAC" on
 # the server side), across ffmpeg 7.1.1 / 8.0.1 / 9.0.2 and on x86_64 and arm64 (verified 2026-12-05;
 # Debian's GnuTLS build: 5/5 OK against the same server). RTMPS is required by Facebook and used for
 # YouTube. libsrt 1.5.4 is fine here: egress talks to OME and to destinations, never to the Sony FX2
-# (whose handshake needs libsrt >= 1.5.7, see c2c-relay).
+# (whose handshake needs libsrt >= 1.5.7, see pcl-relay).
 # Node 24 is copied from the official Debian image (both pinned by digest).
 FROM node@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS node
 FROM debian@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0

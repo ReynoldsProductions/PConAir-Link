@@ -4,7 +4,7 @@ import { test, expect } from '@playwright/test';
 test.describe.configure({ mode: 'serial' });
 
 const SHOTS = '../docs/findings/3H/';
-const CSRF = { 'X-C2C-Request': '1' };
+const CSRF = { 'X-PCL-Request': '1' };
 const ADMIN = { username: 'engineer', password: process.env.E2E_PASSWORD || 'e2e-password-123' };
 const OPERATOR = { username: 'lib-op', password: 'operator-e2e-pass-4' };
 // Passes the e2e ffprobe stand-in (starts like an MP4/MOV); the ffmpeg stand-in conforms it instantly.

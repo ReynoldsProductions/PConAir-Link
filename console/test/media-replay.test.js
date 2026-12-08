@@ -30,7 +30,7 @@ function fakeSpawn({ duration, calls = [] } = {}) {
   };
 }
 async function rig() {
-  const root = await mkdtemp(join(tmpdir(), 'c2c-rec-'));
+  const root = await mkdtemp(join(tmpdir(), 'pcl-rec-'));
   const rec = join(root, 'rec');
   const media = join(root, 'media');
   await mkdir(join(rec, 'shoot', 'pgm-main'), { recursive: true });

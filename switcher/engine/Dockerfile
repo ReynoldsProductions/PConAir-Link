@@ -1,4 +1,4 @@
-# c2c-switcher engine (SPIKE 0.2b): GStreamer 1.26 from Debian trixie + a Python/PyGObject control layer.
+# pcl-switcher engine (SPIKE 0.2b): GStreamer 1.26 from Debian trixie + a Python/PyGObject control layer.
 # The GPU path uses the nvcodec plugin (gstreamer1.0-plugins-bad), which dlopens libcuda, libnvcuvid and
 # libnvidia-encode. The NVIDIA container runtime supplies those from the host driver.
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0

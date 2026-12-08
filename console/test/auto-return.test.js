@@ -6,7 +6,7 @@ import { planPipelineEdit } from '../src/pipelines/plan.js';
 
 const KEY = 'TESTKEY-abcd1234wxyz';
 const bearer = { Authorization: `Bearer ${API_KEY}`, 'Content-Type': 'application/json' };
-const op = { Authorization: OP_AUTH, 'X-C2C-Request': '1', 'Content-Type': 'application/json' };
+const op = { Authorization: OP_AUTH, 'X-PCL-Request': '1', 'Content-Type': 'application/json' };
 const encode = () => ({
   name: 'main', mode: 'encode', format: { size: '1080p', fps: '60000/1001' }, sources: { primary: 'input:cam1', backup: 'input:cam2' },
   outputs: { primary: { protocol: 'rtmps', url: 'rtmps://a.rtmps.youtube.com:443/live2', streamKey: KEY, enabled: true } },

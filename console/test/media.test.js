@@ -54,7 +54,7 @@ function fakeSpawn({ calls = [], failFfmpeg = false } = {}) {
 }
 
 async function tmp() {
-  return mkdtemp(join(tmpdir(), 'c2c-media-'));
+  return mkdtemp(join(tmpdir(), 'pcl-media-'));
 }
 const files = async (dir) => (await readdir(dir)).filter((n) => !n.startsWith('.thumbs') && n !== '.pending');
 async function* chunks(buf, size = 1024) {
@@ -261,7 +261,7 @@ async function withApp(fn, { maxBytes, limiter } = {}) {
     await rm(dir, { recursive: true, force: true });
   }
 }
-const H = { Authorization: AUTH, 'X-C2C-Request': '1' };
+const H = { Authorization: AUTH, 'X-PCL-Request': '1' };
 const up = (t, body, query = '?name=slate.png', headers = H) => fetch(`${t.base}/api/media${query}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', ...headers }, body });
 
 test('API: upload, list, thumb, delete; JSON 4 KB limit stays on other routes', async () => {
@@ -296,7 +296,7 @@ test('API: upload, list, thumb, delete; JSON 4 KB limit stays on other routes', 
 
 test('API: auth - API key, sync-less and anonymous are refused; CSRF header required', async () => {
   await withApp(async ({ t, dir }) => {
-    const bearer = { Authorization: `Bearer ${API_KEY}`, 'X-C2C-Request': '1' };
+    const bearer = { Authorization: `Bearer ${API_KEY}`, 'X-PCL-Request': '1' };
     assert.equal((await up(t, png(10, 10), '?name=a.png', bearer)).status, 403);
     assert.equal((await fetch(`${t.base}/api/media`, { headers: { Authorization: `Bearer ${API_KEY}` } })).status, 403);
     assert.equal((await fetch(`${t.base}/api/media/x.png`, { method: 'DELETE', headers: { Authorization: `Bearer ${API_KEY}` } })).status, 403);
@@ -330,12 +330,12 @@ test('API: traversal in the client name or path cannot escape MEDIA_DIR', async 
     assert.equal(names.length, 4);
     assert.ok(names.every((n) => STORED_NAME_RE.test(n)));
     // Reading / deleting by a traversal path never touches the filesystem.
-    await mkdir(join(dir, '..', 'c2c-secret-dir'), { recursive: true });
+    await mkdir(join(dir, '..', 'pcl-secret-dir'), { recursive: true });
     for (const bad of ['..%2F..%2Fetc%2Fpasswd', '..', '.thumbs', '.upload-x.tmp']) {
       assert.equal((await t.get(`/api/media/${bad}/thumb`)).status, 404, bad);
       assert.ok([404, 405].includes((await t.del(`/api/media/${bad}`)).status), bad);
     }
-    await rm(join(dir, '..', 'c2c-secret-dir'), { recursive: true, force: true });
+    await rm(join(dir, '..', 'pcl-secret-dir'), { recursive: true, force: true });
   });
 });
 

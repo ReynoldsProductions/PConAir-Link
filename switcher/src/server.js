@@ -1,5 +1,5 @@
 /* node:coverage disable */
-// c2c-switcher entry point. Env:
+// pcl-switcher entry point. Env:
 //   PIPELINES_FILE (/data/pipelines.json, read-only)   STATE_DIR (/state)   MEDIA_DIR (/media)   RUN_DIR
 //   OME_SRT_HOST / OME_SRT_PORT (ovenmediaengine:9999) + OME_SRT_PASSPHRASE: program publish (backhaul)
 //   SWITCHER_SOURCE_URL_TEMPLATE (srt://ovenmediaengine:9998?streamid=default/app/{stream}): the OME tap
@@ -24,7 +24,7 @@ const env = process.env;
 const pipelinesFile = env.PIPELINES_FILE || '/data/pipelines.json';
 const stateDir = env.STATE_DIR || '/state';
 const mediaDir = env.MEDIA_DIR || '/media';
-const runDir = env.RUN_DIR || '/tmp/c2c-switcher';
+const runDir = env.RUN_DIR || '/tmp/pcl-switcher';
 const template = env.SWITCHER_SOURCE_URL_TEMPLATE || TAP_TEMPLATE;
 tapFor('startup-check', template); // fail fast on a bad template
 const passphrase = env.OME_SRT_PASSPHRASE || '';

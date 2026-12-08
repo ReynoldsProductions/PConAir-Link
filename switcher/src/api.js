@@ -1,4 +1,4 @@
-// c2c-switcher HTTP API on :8092 (internal network only; the console is the only client).
+// pcl-switcher HTTP API on :8092 (internal network only; the console is the only client).
 //   GET  /status, /capabilities, /healthz
 //   POST /pipelines/:name/{cut,preview,take,swap,lock,emergency}   JSON body, see docs/PIPELINES_API.md
 //   GET /pipelines/:name/schedule; PUT|DELETE .../schedule/:cueId; POST .../schedule/:cueId/run, .../schedule/abort (64 KiB bodies)
@@ -51,11 +51,11 @@ const decode = (v) => {
 };
 
 export function createApi({ manager, capabilities, log = console }) {
-  /** /pipelines/:name/schedule[/:cueId[/run] | /abort]: bodies up to 64 KiB, actor from x-c2c-actor. */
+  /** /pipelines/:name/schedule[/:cueId[/run] | /abort]: bodies up to 64 KiB, actor from x-pcl-actor. */
   async function scheduleRoute(req, res, [, rawName, rawId, run]) {
     const name = decode(rawName);
     const id = rawId === undefined ? null : decode(rawId);
-    const actor = cleanActor(req.headers['x-c2c-actor']);
+    const actor = cleanActor(req.headers['x-pcl-actor']);
     const { method } = req;
     if (id === null) {
       if (method === 'GET' || method === 'HEAD') return send(res, 200, manager.schedule.list(name));

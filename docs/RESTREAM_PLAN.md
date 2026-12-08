@@ -109,14 +109,14 @@ Progressive only. Interlaced (1080i) and 576p are not in scope for now.
 ## Architecture
 
 ```
- studio A primary ─SRT─▶ c2c-relay ─▶ ┌──────────────────── OvenMediaEngine ────────────────────┐
- studio A backup  ─SRT─▶ c2c-relay ─▶ │ app/studioA-1  app/studioA-2  app/studioB  app/cam1 …    │─▶ input recordings
- studio B         ─SRT─▶ c2c-relay ─▶ │                                                          │─▶ LL-HLS preview
+ studio A primary ─SRT─▶ pcl-relay ─▶ ┌──────────────────── OvenMediaEngine ────────────────────┐
+ studio A backup  ─SRT─▶ pcl-relay ─▶ │ app/studioA-1  app/studioA-2  app/studioB  app/cam1 …    │─▶ input recordings
+ studio B         ─SRT─▶ pcl-relay ─▶ │                                                          │─▶ LL-HLS preview
                                       │ app/pgm-main  ◀───────── program (encoded) ───────┐      │─▶ program recordings
                                       └───┬──────────────────────────┬────────────────────┼──────┘
                                           │ tap (copy)               │ tap (decode)       │
                                           ▼                          ▼                    │
-                                   c2c-egress                 c2c-switcher ───────────────┘
+                                   pcl-egress                 pcl-switcher ───────────────┘
                                    one ffmpeg per output      pipeline "main": primary studioA-1,
                                    slot (primary/secondary)   backup studioA-2, placeholder slate.png,
                                           │                   extra: studioB, loop.mp4 — conform → NVENC/x264
@@ -129,8 +129,8 @@ Rules:
   "program as a source" all work the same for both.
 - **One process per output slot.** No `tee` muxer, so a rejected key on one slot can't stall the program or
   the other slot.
-- **Services stay separate.** The console only writes config and sends commands. `c2c-relay`, `c2c-switcher`
-  and `c2c-egress` each own their processes, so redeploying the UI never takes a pipeline off air (same rule
+- **Services stay separate.** The console only writes config and sends commands. `pcl-relay`, `pcl-switcher`
+  and `pcl-egress` each own their processes, so redeploying the UI never takes a pipeline off air (same rule
   as the relay/console split in HANDOFF.md).
 - **The program never stops while the pipeline is on.** If every source is down it shows the placeholder.
   Destinations and recordings see one continuous stream.
@@ -154,10 +154,10 @@ choice covers decode (NVDEC or CPU) and scaling (CUDA or CPU).
   NVENC/NVDEC throughput and memory, which spike 0.3 measures.
 - **Driver risk (verified 2026-12-05):** R580 is the last driver branch for Pascal; the host runs 550.163 (newest
   Debian package). Current ffmpeg needs NVENC API 13.1 (driver ≥ 610), so it **cannot** encode here. Our
-  `c2c-encoder:legacy` image is built against nv-codec-headers n12.2 (driver ≥ 550), which also runs on every
+  `pcl-encoder:legacy` image is built against nv-codec-headers n12.2 (driver ≥ 550), which also runs on every
   newer GPU. See RESTREAM_ORCHESTRATION.md.
 - Host needs: the NVIDIA driver, `nvidia-container-toolkit`, and `deploy.resources.reservations.devices`
-  (GPU) on the `c2c-switcher` service only. The relay and egress need no GPU.
+  (GPU) on the `pcl-switcher` service only. The relay and egress need no GPU.
 
 **Cloud: requirements to publish with the cloud version** (rough estimates to confirm in spike 0.3, with the
 real numbers written into OPERATIONS.md):
@@ -310,7 +310,7 @@ admission-control defaults. Check P6000 NVENC quality against x264 at the defaul
 
 **Phase 1: outputs + passthrough pipelines** (no switching engine needed yet, so it ships fast).
 - Add `pipelines.json` with `mode: passthrough`, a single `primary` source and both output slots.
-- Add the `c2c-egress` service. Copy the relay's manager/supervisor pattern. It runs one ffmpeg per enabled
+- Add the `pcl-egress` service. Copy the relay's manager/supervisor pattern. It runs one ffmpeg per enabled
   output slot, with pure arg builders per protocol (table-tested like `buildFfmpegArgs`).
 - Restart with exponential backoff (1 s → 30 s, reset after 60 s healthy), and read progress for bitrate.
 - Slot states: `off / starting / live / retrying(n) / error / source-missing`.
@@ -326,7 +326,7 @@ admission-control defaults. Check P6000 NVENC quality against x264 at the defaul
   is bit-identical.
 
 **Phase 2: encode pipelines with failover** (needs spikes 0.2 and 0.3).
-- Add the `c2c-switcher` service with the encoder abstraction (NVENC/software) and admission control.
+- Add the `pcl-switcher` service with the encoder abstraction (NVENC/software) and admission control.
 - Format selection from the [format table](#formats).
 - Primary → backup → placeholder failover, lock, swap and auto-return option.
 - **Placeholder upload:** a separate streaming upload endpoint, admin only.
@@ -403,7 +403,7 @@ admission-control defaults. Check P6000 NVENC quality against x264 at the defaul
   - Start/stop an output slot.
 - **Feedbacks:** on-air role per pipeline (colours as in the UI), PGM/PVW tally per source, failover active
   (flashing), slot state, recording.
-- **Variables:** `$(c2c:pgm_<name>_onair)`, `_role`, `_rec_take`, `_out1_state`, `_out2_state`.
+- **Variables:** `$(pcl:pgm_<name>_onair)`, `_role`, `_rec_take`, `_out1_state`, `_out2_state`.
 - **Presets:** a ready-made bank per pipeline.
 - Add upgrade scripts before changing any existing action/option ids (HANDOFF item 10).
 
@@ -419,7 +419,7 @@ admission-control defaults. Check P6000 NVENC quality against x264 at the defaul
   encrypting secrets at rest with a key from the environment.
 - Rate limiting on the control routes (reuse `throttle.js`). The upload route is admin only, with size limits
   enforced while streaming.
-- `c2c-egress` is the only service on a network with outbound internet access.
+- `pcl-egress` is the only service on a network with outbound internet access.
 
 ## Testing (TDD, 80%+ coverage, as in the rest of the repo)
 
@@ -451,11 +451,11 @@ admission-control defaults. Check P6000 NVENC quality against x264 at the defaul
 | `console/src/media.js` | upload, probe and list media |
 | `console/src/switcher-client.js` | console → switcher control proxy |
 | `console/src/routes/{pipelines,media}.js` | new routes, kept out of `app.js` (already 256 lines) |
-| `console/src/egress/{manager,supervisor,args}.js` | `c2c-egress` service |
-| `switcher/` | `c2c-switcher` service (engine chosen in spike 0.2) + failover state machine |
+| `console/src/egress/{manager,supervisor,args}.js` | `pcl-egress` service |
+| `switcher/` | `pcl-switcher` service (engine chosen in spike 0.2) + failover state machine |
 | `console/public/pipelines.js`, `master-control.js` | the new views |
 | `companion-module/src/*` | new actions, feedbacks, variables, presets (+ upgrade scripts) |
-| `deploy/docker-compose.yml` | add `c2c-egress` (outbound network) and `c2c-switcher` (GPU reservation, optional); `MEDIA_DIR`, `EGRESS_PORT_*`, `MAX_PIPELINES` |
+| `deploy/docker-compose.yml` | add `pcl-egress` (outbound network) and `pcl-switcher` (GPU reservation, optional); `MEDIA_DIR`, `EGRESS_PORT_*`, `MAX_PIPELINES` |
 
 `recording.js` and `inputs-config.js` change too: recording is generalised to recordable streams, and input
 names may not start with `pgm-`.

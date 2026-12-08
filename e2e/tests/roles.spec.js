@@ -6,7 +6,7 @@ const OPERATOR = { username: 'show-op', password: 'operator-e2e-pass-1' };
 test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(async ({ playwright, baseURL }) => {
-  const api = await playwright.request.newContext({ baseURL, httpCredentials: ADMIN, extraHTTPHeaders: { 'X-C2C-Request': '1' } });
+  const api = await playwright.request.newContext({ baseURL, httpCredentials: ADMIN, extraHTTPHeaders: { 'X-PCL-Request': '1' } });
   const res = await api.post('/api/users', { data: { name: OPERATOR.username, password: OPERATOR.password, role: 'operator' } });
   expect([201, 409]).toContain(res.status());
   await api.dispose();

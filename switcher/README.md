@@ -1,7 +1,7 @@
-# c2c-switcher
+# pcl-switcher
 
 Runs every enabled **encode** pipeline of `pipelines.json`: reads its sources from OME, switches and fails over
-between them, encodes the program and publishes it back into OME as `pgm-<name>`, where `c2c-egress` and the
+between them, encodes the program and publishes it back into OME as `pgm-<name>`, where `pcl-egress` and the
 program recording pick it up unchanged.
 
 ```
@@ -205,7 +205,7 @@ properties, never in a pipeline description or log line.
 ```bash
 npm test                                         # controller unit tests (Node >= 22), 90 % line/function floor
 python3 -m unittest discover -s engine/tests     # engine's pure parts (no GStreamer needed)
-docker build -f switcher/Dockerfile -t c2c-switcher:dev .     # from the repo root
+docker build -f switcher/Dockerfile -t pcl-switcher:dev .     # from the repo root
 test/integration/switcher/run.sh                 # Phase 2 exit test on the GPU (OME + 2 studios + switcher + egress)
 test/integration/phase3/run.sh                   # Phase 3 exit test (master control, live add/remove, shared-stall freeze)
 test/integration/phase3/soak.sh                  # 60 min random-action soak with summary
@@ -215,8 +215,8 @@ ENCODER=software SIZE=720p test/integration/switcher/run.sh
 | Env | Default | |
 |---|---|---|
 | `PIPELINES_FILE` | `/data/pipelines.json` | read-only |
-| `STATE_DIR` / `MEDIA_DIR` / `RUN_DIR` | `/state` / `/media` / `/tmp/c2c-switcher` | |
-| `OME_SRT_HOST` / `OME_SRT_PORT` / `OME_SRT_PASSPHRASE` | `ovenmediaengine` / `9999` / – | program publish (backhaul, like c2c-relay) |
+| `STATE_DIR` / `MEDIA_DIR` / `RUN_DIR` | `/state` / `/media` / `/tmp/pcl-switcher` | |
+| `OME_SRT_HOST` / `OME_SRT_PORT` / `OME_SRT_PASSPHRASE` | `ovenmediaengine` / `9999` / – | program publish (backhaul, like pcl-relay) |
 | `SWITCHER_SOURCE_URL_TEMPLATE` | `srt://ovenmediaengine:9998?streamid=default/app/{stream}` | the OME tap |
 | `SWITCHER_PORT`, `RECONCILE_MS` | `8092`, `2000` | |
 | `CAPACITY_FILE`, `MAX_PIPELINES`, `MAX_LIVE_SOURCES`, `NVENC_FPS`, `NVDEC_FPS`, `CPU_THREADS` | | admission |

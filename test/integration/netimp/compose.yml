@@ -1,4 +1,4 @@
-# Network-impairment rig for c2c-switcher (lane 3S). TEST-ONLY secrets (TESTKEY-*). Run via run.sh.
+# Network-impairment rig for pcl-switcher (lane 3S). TEST-ONLY secrets (TESTKEY-*). Run via run.sh.
 #
 #   ome        : OvenMediaEngine v0.21.0 with the repo's test Server.xml (identical to deploy/ below the marker).
 #   studio-a/b : synthetic 1080p59.94 NVENC studios (8 Mbit/s CBR) -> OME SRT :9999, latency LAT_MS.
@@ -22,7 +22,7 @@ services:
     networks: [itest]
 
   studio-a:
-    image: ${STUDIO_IMAGE:-c2c-encoder:legacy}
+    image: ${STUDIO_IMAGE:-pcl-encoder:legacy}
     build: ../../../encoder
     entrypoint: ["sh", "/studio.sh"]
     environment: { STREAM: studioa, PASS: TESTKEY-OMEBACKHAUL01, LAT_MS: "${LAT_MS:-200}", KBPS: "${STUDIO_KBPS:-8000}", PATTERN: testsrc2, TONE: "440" }
@@ -32,7 +32,7 @@ services:
     networks: [itest]
 
   studio-b:
-    image: ${STUDIO_IMAGE:-c2c-encoder:legacy}
+    image: ${STUDIO_IMAGE:-pcl-encoder:legacy}
     entrypoint: ["sh", "/studio.sh"]
     environment: { STREAM: studiob, PASS: TESTKEY-OMEBACKHAUL01, LAT_MS: "${LAT_MS:-200}", KBPS: "${STUDIO_KBPS:-8000}", PATTERN: testsrc, TONE: "880" }
     gpus: all
@@ -53,7 +53,7 @@ services:
     build:
       context: ../../..
       dockerfile: switcher/Dockerfile
-    image: ${INT_PROJECT:-wt-3s}-c2c-switcher:itest
+    image: ${INT_PROJECT:-wt-3s}-pcl-switcher:itest
     environment:
       - PIPELINES_FILE=/data/pipelines.json
       - OME_SRT_PASSPHRASE=TESTKEY-OMEBACKHAUL01
@@ -74,7 +74,7 @@ services:
     networks: [itest]
 
   tapmon:
-    image: ${INT_PROJECT:-wt-3s}-c2c-switcher:itest
+    image: ${INT_PROJECT:-wt-3s}-pcl-switcher:itest
     user: "1000:1000"
     entrypoint: ["python3", "/netimp/tapmon.py", "/mon/tap.log", "srt://ome:9998?mode=caller", "default/app/{stream}", "studioa", "studiob"]
     volumes:

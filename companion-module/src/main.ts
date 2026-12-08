@@ -5,8 +5,8 @@ import { UpdateActions, type ActionsSchema } from './actions.js'
 import { UpdateFeedbacks, type FeedbacksSchema } from './feedbacks.js'
 import { UpdatePresets } from './presets.js'
 import {
-	C2CClient,
-	C2CError,
+	PclClient,
+	PclError,
 	isNotFound,
 	isNotImplemented,
 	loadSchedules,
@@ -41,7 +41,7 @@ export type ModuleSchema = {
 
 export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 	#secrets: ModuleSecrets = { apiKey: '' }
-	#client: C2CClient | null = null
+	#client: PclClient | null = null
 	#timer: NodeJS.Timeout | null = null
 	#polling = false
 	#status: ConsoleStatus | null = null
@@ -80,7 +80,7 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 			this.updateStatus(InstanceStatus.BadConfig, 'Set the console host and API key')
 			return
 		}
-		this.#client = new C2CClient({ host: config.host, port: config.port || 3020, apiKey: this.#secrets.apiKey })
+		this.#client = new PclClient({ host: config.host, port: config.port || 3020, apiKey: this.#secrets.apiKey })
 		this.updateStatus(InstanceStatus.Connecting)
 		await this.poll()
 		this.#timer = setInterval(() => void this.poll(), Math.max(250, config.pollMs || 1000))
@@ -99,8 +99,8 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 	schedules = (): Record<string, PipelineSchedule | null> => this.#schedules
 	schedule = (name: string): PipelineSchedule | null => this.#schedules[name] ?? null
 
-	client(): C2CClient {
-		if (!this.#client) throw new C2CError('module not configured', 0)
+	client(): PclClient {
+		if (!this.#client) throw new PclError('module not configured', 0)
 		return this.#client
 	}
 
@@ -123,7 +123,7 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 
 	reportAll(results: AllResult[]): void {
 		const failed = results.filter((r) => !r.ok)
-		if (failed.length) throw new C2CError(failed.map((r) => `${r.input}: ${r.error}`).join('; '), 409)
+		if (failed.length) throw new PclError(failed.map((r) => `${r.input}: ${r.error}`).join('; '), 409)
 	}
 
 	async poll(): Promise<void> {
@@ -163,7 +163,7 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 			this.setVariableValues({ ...variableValues(status), ...pipelineValuesAll(pipelines, this.#schedules) })
 		} catch (err) {
 			if (this.#connected || this.#status === null) {
-				const e = err as C2CError
+				const e = err as PclError
 				this.updateStatus(
 					e.status === 401 ? InstanceStatus.AuthenticationFailure : InstanceStatus.ConnectionFailure,
 					e.message,

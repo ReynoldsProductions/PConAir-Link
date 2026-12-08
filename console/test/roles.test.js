@@ -10,7 +10,7 @@ const pipeline = () => ({
   name: 'main', mode: 'passthrough', sources: { primary: 'input:cam1' },
   outputs: { primary: { protocol: 'rtmps', url: 'rtmps://a.rtmps.youtube.com:443/live2', streamKey: KEY, enabled: false }, secondary: { protocol: 'srt-caller', url: 'srt://x.example.com:9000', srt: { passphrase: PW2 } } },
 });
-const as = (auth) => ({ Authorization: auth, 'X-C2C-Request': '1', 'Content-Type': 'application/json' });
+const as = (auth) => ({ Authorization: auth, 'X-PCL-Request': '1', 'Content-Type': 'application/json' });
 const basic = (u, p) => `Basic ${Buffer.from(`${u}:${p}`).toString('base64')}`;
 const json = async (resP) => { const r = await resP; const text = await r.text(); return { status: r.status, text, body: text.startsWith('{') ? JSON.parse(text) : null }; };
 

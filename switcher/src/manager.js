@@ -1,4 +1,4 @@
-// Switcher manager: reads pipelines.json (read-only, polled by mtime like c2c-egress), runs one runner
+// Switcher manager: reads pipelines.json (read-only, polled by mtime like pcl-egress), runs one runner
 // (failover state machine + engine) per enabled encode pipeline that passes admission control, reconciles on
 // change, and answers status / commands. A bad or missing file never stops a running program.
 // Edits to a running pipeline (lane 3B): when only sources, roles or live engine settings changed (restartSig

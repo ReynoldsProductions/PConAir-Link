@@ -70,15 +70,15 @@ Companion or API."
 
 ### 3. The relay needs to run where the console/OME don't
 
-Today's `deploy/docker-compose.yml` co-locates `ovenmediaengine`, `c2c-console`, and
-`c2c-relay` as one stack, assuming they share a Docker network and a bind-mounted
-`data/inputs.json`. On the DMZ host, only **`c2c-relay`** moves — the console (recording
+Today's `deploy/docker-compose.yml` co-locates `ovenmediaengine`, `pcl-console`, and
+`pcl-relay` as one stack, assuming they share a Docker network and a bind-mounted
+`data/inputs.json`. On the DMZ host, only **`pcl-relay`** moves — the console (recording
 control, passphrases, Companion API) and OvenMediaEngine (recording, storage) stay on the
 internal host, same place they are today, reachable over Tailscale/LAN only, never from the
 DMZ box and never through any public hostname.
 
 Needed:
-- A standalone `docker-compose.yml` (or a `deploy/dmz/` variant) running only `c2c-relay`,
+- A standalone `docker-compose.yml` (or a `deploy/dmz/` variant) running only `pcl-relay`,
   pointed at the internal host's real LAN address via `OME_SRT_HOST` (already an env var —
   no code change) instead of today's Docker-network hostname `ovenmediaengine`.
 - **Config sync.** `createManager`'s `readInputs` is already an injected function (see

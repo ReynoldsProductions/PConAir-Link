@@ -9,9 +9,9 @@
 #
 # Networks (docs/SECURITY.md): `default` is internal (no route out). `edge` carries published ports but has
 # NAT disabled, so a container on it cannot open outbound connections either. `egress-out` is the only
-# network with internet access and only c2c-egress is on it.
+# network with internet access and only pcl-egress is on it.
 
-name: srt-recorder
+name: pconair-link
 
 services:
   ovenmediaengine:
@@ -25,23 +25,23 @@ services:
       - ${RECORDINGS_DIR:?set RECORDINGS_DIR in .env}:/recordings
     restart: unless-stopped
 
-  c2c-console:
+  pcl-console:
     build: ../console
-    image: c2c-console:0.3.0
-    container_name: c2c-console
-    # Deleting needs write access to folders OME creates as root: set C2C_CONSOLE_USER=0:0 together with the two settings above.
-    user: ${C2C_CONSOLE_USER:-node}
+    image: pcl-console:0.3.0
+    container_name: pcl-console
+    # Deleting needs write access to folders OME creates as root: set PCL_CONSOLE_USER=0:0 together with the two settings above.
+    user: ${PCL_CONSOLE_USER:-node}
     ports:
       - "${CONSOLE_BIND:-0.0.0.0}:${CONSOLE_PORT:-3020}:3020"
     networks:
       - default
       - edge
     environment:
-      - CONSOLE_PASSWORD=${C2C_CONSOLE_PASSWORD:?set C2C_CONSOLE_PASSWORD in .env}
-      - API_KEY=${C2C_API_KEY:-}
+      - CONSOLE_PASSWORD=${PCL_CONSOLE_PASSWORD:?set PCL_CONSOLE_PASSWORD in .env}
+      - API_KEY=${PCL_API_KEY:-}
       # Read-only credential for a relay on another host (DMZ). Unset = sync endpoint closed.
-      - SYNC_TOKEN=${C2C_SYNC_TOKEN:-}
-      - SYNC_ALLOWED_IPS=${C2C_SYNC_ALLOWED_IPS:-}
+      - SYNC_TOKEN=${PCL_SYNC_TOKEN:-}
+      - SYNC_ALLOWED_IPS=${PCL_SYNC_ALLOWED_IPS:-}
       - OME_API_URL=http://ovenmediaengine:8081
       - OME_ACCESS_TOKEN=${OME_API_TOKEN}
       - OME_PREVIEW_URL=http://ovenmediaengine:3333
@@ -52,26 +52,26 @@ services:
       # Restream egress: SRT-listener output ports (must not overlap RELAY_PORT_MIN..MAX) and its status endpoint.
       - EGRESS_PORT_MIN=${EGRESS_PORT_MIN:-9100}
       - EGRESS_PORT_MAX=${EGRESS_PORT_MAX:-9115}
-      - EGRESS_STATUS_URL=${EGRESS_STATUS_URL:-http://c2c-egress:8091}
-      # c2c-switcher internal API (Phase 2): status, capabilities and cut/swap/lock commands.
-      - SWITCHER_STATUS_URL=${SWITCHER_STATUS_URL:-http://c2c-switcher:8092}
+      - EGRESS_STATUS_URL=${EGRESS_STATUS_URL:-http://pcl-egress:8091}
+      # pcl-switcher internal API (Phase 2): status, capabilities and cut/swap/lock commands.
+      - SWITCHER_STATUS_URL=${SWITCHER_STATUS_URL:-http://pcl-switcher:8092}
       - RELAY_PORT_MIN=${RELAY_PORT_MIN:-8897}
       - RELAY_PORT_MAX=${RELAY_PORT_MAX:-8996}
-      - RELAY_STATUS_URL=http://c2c-relay:8090
+      - RELAY_STATUS_URL=http://pcl-relay:8090
       - PUBLIC_HOST=${PUBLIC_HOST:-}
       - RECORDINGS_SHARE=${RECORDINGS_SHARE:-}
-      - TRUST_PROXY=${C2C_TRUST_PROXY:-}
+      - TRUST_PROXY=${PCL_TRUST_PROXY:-}
       # Only these peers (IPs, CIDRs or host names) may set X-Forwarded-For/-Proto; direct clients are never trusted.
-      - C2C_TRUSTED_PROXIES=${C2C_TRUSTED_PROXIES:-c2c-proxy}
+      - PCL_TRUSTED_PROXIES=${PCL_TRUSTED_PROXIES:-pcl-proxy}
       # Optional: encrypt stream keys/passphrases inside pipelines.json (openssl rand -base64 32). Console AND egress need it.
-      - C2C_SECRETS_KEY=${C2C_SECRETS_KEY:-}
+      - PCL_SECRETS_KEY=${PCL_SECRETS_KEY:-}
       # One-off lost-password recovery: see docs/SECURITY.md (Migration).
-      - RESET_ADMIN=${C2C_RESET_ADMIN:-}
+      - RESET_ADMIN=${PCL_RESET_ADMIN:-}
       - RECORDINGS_DIR=/recordings
-      # Delete-to-trash for recordings (admin). Off by default; needs C2C_RECORDINGS_MOUNT=rw and a user that can write
+      # Delete-to-trash for recordings (admin). Off by default; needs PCL_RECORDINGS_MOUNT=rw and a user that can write
       # OME's (root-owned) folders, see docs/OPERATIONS.md "Deleting recordings".
-      - RECORDINGS_DELETE_ENABLED=${C2C_RECORDINGS_DELETE:-}
-      - TRASH_RETENTION_DAYS=${C2C_TRASH_RETENTION_DAYS:-30}
+      - RECORDINGS_DELETE_ENABLED=${PCL_RECORDINGS_DELETE:-}
+      - TRASH_RETENTION_DAYS=${PCL_TRASH_RETENTION_DAYS:-30}
       - MEDIA_DIR=/media
       # Live thumbnails (GET /api/thumbs/...): ffmpeg grabbers start on request and stop after the idle time.
       - THUMBS_MAX=${THUMBS_MAX:-16}
@@ -79,44 +79,44 @@ services:
       - THUMBS_SOURCE_URL_TEMPLATE=${THUMBS_SOURCE_URL_TEMPLATE:-srt://ovenmediaengine:9998?streamid=default/app/{stream}}
       - TZ=${TZ:-UTC}
     volumes:
-      - ${RECORDINGS_DIR}:/recordings:${C2C_RECORDINGS_MOUNT:-ro}
-      - ${C2C_DATA_DIR:-./data}:/data
+      - ${RECORDINGS_DIR}:/recordings:${PCL_RECORDINGS_MOUNT:-ro}
+      - ${PCL_DATA_DIR:-./data}:/data
       # Placeholder images uploaded in the UI (rw here; the switcher mounts the same path read-only).
       # Must be writable by uid 1000 (the container's node user).
-      - ${C2C_MEDIA_DIR:-./data/media}:/media
+      - ${PCL_MEDIA_DIR:-./data/media}:/media
     depends_on:
       - ovenmediaengine
     restart: unless-stopped
 
   # TLS reverse proxy for the console (docs/SECURITY.md). Self-signed certificate on first start; to use a real one,
-  # put tls.crt (full chain) and tls.key in ${C2C_CERT_DIR}. Set C2C_TRUST_PROXY=1 so the console trusts its
+  # put tls.crt (full chain) and tls.key in ${PCL_CERT_DIR}. Set PCL_TRUST_PROXY=1 so the console trusts its
   # X-Forwarded-* headers (client address for lockouts/audit, https for HSTS).
-  c2c-proxy:
+  pcl-proxy:
     build: ./proxy
-    image: c2c-proxy:0.1.0
-    container_name: c2c-proxy
+    image: pcl-proxy:0.1.0
+    container_name: pcl-proxy
     ports:
       - "${PROXY_HTTPS_PORT:-8443}:8443"
       - "${PROXY_HTTP_PORT:-8080}:8080"
     environment:
       - PROXY_PUBLIC_HTTPS_PORT=${PROXY_HTTPS_PORT:-8443}
-      - PROXY_CERT_CN=${PROXY_CERT_CN:-c2c-console}
+      - PROXY_CERT_CN=${PROXY_CERT_CN:-pcl-console}
       - PROXY_CERT_SAN=${PROXY_CERT_SAN:-DNS:localhost,IP:127.0.0.1}
     volumes:
-      - ${C2C_CERT_DIR:-./data/certs}:/certs
+      - ${PCL_CERT_DIR:-./data/certs}:/certs
     networks:
       - default
       - edge
     depends_on:
-      - c2c-console
+      - pcl-console
     restart: unless-stopped
 
-  c2c-relay:
+  pcl-relay:
     build:
       context: ../console
       dockerfile: Dockerfile.relay
-    image: c2c-relay:0.3.0
-    container_name: c2c-relay
+    image: pcl-relay:0.3.0
+    container_name: pcl-relay
     ports:
       # Must match RELAY_PORT_MIN..RELAY_PORT_MAX (one UDP port per input).
       - "${RELAY_PORT_MIN:-8897}-${RELAY_PORT_MAX:-8996}:${RELAY_PORT_MIN:-8897}-${RELAY_PORT_MAX:-8996}/udp"
@@ -131,35 +131,35 @@ services:
       - OME_SRT_PORT=9999
       - OME_SRT_PASSPHRASE=${OME_SRT_PASSPHRASE:?set OME_SRT_PASSPHRASE in .env}
     volumes:
-      - ${C2C_DATA_DIR:-./data}:/data:ro
+      - ${PCL_DATA_DIR:-./data}:/data:ro
     depends_on:
       - ovenmediaengine
-      - c2c-console
+      - pcl-console
     restart: unless-stopped
 
-  # c2c-egress: one ffmpeg stream-copy per enabled output slot, reading program streams from OME and
+  # pcl-egress: one ffmpeg stream-copy per enabled output slot, reading program streams from OME and
   # pushing to YouTube/Facebook/etc. It is the ONLY service that needs outbound internet, so it gets its
   # own network (egress-out) as well as the default one (to reach OME and be polled by the console).
   # The default network is internal, so egress-out is the single route to the internet.
-  c2c-egress:
+  pcl-egress:
     build:
       context: ../console
       dockerfile: Dockerfile.egress
-    image: c2c-egress:0.1.0
-    container_name: c2c-egress
+    image: pcl-egress:0.1.0
+    container_name: pcl-egress
     ports:
       # SRT listener outputs (a remote decoder pulls from us). Must match EGRESS_PORT_MIN..MAX.
       - "${EGRESS_PORT_MIN:-9100}-${EGRESS_PORT_MAX:-9115}:${EGRESS_PORT_MIN:-9100}-${EGRESS_PORT_MAX:-9115}/udp"
     environment:
       - PIPELINES_FILE=/data/pipelines.json
-      - C2C_SECRETS_KEY=${C2C_SECRETS_KEY:-}
+      - PCL_SECRETS_KEY=${PCL_SECRETS_KEY:-}
       - EGRESS_PORT_MIN=${EGRESS_PORT_MIN:-9100}
       - EGRESS_PORT_MAX=${EGRESS_PORT_MAX:-9115}
       # Where each slot's source is read. {stream} = OME stream name. Default is OME's SRT publisher (:9998,
       # internal network only; spike 0.1). Fallback: http://ovenmediaengine:3333/app/{stream}/llhls.m3u8
       - EGRESS_SOURCE_URL_TEMPLATE=${EGRESS_SOURCE_URL_TEMPLATE:-srt://ovenmediaengine:9998?streamid=default/app/{stream}}
     volumes:
-      - ${C2C_DATA_DIR:-./data}:/data:ro
+      - ${PCL_DATA_DIR:-./data}:/data:ro
     networks:
       - default
       - egress-out
@@ -167,16 +167,16 @@ services:
       - ovenmediaengine
     restart: unless-stopped
 
-  # c2c-switcher (Phase 2): one GStreamer engine per enabled *encode* pipeline. Reads its sources from OME's
+  # pcl-switcher (Phase 2): one GStreamer engine per enabled *encode* pipeline. Reads its sources from OME's
   # SRT tap (:9998, internal), switches/fails over, encodes on the GPU (NVENC) and publishes the program back
-  # into OME as pgm-<name> (provider :9999 with the backhaul passphrase), where c2c-egress and program
+  # into OME as pgm-<name> (provider :9999 with the backhaul passphrase), where pcl-egress and program
   # recording pick it up. API on :8092 is internal only (the console polls it; no host port).
-  c2c-switcher:
+  pcl-switcher:
     build:
       context: ..
       dockerfile: switcher/Dockerfile
-    image: c2c-switcher:0.2.0
-    container_name: c2c-switcher
+    image: pcl-switcher:0.2.0
+    container_name: pcl-switcher
     environment:
       - PIPELINES_FILE=/data/pipelines.json
       - MEDIA_DIR=/media
@@ -191,8 +191,8 @@ services:
       - NVIDIA_VISIBLE_DEVICES=${SWITCHER_GPUS:-all}
       - NVIDIA_DRIVER_CAPABILITIES=compute,video,utility
     volumes:
-      - ${C2C_DATA_DIR:-./data}:/data:ro
-      - ${C2C_MEDIA_DIR:-./data/media}:/media:ro
+      - ${PCL_DATA_DIR:-./data}:/data:ro
+      - ${PCL_MEDIA_DIR:-./data/media}:/media:ro
       # Runtime failover state (on-air source, lock, roles) so a restart comes back without a cut.
       - ${SWITCHER_STATE_DIR:-./data/switcher}:/state
     deploy:
@@ -216,6 +216,6 @@ networks:
     driver: bridge
     driver_opts:
       com.docker.network.bridge.enable_ip_masquerade: "false"
-  # The only network with outbound internet. Only c2c-egress joins it.
+  # The only network with outbound internet. Only pcl-egress joins it.
   egress-out:
     driver: bridge

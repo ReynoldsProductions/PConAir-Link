@@ -50,9 +50,9 @@ test('schedule routes: GET, PUT, DELETE, run and abort reach the manager with th
     assert.deepEqual(calls.pop(), ['put', 'main', 'c1', { id: 'c1' }]);
     assert.equal((await send(`${url}/c1`, 'DELETE')).status, 200);
     assert.deepEqual(calls.pop(), ['remove', 'main', 'c1']);
-    assert.equal((await send(`${url}/c1/run`, 'POST', {}, { 'x-c2c-actor': 'tom@example' })).status, 200);
+    assert.equal((await send(`${url}/c1/run`, 'POST', {}, { 'x-pcl-actor': 'tom@example' })).status, 200);
     assert.deepEqual(calls.pop(), ['run', 'main', 'c1', 'tom@example']);
-    assert.equal((await send(`${url}/abort`, 'POST', {}, { 'x-c2c-actor': 'bad<name>' })).status, 200);
+    assert.equal((await send(`${url}/abort`, 'POST', {}, { 'x-pcl-actor': 'bad<name>' })).status, 200);
     assert.deepEqual(calls.pop(), ['abort', 'main', 'bad_name_']);
     assert.equal((await send(`${url}/abort`, 'POST')).status, 200);
     assert.deepEqual(calls.pop(), ['abort', 'main', 'operator']);

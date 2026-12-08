@@ -1,4 +1,4 @@
-# c2c-relay — SRT relay manager (one ffmpeg listener per input). Shares code with c2c-console.
+# pcl-relay — SRT relay manager (one ffmpeg listener per input). Shares code with pcl-console.
 #
 # Base: linuxserver/ffmpeg 9.0.2 (libsrt 1.5.7). NOT Alpine: Alpine's libsrt 1.5.3 fails the
 # Sony FX2's SRT handshake ("Error opening input: I/O error"), verified 2026-11-24.

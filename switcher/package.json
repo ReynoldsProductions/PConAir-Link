@@ -1,5 +1,5 @@
 {
-  "name": "c2c-switcher",
+  "name": "pcl-switcher",
   "version": "0.2.0",
   "description": "PConAir Link switcher: Node controller (failover state machine, admission control, API on :8092) driving one GStreamer engine per encode pipeline",
   "private": true,
