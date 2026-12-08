@@ -1,6 +1,6 @@
-# C2C Console
+# PConAir Link
 
-Controls the Camera2Cloud SRT recording console (OvenMediaEngine behind an SRT relay).
+Controls the PConAir Link console: SRT recording, program pipelines and scheduled playout (OvenMediaEngine behind an SRT relay).
 
 ## Setup
 

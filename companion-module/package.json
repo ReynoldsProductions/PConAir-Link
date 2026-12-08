@@ -47,5 +47,5 @@
 		]
 	},
 	"packageManager": "yarn@4.18.1",
-	"description": "Bitfocus Companion module for the Camera2Cloud (C2C) SRT recording console"
+	"description": "Bitfocus Companion module for the PConAir Link console (SRT recording, pipelines, scheduled playout)"
 }
