@@ -205,7 +205,7 @@ test('loop upload rejections: codec, size cap while streaming, duration, bad med
     await assert.rejects(up({ duration: '0.2' }), { status: 422, message: /at least/ });
     await assert.rejects(up({}, mp4(5000), { maxLoopBytes: 1000 }), { status: 413 });
     await assert.rejects(createMediaStore({ dir, spawn: fakeSpawn(), maxLoopBytes: 10, log: quiet }).upload(chunks(mp4()), 'x', 999), { status: 413 });
-    await assert.rejects(up({}, mp4(), { spawn: () => { const c = new EventEmitter(); c.stdout = new EventEmitter(); setImmediate(() => c.emit('close', 1)); return c; } }), { status: 422, message: /valid MP4/ });
+    await assert.rejects(up({}, mp4(), { spawn: () => { const c = new EventEmitter(); c.stdout = new EventEmitter(); setImmediate(() => c.emit('close', 1)); return c; } }), { status: 422, message: /valid video/ });
     await assert.rejects(up({}, mp4(), { spawn: () => { const c = new EventEmitter(); c.stdout = new EventEmitter(); setImmediate(() => { c.stdout.emit('data', 'nope'); c.emit('close', 0); }); return c; } }), { status: 422 });
     await assert.rejects(up({}, Buffer.from('MZ-not-a-video-file')), { status: 415 });
     assert.deepEqual(await left(), []);

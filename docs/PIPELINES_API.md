@@ -152,7 +152,7 @@ is server-generated (`<12 hex>-<stem>.png|jpg|mp4`).
 | Method | Path | Result |
 |---|---|---|
 | GET | `/api/media` | `{ media: [Entry], defaultSlate }`, newest first |
-| POST | `/api/media?name=<file name>` | raw body. Still: `201 Entry`. MP4/MOV loop: `202 Entry` with `state: "conforming"` |
+| POST | `/api/media?name=<file name>` | raw body. Still: `201 Entry`. MP4/MOV/MKV/TS loop: `202 Entry` with `state: "conforming"` |
 | GET | `/api/media/:name/thumb` | JPEG preview (loops: a poster frame, available from the moment of upload) |
 | DELETE | `/api/media/:name` | 409 (lists pipelines) if a pipeline uses it; deleting a conforming loop cancels the job |
 
@@ -163,7 +163,7 @@ loops add `fps`, `duration` (seconds), `progress` (0-100) and `error` (string wh
 
 **Loops:** MP4 or MOV, checked with `ffprobe`: a video stream in H.264, HEVC or ProRes, at most 4096x2160,
 1 s to `MEDIA_MAX_LOOP_SECONDS` (3600) long, a readable frame rate; audio is optional. The size cap
-`MEDIA_MAX_LOOP_BYTES` (default 2 GiB) is enforced while streaming. Failures: 413 (size), 415 (not an image/MP4/MOV),
+`MEDIA_MAX_LOOP_BYTES` (default 2 GiB) is enforced while streaming. Failures: 413 (size), 415 (not an image/MP4/MOV/MKV/TS),
 422 (probe says no, with the reason).
 
 **Conform at upload.** Every loop is transcoded once, in a background job, to what the switcher plays best:

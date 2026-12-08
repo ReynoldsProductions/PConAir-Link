@@ -1,4 +1,4 @@
-// Loop clips (MP4/MOV) for the media library: ffprobe validation and the "conform at upload" transcode.
+// Loop clips (MP4/MOV/MKV/TS) for the media library: ffprobe validation and the "conform at upload" transcode.
 // Everything here is pure or takes an injectable `spawn`, so it is testable without ffmpeg.
 //
 // Conformed format (the mezzanine the switcher engine plays): H.264 High, yuv420p, closed GOP of 2 s,
@@ -9,6 +9,8 @@
 import { spawn as nodeSpawn } from 'node:child_process';
 
 export const LOOP_CODECS = Object.freeze(['h264', 'hevc', 'prores']);
+// ffprobe format_name members accepted as sources: MP4/MOV, Matroska/WebM (MKV), MPEG-TS (our recordings).
+export const LOOP_CONTAINERS = Object.freeze(['mov', 'mp4', 'matroska', 'mpegts']);
 export const MIN_SECONDS = 1;
 export const DEFAULT_MAX_SECONDS = 3600;
 export const DEFAULT_MAX_LOOP_BYTES = 2 * 1024 * 1024 * 1024;
@@ -37,7 +39,7 @@ const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : null; 
 export function checkLoopProbe(json, { maxWidth, maxHeight, maxSeconds = DEFAULT_MAX_SECONDS } = {}) {
   const bad = (error) => ({ ok: false, error });
   const formats = String(json?.format?.format_name ?? '').split(',');
-  if (!formats.includes('mov') && !formats.includes('mp4')) return bad('not an MP4/MOV file');
+  if (!LOOP_CONTAINERS.some((f) => formats.includes(f))) return bad('not an MP4, MOV, MKV or TS file');
   const streams = Array.isArray(json?.streams) ? json.streams : [];
   const video = streams.find((s) => s?.codec_type === 'video' && !s?.disposition?.attached_pic);
   if (!video) return bad('no video stream');
