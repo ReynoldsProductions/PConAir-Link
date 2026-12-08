@@ -6,6 +6,7 @@
   <title>C2C Console</title>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="master-control.css">
+  <link rel="stylesheet" href="schedule.css">
 </head>
 <body>
   <header>
@@ -141,6 +142,20 @@
     <p class="mc-error card-error" role="alert" hidden></p>
     <ul class="mc-tiles" aria-label="Sources"></ul>
     <p class="muted small">Keys: 1&ndash;9 preview source, Space/Enter TAKE, Esc clear preview. Double-click a source to cut to it.</p>
+    <section id="mc-schedule" class="sch" aria-labelledby="sch-title" hidden>
+      <div class="section-head">
+        <h2 id="sch-title">Schedule</h2>
+        <button type="button" class="sch-new">+ New cue</button>
+        <button type="button" class="sch-abort danger" disabled>Abort running cue</button>
+      </div>
+      <p class="sch-running" role="status" hidden><strong class="sch-running-text"></strong> <span class="sch-left"></span></p>
+      <p class="sch-error form-error" role="alert" hidden></p>
+      <p class="sch-note muted small" role="status"></p>
+      <div class="sch-track" role="img" aria-label="Upcoming cues on a timeline" hidden></div>
+      <ul class="sch-alerts" aria-label="Schedule alerts" hidden></ul>
+      <ul class="sch-list" aria-label="Cues"></ul>
+      <p class="sch-empty muted">No cues yet. Add a break to cut to a clip at a set time, or a playlist to play clips one after another.</p>
+    </section>
     <div class="mc-lower">
       <section><h2>Outputs</h2><ul class="mc-slots"></ul></section>
       <section><h2>Event log</h2><ol class="mc-events" aria-live="polite"></ol></section>
@@ -364,6 +379,81 @@
         <div class="dialog-btns">
           <button type="button" id="pd-cancel" class="secondary">Cancel</button>
           <button type="submit" id="pd-save">Save</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="schedule-drawer" class="drawer" aria-labelledby="sf-title">
+    <form id="schedule-form" autocomplete="off" novalidate>
+      <div class="drawer-head">
+        <h3 id="sf-title">New cue</h3>
+        <button type="button" class="sf-close secondary small-btn" aria-label="Close cue editor">✕</button>
+      </div>
+      <div class="drawer-body">
+        <fieldset>
+          <legend>Cue</legend>
+          <label>Name <input name="label" maxlength="120" placeholder="Mid-roll ad" required></label>
+          <div class="row2">
+            <label>Kind
+              <select name="kind"><option value="break">Break (clips, then back)</option><option value="playlist">Playlist (clips in order)</option><option value="cut">Timed cut (one source)</option></select>
+            </label>
+            <label class="check"><input type="checkbox" name="enabled"> Enabled</label>
+          </div>
+          <p class="muted small sf-kind-note"></p>
+        </fieldset>
+        <fieldset>
+          <legend>When</legend>
+          <label>Start
+            <select name="triggerType"><option value="at">At a date and time</option><option value="offset">After a playlist starts</option><option value="manual">Manual only (Run now)</option></select>
+          </label>
+          <div data-show-trigger="at" class="sf-group">
+            <div class="row2">
+              <label>Date and time <input type="datetime-local" step="1" name="at"></label>
+              <label>Time zone <input name="tz" list="schedule-zones" spellcheck="false"></label>
+            </div>
+            <datalist id="schedule-zones"></datalist>
+            <p class="muted small sf-zone-note"></p>
+          </div>
+          <div data-show-trigger="offset" class="sf-group" hidden>
+            <div class="row2">
+              <label>Playlist <select name="after"></select></label>
+              <label>Offset (seconds or m:ss) <input name="offset" inputmode="decimal" placeholder="600"></label>
+            </div>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Items</legend>
+          <ol class="sf-items" aria-label="Items in play order"></ol>
+          <p class="muted small sf-items-empty">Nothing added yet. Pick clips below.</p>
+          <p class="muted small sf-total" role="status"></p>
+          <p class="extras-head">Media library <span class="muted small">(ready clips; upload on the <a href="#media">Media</a> tab)</span></p>
+          <ul class="sf-picker" aria-label="Media library"></ul>
+          <p class="muted small sf-picker-empty" hidden>No ready clips in the library.</p>
+          <div class="sf-builtins" aria-label="Built-in sources"></div>
+        </fieldset>
+        <fieldset>
+          <legend>When it ends</legend>
+          <label>Then
+            <select name="endMode"><option value="return">Return to what was on air</option><option value="loop">Loop the items</option><option value="hold">Hold the last frame</option><option value="source">Go to a source</option></select>
+          </label>
+          <label data-show-end hidden>Source <select name="endSource"></select></label>
+          <label>Stop after (seconds or m:ss, optional) <input name="endAfter" inputmode="decimal" placeholder="no limit"></label>
+        </fieldset>
+        <fieldset>
+          <legend>Safety</legend>
+          <label>Skip if late by more than (seconds) <input name="lateSkip" inputmode="decimal"></label>
+          <label class="check"><input type="checkbox" name="catchUp"> Catch up: join a playlist part-way if it is still running</label>
+          <label>If the primary fails while it plays
+            <select name="failover"><option value="pause">Stay on the cue until it ends</option><option value="allow">Allow failover to take over</option></select>
+          </label>
+        </fieldset>
+      </div>
+      <div class="drawer-foot">
+        <p class="sf-error form-error" role="alert" hidden></p>
+        <div class="dialog-btns">
+          <button type="button" class="sf-cancel secondary">Cancel</button>
+          <button type="submit" class="sf-save">Save cue</button>
         </div>
       </div>
     </form>
