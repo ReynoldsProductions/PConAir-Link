@@ -87,7 +87,9 @@ export function buildConformArgs(info, src, out, { encoder = 'software', threads
   const { width, height } = outputSize(info);
   const gop = Math.max(1, Math.round((n / d) * GOP_SECONDS));
   const vf = `fps=${n}/${d},scale=${width}:${height}:flags=bicubic,setsar=1,format=yuv420p`;
-  const args = ['-nostdin', '-hide_banner', '-v', 'error', '-nostats', '-progress', 'pipe:1', '-protocol_whitelist', 'file', '-i', src];
+  const args = ['-nostdin', '-hide_banner', '-v', 'error', '-nostats', '-progress', 'pipe:1', '-protocol_whitelist', 'file',
+    // A clip cut from a longer recording: seek before opening (fast), then -t below limits it to the clip.
+    ...(info.start > 0 ? ['-ss', info.start.toFixed(3)] : []), '-i', src];
   if (!info.hasAudio) args.push('-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo');
   args.push('-map', '0:v:0', '-map', info.hasAudio ? '0:a:0' : '1:a:0', '-map_metadata', '-1', '-map_chapters', '-1', '-sn', '-dn',
     '-vf', vf, '-fps_mode', 'cfr', ...make(gop));

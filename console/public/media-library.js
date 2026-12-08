@@ -2,6 +2,7 @@
 // Dynamic values are written with textContent / attributes only.
 
 import { createUploadQueue } from './media-upload.js';
+import { createReplayImporter } from './media-replay.js';
 import { displayName, mediaDetail, anyConforming } from './media-model.js';
 
 const POLL_MS = 5000;
@@ -17,6 +18,7 @@ export function createMediaLibrary({ api, showBanner }) {
   let visible = false;
   const isAdmin = () => document.body.dataset.role === 'admin';
 
+  createReplayImporter({ api, onImported: () => refresh() });
   const queue = createUploadQueue({ list: $('#upload-list'), onDone: () => refresh() });
 
   function el(tag, cls, text) {

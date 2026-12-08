@@ -56,7 +56,7 @@ const seed = config.seedInputs.map((i) => ({ ...i, passphrase: config.seedPassph
 const inputs = createInputsStore(config.inputsFile, { portMin: config.relayPortMin, portMax: config.relayPortMax, seed });
 await inputs.load();
 
-const media = createMediaStore({ dir: config.mediaDir, ffprobe: config.ffprobeBin, ffmpeg: config.ffmpegBin,
+const media = createMediaStore({ dir: config.mediaDir, recordingsDir: config.recordingsDir, ffprobe: config.ffprobeBin, ffmpeg: config.ffmpegBin,
   maxLoopBytes: config.mediaMaxLoopBytes, maxLoopSeconds: config.mediaMaxLoopSeconds, conformEncoder: config.mediaConformEncoder, conformThreads: config.mediaConformThreads, log: console });
 try {
   console.info(`[media] ${await media.load()} file(s) in ${config.mediaDir}`);

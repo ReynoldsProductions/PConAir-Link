@@ -3,13 +3,14 @@
 // bytes (never the client's name or Content-Type), the size cap is enforced while streaming, and
 // ffprobe confirms the file really is a PNG/JPEG within the dimension cap before it is renamed in.
 
-import { open, mkdir, readdir, rename, rm, stat, chmod, readFile, writeFile } from 'node:fs/promises';
+import { open, mkdir, readdir, rename, rm, stat, chmod, readFile, writeFile, symlink } from 'node:fs/promises';
 import { spawn as nodeSpawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HttpError } from './recording.js';
-import { PROBE_ARGS, checkLoopProbe, runConform, DEFAULT_MAX_LOOP_BYTES, DEFAULT_MAX_SECONDS } from './media-loops.js';
+import { listRecordingFiles, resolveRecording } from './media-recordings.js';
+import { PROBE_ARGS, MIN_SECONDS, checkLoopProbe, runConform, DEFAULT_MAX_LOOP_BYTES, DEFAULT_MAX_SECONDS } from './media-loops.js';
 
 export const MAX_BYTES = 10 * 1024 * 1024;
 export const MAX_WIDTH = 4096;
@@ -72,7 +73,7 @@ const TYPE_ERROR = 'only PNG, JPEG, MP4, MOV, MKV and TS files are accepted';
 const noLog = { info() {}, error() {} };
 
 export function createMediaStore({
-  dir, spawn = nodeSpawn, ffprobe = 'ffprobe', ffmpeg = 'ffmpeg', maxBytes = MAX_BYTES, maxWidth = MAX_WIDTH, maxHeight = MAX_HEIGHT,
+  dir, recordingsDir = '', spawn = nodeSpawn, ffprobe = 'ffprobe', ffmpeg = 'ffmpeg', maxBytes = MAX_BYTES, maxWidth = MAX_WIDTH, maxHeight = MAX_HEIGHT,
   maxLoopBytes = DEFAULT_MAX_LOOP_BYTES, maxLoopSeconds = DEFAULT_MAX_SECONDS, conformEncoder = 'software', conformThreads = 0, nice = true,
   conformTimeoutMs, clock = () => new Date(), log = noLog,
 } = {}) {
@@ -106,11 +107,11 @@ export function createMediaStore({
   }
 
   // Loop probe: { ok, info } | { ok: false, error }.
-  async function probeLoop(file) {
+  async function probeLoop(file, maxSeconds = maxLoopSeconds) {
     const { code, stdout } = await run(spawn, ffprobe, PROBE_ARGS(file), 30_000);
     if (code !== 0) return { ok: false, error: 'not a valid video file' };
     try {
-      return checkLoopProbe(JSON.parse(stdout), { maxWidth, maxHeight, maxSeconds: maxLoopSeconds });
+      return checkLoopProbe(JSON.parse(stdout), { maxWidth, maxHeight, maxSeconds });
     } catch {
       return { ok: false, error: 'not a valid video file' };
     }
@@ -312,6 +313,64 @@ export function createMediaStore({
     return index.get(name);
   }
 
+  // ---- clips cut from server-side recordings (replay workflow): no upload, the source stays where it is ----
+  const needRecordings = () => {
+    if (!recordingsDir) throw new HttpError(503, 'recordings are not available');
+    return recordingsDir;
+  };
+  const recordingFiles = async () => listRecordingFiles(needRecordings());
+
+  async function recordingInfo(path) {
+    const real = await resolveRecording(needRecordings(), path);
+    const res = await probeLoop(real, Number.POSITIVE_INFINITY);
+    if (!res.ok) throw new HttpError(422, res.error);
+    return { path, ...loopFields(res.info), hasAudio: res.info.hasAudio, size: (await stat(real)).size };
+  }
+
+  // One JPEG frame at `t` seconds, for choosing in/out points. { type, body }.
+  async function recordingFrame(path, t) {
+    const real = await resolveRecording(needRecordings(), path);
+    if (!Number.isFinite(t) || t < 0) throw new HttpError(400, 'invalid time');
+    await mkdir(join(dir, THUMB_DIR), { recursive: true });
+    const tmp = join(dir, THUMB_DIR, `.frame-${randomBytes(6).toString('hex')}.jpg`);
+    try {
+      const { code } = await run(spawn, ffmpeg, ['-v', 'error', '-y', '-protocol_whitelist', 'file', '-ss', t.toFixed(2), '-i', real, '-vf', 'scale=480:-2', '-frames:v', '1', '-q:v', '5', tmp], 30_000);
+      if (code !== 0) throw new HttpError(422, 'cannot read a frame at that time');
+      return { type: 'image/jpeg', body: await readFile(tmp) };
+    } finally {
+      await rm(tmp, { force: true });
+    }
+  }
+
+  async function importClip({ path, start, end, label }) {
+    if (![start, end].every((v) => Number.isFinite(v)) || start < 0 || end <= start) throw new HttpError(400, 'in/out points must be numbers with out after in');
+    const length = end - start;
+    if (length < MIN_SECONDS) throw new HttpError(422, `clip must be at least ${MIN_SECONDS} s long`);
+    if (length > maxLoopSeconds) throw new HttpError(422, `clip is ${Math.round(length)} s; maximum is ${maxLoopSeconds} s`);
+    const real = await resolveRecording(needRecordings(), path);
+    const res = await probeLoop(real, Number.POSITIVE_INFINITY);
+    if (!res.ok) throw new HttpError(422, res.error);
+    if (start >= res.info.duration) throw new HttpError(422, `in point is past the end of the recording (${res.info.duration.toFixed(1)} s)`);
+    const info = { ...res.info, start, duration: Math.min(length, res.info.duration - start) };
+    const name = `${randomBytes(6).toString('hex')}-${sanitiseName(label || path.split('/').pop())}.mp4`;
+    await mkdir(pendingDir, { recursive: true });
+    await symlink(real, srcFile(name));
+    index.set(name, Object.freeze({ name, ...loopFields(info), state: 'conforming', progress: 0, error: null, size: 0, uploadedAt: clock().toISOString() }));
+    infos.set(name, info);
+    try {
+      await writeMeta(name);
+    } catch (err) {
+      index.delete(name);
+      infos.delete(name);
+      await dropPending(name);
+      throw err;
+    }
+    await makeThumb(name, info).catch(() => null);
+    queue.push(name);
+    pump();
+    return index.get(name);
+  }
+
   const list = () => [...index.values()].sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt));
   // Names a pipeline may reference: stills and loops that are ready.
   const names = () => [...index.values()].filter((e) => e.state === 'ready').map(({ name }) => ({ name }));
@@ -340,7 +399,9 @@ export function createMediaStore({
     const isLoop = name.endsWith('.mp4');
     const input = isLoop && !has(name) ? srcFile(name) : join(dir, name);
     const duration = info?.duration ?? index.get(name)?.duration ?? 2;
-    const seek = isLoop ? ['-ss', Math.min(1, duration / 2).toFixed(2)] : [];
+    const pending = isLoop && !has(name);
+    const start = pending ? (info?.start ?? infos.get(name)?.start ?? 0) : 0;
+    const seek = isLoop ? ['-ss', (start + Math.min(1, duration / 2)).toFixed(2)] : [];
     const { code } = await run(spawn, ffmpeg, ['-v', 'error', '-y', '-protocol_whitelist', 'file', ...seek, '-i', input, '-vf', 'scale=320:-2', '-frames:v', '1', '-q:v', '5', tmp], 30_000);
     if (code === 0) {
       await rename(tmp, out);
@@ -365,5 +426,5 @@ export function createMediaStore({
     return { type: 'image/png', body: await readFile(DEFAULT_SLATE_PATH) };
   }
 
-  return Object.freeze({ load, upload, list, names, has, exists, remove, thumb, defaultSlate, idle });
+  return Object.freeze({ load, upload, recordingFiles, recordingInfo, recordingFrame, importClip, list, names, has, exists, remove, thumb, defaultSlate, idle });
 }

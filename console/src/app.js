@@ -287,7 +287,7 @@ export function createApp({ config, recording, inputs, state, listRecordings, pu
       return json(res, r.status, { success: true, data: r.data, error: null });
     }
     if (mediaRoutes?.matches(pathname)) {
-      const r = await mediaRoutes.handle({ req, url, authKind, ip });
+      const r = await mediaRoutes.handle({ req, url, authKind, ip, readJson });
       if (r.raw) return send(res, r.raw.status, r.raw.body, { 'Content-Type': r.raw.type, ...r.raw.headers });
       return json(res, r.status, { success: true, data: r.data, error: null });
     }
