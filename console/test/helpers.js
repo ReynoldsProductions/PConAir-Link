@@ -38,7 +38,7 @@ export function fakeOme(ome) {
   };
 }
 
-export async function startTestApp({ clock, listRecordings = async () => [], relayStatus, throttle, log = quietLog, configExtra = {}, egressClient = { status: async () => ({ ok: true, pipelines: {}, error: null }) }, switcher, presets, media, uploadLimiter, control, userThrottle, thumbs, statics, trash } = {}) {
+export async function startTestApp({ clock, listRecordings = async () => [], relayStatus, throttle, log = quietLog, configExtra = {}, egressClient = { status: async () => ({ ok: true, pipelines: {}, error: null }) }, switcher, presets, media, uploadLimiter, schedule, control, userThrottle, thumbs, statics, trash } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'c2c-app-'));
   const publicDir = join(dir, 'public');
   const recDir = join(dir, 'rec');
@@ -65,7 +65,7 @@ export async function startTestApp({ clock, listRecordings = async () => [], rel
   const audit = createAudit({ file: join(dir, 'audit', 'audit.jsonl'), log: quietLog });
   const recording = createRecordingService({ config, ome: fakeOme(ome), state, inputs, pipelines, relayStatus, clock, log: quietLog });
   const fetchImpl = async (u) => new Response(`proxied ${u}`, { status: 200, headers: { 'content-type': 'application/vnd.apple.mpegurl' } });
-  const server = createServer(createApp({ config, trash: trash?.(recDir), recording, inputs, state, publicDir, listRecordings, fetchImpl, log, pipelines, egressClient, switcher, presets, capabilities: switcher ? () => switcher.capabilities() : undefined, media, uploadLimiter, thumbs, statics, users, audit, ...(control ? { control } : {}), ...(userThrottle ? { userThrottle } : {}), ...(throttle ? { throttle } : {}) }));
+  const server = createServer(createApp({ config, trash: trash?.(recDir), recording, inputs, state, publicDir, listRecordings, fetchImpl, log, pipelines, egressClient, switcher, presets, capabilities: switcher ? () => switcher.capabilities() : undefined, media, uploadLimiter, schedule, thumbs, statics, users, audit, ...(control ? { control } : {}), ...(userThrottle ? { userThrottle } : {}), ...(throttle ? { throttle } : {}) }));
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const get = (path, headers = { Authorization: AUTH }) => fetch(base + path, { headers });

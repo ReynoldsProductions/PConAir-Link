@@ -89,7 +89,7 @@ await trust?.start();
 const thumbSize = { width: config.thumbsWidth, height: config.thumbsHeight, quality: config.thumbsQuality };
 const thumbs = createThumbs({ template: config.thumbsSourceTemplate || DEFAULT_SOURCE_TEMPLATE, inputs, pipelines, max: config.thumbsMax, idleMs: config.thumbsIdleMs, size: thumbSize, ffmpegBin: config.ffmpegBin, log: console });
 const statics = createStaticThumbs({ ffmpegBin: config.ffmpegBin, slatePath: DEFAULT_SLATE_PATH, size: thumbSize });
-const handler = createApp({ trust, config, recording, inputs, state, publicDir, listRecordings: () => listRecordings(config.recordingsDir), pipelines, egressClient, switcher, presets: PRESETS, capabilities: () => switcher.capabilities(), media, trash, thumbs, statics, users, audit });
+const handler = createApp({ trust, config, recording, inputs, state, publicDir, listRecordings: () => listRecordings(config.recordingsDir), pipelines, egressClient, switcher, schedule: switcher.schedule, presets: PRESETS, capabilities: () => switcher.capabilities(), media, trash, thumbs, statics, users, audit });
 createFailoverWatcher({ switcher, audit }).start();
 
 if (config.trustProxy && !config.trustedProxies.length) {

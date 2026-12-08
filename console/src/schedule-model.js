@@ -11,6 +11,7 @@ export const RECUR_FREQS = Object.freeze(['daily', 'weekly']);
 export const BUILTIN_SOURCES = Object.freeze(['bars', 'black', 'slate']);
 
 export const MAX_ID = 64;
+export const RESERVED_IDS = Object.freeze(['abort']); // would collide with POST .../schedule/abort
 export const MAX_LABEL = 120;
 export const MAX_ITEMS = 50;
 export const MAX_CUES = 200;
@@ -184,6 +185,7 @@ export function validateCue(input) {
   if (typeof input.id !== 'string' || !ID_RE.test(input.id)) {
     return fail(`id must be 1 to ${MAX_ID} characters: letters, digits, "_" or "-", starting with a letter or digit`);
   }
+  if (RESERVED_IDS.includes(input.id.toLowerCase())) return fail(`id "${input.id}" is reserved`);
   if (typeof input.label !== 'string' || input.label.trim().length < 1 || input.label.length > MAX_LABEL || CTRL_RE.test(input.label)) {
     return fail(`label must be 1 to ${MAX_LABEL} characters with no control characters`);
   }
