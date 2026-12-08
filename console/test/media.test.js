@@ -394,3 +394,10 @@ test('API: an oversize upload is aborted mid-stream and the temp file removed', 
     assert.deepEqual(await files(dir), []);
   }, { maxBytes: 8192 });
 });
+
+test('sniffType accepts Matroska and MPEG-TS as video containers', () => {
+  assert.equal(sniffType(Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81])), 'mp4');
+  const ts = Buffer.alloc(376); ts[0] = 0x47; ts[188] = 0x47;
+  assert.equal(sniffType(ts), 'mp4');
+  assert.equal(sniffType(Buffer.from('GIF89a' + '.'.repeat(300))), null);
+});

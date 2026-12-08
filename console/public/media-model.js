@@ -2,7 +2,7 @@
 
 export const MAX_EXTRA_SOURCES = 8;
 export const BUILTIN_SOURCES = Object.freeze(['bars', 'black', 'slate']);
-export const ACCEPTED_NOTE = 'Accepted: PNG/JPEG up to 10 MB; MP4/MOV (H.264, HEVC or ProRes) up to 2 GiB, 1 h and 4096x2160. Clips are converted after upload.';
+export const ACCEPTED_NOTE = 'Accepted: PNG/JPEG up to 10 MB; MP4/MOV/MKV/TS (H.264, HEVC or ProRes) up to 2 GiB, 1 h and 4096x2160. Clips are converted after upload.';
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
 const PREFIX = /^[0-9a-f]{12}-/;

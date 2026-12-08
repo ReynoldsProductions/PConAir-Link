@@ -32,7 +32,7 @@ test('checkLoopProbe accepts the allowed codecs and reports info', () => {
 
 test('checkLoopProbe rejections', () => {
   const err = (json) => { const r = checkLoopProbe(json, lim); assert.equal(r.ok, false); return r.error; };
-  assert.match(err(probe({}, { format: 'matroska,webm' })), /MP4\/MOV/);
+  assert.match(err(probe({}, { format: 'avi' })), /MP4, MOV, MKV or TS/);
   assert.match(err({ format: { format_name: 'mov,mp4' }, streams: [{ codec_type: 'audio' }] }), /no video/);
   assert.match(err({ format: { format_name: 'mov,mp4' }, streams: [{ codec_type: 'video', codec_name: 'mjpeg', disposition: { attached_pic: 1 } }] }), /no video/);
   assert.match(err(probe({ codec_name: 'vp9' })), /vp9 is not supported/);
@@ -43,7 +43,7 @@ test('checkLoopProbe rejections', () => {
   assert.match(err(probe({ duration: '0.5' })), /at least 1 s/);
   assert.match(err(probe({ duration: undefined })), /at least 1 s/);
   assert.match(err(probe({ duration: '3601' })), /maximum is 3600 s/);
-  assert.match(err(null), /MP4\/MOV/);
+  assert.match(err(null), /MP4, MOV, MKV or TS/);
   assert.equal(checkLoopProbe(probe({ duration: '3600' }), lim).ok, true);
   assert.equal(checkLoopProbe(probe({ duration: '1' }), lim).ok, true);
 });
@@ -161,4 +161,12 @@ test('runConform: abort kills ffmpeg', async () => {
   const pre = new AbortController();
   pre.abort();
   assert.equal((await runConform(info, '/s', '/o', { spawn: fakeChild(), signal: pre.signal })).cancelled, true);
+});
+
+test('checkLoopProbe accepts MKV and MPEG-TS sources', async () => {
+  const { checkLoopProbe } = await import('../src/media-loops.js');
+  for (const format_name of ['matroska,webm', 'mpegts']) {
+    const r = checkLoopProbe({ format: { format_name, duration: '12' }, streams: [{ codec_type: 'video', codec_name: 'h264', width: 1920, height: 1080, avg_frame_rate: '30000/1001' }] }, { maxWidth: 4096, maxHeight: 2160 });
+    assert.equal(r.ok, true, format_name);
+  }
 });

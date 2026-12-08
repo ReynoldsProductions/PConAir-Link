@@ -24,9 +24,14 @@ const JPEG_MAGIC = Buffer.from([0xff, 0xd8, 0xff]);
 const CODEC = { png: 'png', jpg: 'mjpeg' };
 const THUMB_FALLBACK_MAX = 512 * 1024;
 
-// 'png' | 'jpg' | 'mp4' (MP4 or MOV) | null, from the leading bytes only.
+// 'png' | 'jpg' | 'mp4' (a video container: MP4/MOV, Matroska/MKV or MPEG-TS) | null, from the leading bytes only.
+// MPEG-TS is recognised by the 0x47 sync byte at offsets 0 and 188 (needs TS_HEAD bytes); ffprobe still decides.
+const TS_HEAD = 189;
+const MKV_MAGIC = Buffer.from([0x1a, 0x45, 0xdf, 0xa3]);
 export function sniffType(head) {
   if (head.length >= 8 && MP4_ATOMS.has(head.toString('latin1', 4, 8))) return 'mp4';
+  if (head.length >= 8 && (head.subarray(0, 4).equals(MKV_MAGIC))) return 'mp4';
+  if (head.length >= TS_HEAD && head[0] === 0x47 && head[188] === 0x47) return 'mp4';
   if (head.length >= PNG_MAGIC.length && head.subarray(0, PNG_MAGIC.length).equals(PNG_MAGIC)) return 'png';
   if (head.length >= JPEG_MAGIC.length && head.subarray(0, JPEG_MAGIC.length).equals(JPEG_MAGIC)) return 'jpg';
   return null;
@@ -63,7 +68,7 @@ export function run(spawn, bin, args, timeoutMs = 15_000) {
   });
 }
 
-const TYPE_ERROR = 'only PNG, JPEG, MP4 and MOV files are accepted';
+const TYPE_ERROR = 'only PNG, JPEG, MP4, MOV, MKV and TS files are accepted';
 const noLog = { info() {}, error() {} };
 
 export function createMediaStore({
@@ -103,11 +108,11 @@ export function createMediaStore({
   // Loop probe: { ok, info } | { ok: false, error }.
   async function probeLoop(file) {
     const { code, stdout } = await run(spawn, ffprobe, PROBE_ARGS(file), 30_000);
-    if (code !== 0) return { ok: false, error: 'not a valid MP4/MOV video' };
+    if (code !== 0) return { ok: false, error: 'not a valid video file' };
     try {
       return checkLoopProbe(JSON.parse(stdout), { maxWidth, maxHeight, maxSeconds: maxLoopSeconds });
     } catch {
-      return { ok: false, error: 'not a valid MP4/MOV video' };
+      return { ok: false, error: 'not a valid video file' };
     }
   }
 
@@ -252,9 +257,9 @@ export function createMediaStore({
       for await (const chunk of source) {
         size += chunk.length;
         if (!type) {
-          head = Buffer.concat([head, chunk]).subarray(0, 8);
+          head = Buffer.concat([head, chunk]).subarray(0, TS_HEAD);
           type = sniffType(head);
-          if (!type && head.length >= PNG_MAGIC.length) throw new HttpError(415, TYPE_ERROR);
+          if (!type && head.length >= PNG_MAGIC.length && (head[0] !== 0x47 || head.length >= TS_HEAD)) throw new HttpError(415, TYPE_ERROR);
         }
         const cap = !type || type === 'mp4' ? maxLoopBytes : maxBytes;
         if (size > cap) throw new HttpError(413, `file too large (max ${cap} bytes)`);
