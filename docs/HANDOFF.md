@@ -5,8 +5,8 @@ the evidence and [OPERATIONS.md](OPERATIONS.md) for how to run it.
 
 ## Where things stand
 
-- **Working end to end:** Sony FX2 → AES-128 SRT → `c2c-relay` (port per camera) → OvenMediaEngine → named
-  `.ts` recordings. Controlled from `c2c-console` (web) and the Companion module.
+- **Working end to end:** Sony FX2 → AES-128 SRT → `pcl-relay` (port per camera) → OvenMediaEngine → named
+  `.ts` recordings. Controlled from `pcl-console` (web) and the Companion module.
 - **Verified:** FX2 live recordings at 4K29.97 / 1080p59.94 with 0 decode errors. Three concurrent inputs.
   Start/stop/start-all/stop-all with auto take numbers. Passphrase rejection. Relay status. LL-HLS proxy (with curl).
   The Companion module was loaded into a real Companion **5.1.3**, and its variables tracked live console state.
@@ -17,7 +17,7 @@ the evidence and [OPERATIONS.md](OPERATIONS.md) for how to run it.
 | Component | Tech | Tests |
 |---|---|---|
 | `console/src/app.js`, `recording.js`, `inputs-config.js`, `state.js`, … | Node 24, built-ins only | `cd console && npm test` (53 tests, ~98% lines) |
-| `console/src/relay/*` (`c2c-relay`) | Node 24 + ffmpeg 9.0.2 / libsrt 1.5.7 | included above |
+| `console/src/relay/*` (`pcl-relay`) | Node 24 + ffmpeg 9.0.2 / libsrt 1.5.7 | included above |
 | `companion-module/` | TypeScript, `@companion-module/base` 2.2.2, Node 26 runtime | `yarn build && yarn test` (7) + `yarn lint` |
 
 Design decisions to keep:

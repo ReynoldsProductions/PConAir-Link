@@ -8,10 +8,10 @@ live deployment. Part of the Phase 4 security gate ([RESTREAM_PLAN.md](RESTREAM_
 | Asset | Threat | Control |
 |---|---|---|
 | Stream keys, SRT passphrases (YouTube/Facebook/camera) | Read by someone who should only run the show | Roles: only `admin` can change outputs/inputs. API responses never contain a stored key (hint only). Audit lines are redacted. |
-| Show control (start/stop, cut, take) | Unauthenticated or CSRF'd request | Per-user scrypt passwords, `X-C2C-Request` header for browser Basic auth, failed-login lockout, per-caller rate limit on control routes. |
+| Show control (start/stop, cut, take) | Unauthenticated or CSRF'd request | Per-user scrypt passwords, `X-PCL-Request` header for browser Basic auth, failed-login lockout, per-caller rate limit on control routes. |
 | Accountability | "Who cut to the placeholder?" | Audit log with the person's name; failover recorded from switcher status. |
 | Credentials on the wire | LAN sniffing | HTTPS proxy in front of the console (see HTTPS section). |
-| Lateral movement from a compromised container | Exfiltrating keys to the internet | Only `c2c-egress` has outbound internet (see Network section). |
+| Lateral movement from a compromised container | Exfiltrating keys to the internet | Only `pcl-egress` has outbound internet (see Network section). |
 | Keys on disk | Stolen disk/backup | `pipelines.json` mode 0600; optional AES-256-GCM encryption of secrets (see At rest). |
 
 Out of scope: a hostile root user on the host, and a malicious admin (admins can see key hints and replace keys by design).
@@ -21,7 +21,7 @@ Out of scope: a hostile root user on the host, and a malicious admin (admins can
 Accounts live in `users.json` (in the console data volume, mode 0600). Passwords are hashed with `crypto.scrypt`
 (N=16384, per-user random salt) and compared in constant time; unknown user names cost the same time as wrong passwords.
 Minimum 12 characters. Browsers keep using HTTP Basic, so there is no session or cookie to steal; Companion keeps using
-the Bearer `C2C_API_KEY`.
+the Bearer `PCL_API_KEY`.
 
 | Role | Can |
 |---|---|
@@ -46,15 +46,15 @@ GET    /api/me             {"user","role","kind"}
 ```
 
 The last admin cannot be deleted or demoted; nobody can change their own role or delete themselves.
-Browser requests need `X-C2C-Request: 1` on every non-GET.
+Browser requests need `X-PCL-Request: 1` on every non-GET.
 
 ### Migration of the live deploy
 
 On first start with no `users.json`, the console creates one `admin` named `CONSOLE_USER` (default `engineer`) with
-`CONSOLE_PASSWORD` (`C2C_CONSOLE_PASSWORD`). Nothing to do: the existing login keeps working, now as an admin.
-After that, `users.json` is authoritative: changing `C2C_CONSOLE_PASSWORD` later no longer changes the password
-(the console logs `CONSOLE_PASSWORD no longer matches...`). To recover a lost admin password, set `C2C_RESET_ADMIN=1`
-and the new `C2C_CONSOLE_PASSWORD`, restart the console once, then unset `C2C_RESET_ADMIN`.
+`CONSOLE_PASSWORD` (`PCL_CONSOLE_PASSWORD`). Nothing to do: the existing login keeps working, now as an admin.
+After that, `users.json` is authoritative: changing `PCL_CONSOLE_PASSWORD` later no longer changes the password
+(the console logs `CONSOLE_PASSWORD no longer matches...`). To recover a lost admin password, set `PCL_RESET_ADMIN=1`
+and the new `PCL_CONSOLE_PASSWORD`, restart the console once, then unset `PCL_RESET_ADMIN`.
 
 ## Audit log
 
@@ -92,7 +92,7 @@ by convention (the console never rewrites it); it is not tamper-evident against 
 ## Client address and proxies
 
 The address used for lockouts and the audit log is the TCP peer address. `X-Forwarded-For` (rightmost entry) and `X-Forwarded-Proto` are honoured **only when `TRUST_PROXY=1` and the TCP peer is listed
-in `C2C_TRUSTED_PROXIES`** (comma list of IPs, IPv4/IPv6 CIDRs and/or host names, e.g. `c2c-proxy` in compose). Host names are resolved at start and every 30 s, so a recreated proxy container keeps working.
+in `PCL_TRUSTED_PROXIES`** (comma list of IPs, IPv4/IPv6 CIDRs and/or host names, e.g. `pcl-proxy` in compose). Host names are resolved at start and every 30 s, so a recreated proxy container keeps working.
 A client that connects to the console directly (for example Companion on the published plain-HTTP port) is an ordinary peer: its forwarded headers are ignored, so it cannot rotate its address to dodge the
 login lockout or spoof the audit log. `TRUST_PROXY=1` with an empty list trusts nobody and the console logs an error at start.
 
@@ -105,16 +105,16 @@ Uploads keep their own limiter (10 per minute, 2 at once) and are admin-only; th
 
 ## HTTPS
 
-`deploy/docker-compose.yml` has a `c2c-proxy` service (the official `nginx` image plus `openssl`, pinned in `deploy/proxy/Dockerfile`).
+`deploy/docker-compose.yml` has a `pcl-proxy` service (the official `nginx` image plus `openssl`, pinned in `deploy/proxy/Dockerfile`).
 It terminates TLS 1.2/1.3 on `PROXY_HTTPS_PORT` (default 8443) and forwards to the console over the internal network; port 8080 only
-redirects to HTTPS (credentials are never accepted there). Set `C2C_TRUST_PROXY=1` so the console reads the client address and
-`X-Forwarded-Proto` from the proxy. The compose file sets `C2C_TRUSTED_PROXIES=c2c-proxy`, so only that container is believed (see "Client address and proxies"); the proxy overwrites both headers.
+redirects to HTTPS (credentials are never accepted there). Set `PCL_TRUST_PROXY=1` so the console reads the client address and
+`X-Forwarded-Proto` from the proxy. The compose file sets `PCL_TRUSTED_PROXIES=pcl-proxy`, so only that container is believed (see "Client address and proxies"); the proxy overwrites both headers.
 
-- **Self-signed by default.** On first start `15-selfsigned.sh` writes `tls.crt`/`tls.key` (RSA 3072, 825 days) into `C2C_CERT_DIR`
+- **Self-signed by default.** On first start `15-selfsigned.sh` writes `tls.crt`/`tls.key` (RSA 3072, 825 days) into `PCL_CERT_DIR`
   (`./data/certs`). Name it with `PROXY_CERT_CN` and `PROXY_CERT_SAN` (e.g. `DNS:console.example.lan,IP:192.168.1.10`). Browsers warn once;
   Companion's HTTP client will refuse a self-signed certificate, so give Companion a real one or keep it on plain HTTP (below).
-- **Real certificate.** Put the full chain in `${C2C_CERT_DIR}/tls.crt` and the key in `tls.key` (both present = nothing is generated), then
-  `docker compose restart c2c-proxy`. Renewal is the same: replace the files and restart.
+- **Real certificate.** Put the full chain in `${PCL_CERT_DIR}/tls.crt` and the key in `tls.key` (both present = nothing is generated), then
+  `docker compose restart pcl-proxy`. Renewal is the same: replace the files and restart.
 - **Headers** (all responses): `Content-Security-Policy` (self only, no inline script/style, `frame-ancestors 'none'`, `object-src 'none'`, `base-uri 'none'`,
   `form-action 'self'`), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`.
   For requests that arrived over HTTPS the console adds `Strict-Transport-Security: max-age=31536000; includeSubDomains` and
@@ -128,12 +128,12 @@ redirects to HTTPS (credentials are never accepted there). Set `C2C_TRUST_PROXY=
 
 - `pipelines.json`, `users.json` and the audit files are written with mode 0600 (a looser pre-existing `pipelines.json`/`users.json` is tightened on start).
   They live on the data volume that only the console (rw), egress and switcher (read-only) mount.
-- **Optional encryption:** set `C2C_SECRETS_KEY` (`openssl rand -base64 32`; 64 hex characters also work) on **both the console and c2c-egress**
+- **Optional encryption:** set `PCL_SECRETS_KEY` (`openssl rand -base64 32`; 64 hex characters also work) on **both the console and pcl-egress**
   (the compose file passes it to both). Stream keys, SRT passphrases and HLS header values are then stored as `enc:v1:<base64(iv|tag|ciphertext)>`
   using AES-256-GCM with a fresh random IV per value; names, URLs and everything else stay readable. The switcher never reads output secrets.
 - **Migration is transparent:** with the key set, the next start rewrites a plaintext file encrypted (log line `encrypted stored secrets`). Plain files are always
   readable. To go back, unset the key only after decrypting (there is no automatic downgrade: a keyless console refuses an encrypted file instead of
-  losing keys). A wrong key or a modified value fails the load with `wrong C2C_SECRETS_KEY or the file was modified`; nothing secret is printed.
+  losing keys). A wrong key or a modified value fails the load with `wrong PCL_SECRETS_KEY or the file was modified`; nothing secret is printed.
 - Keep the key somewhere other than the backup of `data/` (for example the `.env` on the host, not copied with the data volume). Losing it loses the stored keys, not the pipelines.
 - `inputs.json` (camera passphrases) is still plaintext mode 0600; the relay reads it. Extending the box to it is straightforward but the relay is a separate image (open question).
 
@@ -144,77 +144,77 @@ In `deploy/docker-compose.yml`:
 | Network | Internet | Who |
 |---|---|---|
 | `default` (`internal: true`) | none | every service (service-to-service traffic) |
-| `edge` (NAT disabled) | none | `c2c-console`, `c2c-proxy`, `c2c-relay` (and OME with the backhaul override): anything that publishes a host port |
-| `egress-out` | yes | `c2c-egress` only |
+| `edge` (NAT disabled) | none | `pcl-console`, `pcl-proxy`, `pcl-relay` (and OME with the backhaul override): anything that publishes a host port |
+| `egress-out` | yes | `pcl-egress` only |
 
 Docker cannot publish ports from an `internal` network, so services with published ports also join `edge`, a normal bridge with
 `com.docker.network.bridge.enable_ip_masquerade: "false"`. Inbound traffic to published ports works, but a container cannot open outbound
-connections through it (no NAT). Verified on the build host: from `edge` containers `fetch('https://1.1.1.1')` and `wget` time out, from `c2c-egress` it succeeds.
-`c2c-switcher` and OME are only on `default`.
+connections through it (no NAT). Verified on the build host: from `edge` containers `fetch('https://1.1.1.1')` and `wget` time out, from `pcl-egress` it succeeds.
+`pcl-switcher` and OME are only on `default`.
 
 ### Proposed change for the live `~/stack/docker-compose.yml` (not applied; review first)
 
 The live stack puts everything on the shared external `ai-network` (with Tailscale sidecars and other unrelated services), so the console, OME and relay can all reach the internet today.
-Create three new networks and move only the C2C services:
+Create three new networks and move only the PConAir Link services:
 
 ```diff
  networks:
    ai-network:
      external: true
-+  c2c-internal:           # service-to-service only, no route out
++  pcl-internal:           # service-to-service only, no route out
 +    internal: true
-+  c2c-edge:               # published ports, NAT off => no route out
++  pcl-edge:               # published ports, NAT off => no route out
 +    driver_opts:
 +      com.docker.network.bridge.enable_ip_masquerade: "false"
-+  c2c-egress-out:         # the single route to the internet
++  pcl-egress-out:         # the single route to the internet
 +    driver: bridge
 @@ ovenmediaengine:
 -    networks:
 -      - ai-network
 +    networks:
-+      - c2c-internal
-+      - c2c-edge            # only because 192.168.1.60:9999/udp is published for the DMZ relay
-@@ c2c-console:
++      - pcl-internal
++      - pcl-edge            # only because 192.168.1.60:9999/udp is published for the DMZ relay
+@@ pcl-console:
 -    networks:
 -      - ai-network
 +    networks:
-+      - c2c-internal
-+      - c2c-edge            # 3020 stays published for Companion until it speaks HTTPS
-@@ c2c-relay:
++      - pcl-internal
++      - pcl-edge            # 3020 stays published for Companion until it speaks HTTPS
+@@ pcl-relay:
 -    networks:
 -      - ai-network
 +    networks:
-+      - c2c-internal
-+      - c2c-edge
-@@ c2c-egress:
++      - pcl-internal
++      - pcl-edge
+@@ pcl-egress:
 -    networks:
 -      - ai-network
 +    networks:
-+      - c2c-internal
-+      - c2c-egress-out
-+  c2c-proxy:                # new, see deploy/proxy (or reuse your existing reverse proxy)
++      - pcl-internal
++      - pcl-egress-out
++  pcl-proxy:                # new, see deploy/proxy (or reuse your existing reverse proxy)
 +    build: /home/tom/dev/SRT_Recorder/deploy/proxy
-+    networks: [c2c-internal, c2c-edge]
++    networks: [pcl-internal, pcl-edge]
 +    ports: ["8443:8443"]
 +    environment: [PROXY_PUBLIC_HTTPS_PORT=8443, "PROXY_CERT_SAN=DNS:srt.pconair.com,IP:192.168.1.60"]
-+    volumes: [/home/tom/stack/c2c-console/certs:/certs]
++    volumes: [/home/tom/stack/pcl-console/certs:/certs]
 ```
 
 Things that need a decision before applying (found while reading the live file):
 
-1. The live console polls the DMZ relay's status at `RELAY_STATUS_URL=http://100.126.8.2:8090` (tailnet address). From `c2c-internal`/`c2c-edge` that route no longer exists. Either give the
-   console a fourth, firewalled network (`DOCKER-USER` rule allowing only `100.126.8.2:8090`), or run a tiny TCP forwarder on `c2c-egress-out` for that one address, or drop relay status for the remote relay.
-2. Any Tailscale sidecar that fronts the console or OME (`ts-ovenmediaengine`, the Office/console serve) must also join `c2c-internal`; the sidecar keeps its own internet access through `ai-network`.
-3. `c2c-switcher` (when deployed live) joins `c2c-internal` only.
+1. The live console polls the DMZ relay's status at `RELAY_STATUS_URL=http://100.126.8.2:8090` (tailnet address). From `pcl-internal`/`pcl-edge` that route no longer exists. Either give the
+   console a fourth, firewalled network (`DOCKER-USER` rule allowing only `100.126.8.2:8090`), or run a tiny TCP forwarder on `pcl-egress-out` for that one address, or drop relay status for the remote relay.
+2. Any Tailscale sidecar that fronts the console or OME (`ts-ovenmediaengine`, the Office/console serve) must also join `pcl-internal`; the sidecar keeps its own internet access through `ai-network`.
+3. `pcl-switcher` (when deployed live) joins `pcl-internal` only.
 4. Recreating containers on new networks restarts the console, relay and egress; do it between shows. Cameras reconnect on their own; pipelines marked enabled restart.
 
 ## Upgrading the live deployment
 
-1. Merge, then `cd ~/dev/SRT_Recorder && git pull`. Rebuild: `cd ~/stack && docker compose build c2c-console c2c-egress && docker compose up -d c2c-console c2c-egress` (between shows).
-2. First start creates `c2c-console/data/users.json` (admin `engineer`, the current `C2C_CONSOLE_PASSWORD`) and `audit/audit.jsonl`. Nothing else is required: the same login works.
-   Companion keeps its API key and every route it uses. Check: `docker logs c2c-console | grep users`.
+1. Merge, then `cd ~/dev/SRT_Recorder && git pull`. Rebuild: `cd ~/stack && docker compose build pcl-console pcl-egress && docker compose up -d pcl-console pcl-egress` (between shows).
+2. First start creates `pcl-console/data/users.json` (admin `engineer`, the current `PCL_CONSOLE_PASSWORD`) and `audit/audit.jsonl`. Nothing else is required: the same login works.
+   Companion keeps its API key and every route it uses. Check: `docker logs pcl-console | grep users`.
 3. Sign in, create personal accounts (`POST /api/users`), give crew `operator`, then stop sharing the `engineer` password.
-4. HTTPS: add the proxy (diff above), open `https://<host>:8443`, set `C2C_TRUST_PROXY=1` on `c2c-console`, install a real certificate when you have one.
-5. Optional: generate `C2C_SECRETS_KEY`, add it to the console **and** egress environments, restart both; confirm `grep -c enc:v1 data/pipelines.json` > 0.
+4. HTTPS: add the proxy (diff above), open `https://<host>:8443`, set `PCL_TRUST_PROXY=1` on `pcl-console`, install a real certificate when you have one.
+5. Optional: generate `PCL_SECRETS_KEY`, add it to the console **and** egress environments, restart both; confirm `grep -c enc:v1 data/pipelines.json` > 0.
 6. Network lockdown last, after the items above work, using the diff above and the decisions listed.
-7. Rollback: the previous images still read `pipelines.json` as long as `C2C_SECRETS_KEY` was never set (an encrypted file is not readable by older versions: decrypt first by running the new console with the key and a one-off script, or restore the file from backup).
+7. Rollback: the previous images still read `pipelines.json` as long as `PCL_SECRETS_KEY` was never set (an encrypted file is not readable by older versions: decrypt first by running the new console with the key and a one-off script, or restore the file from backup).

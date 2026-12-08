@@ -6,7 +6,7 @@ Change this file in its own PR before changing a shape.
 
 ## `pipelines.json`
 
-Written by the console (atomic write, mode 0600), read by `c2c-egress` and `c2c-switcher`.
+Written by the console (atomic write, mode 0600), read by `pcl-egress` and `pcl-switcher`.
 
 ```jsonc
 {
@@ -87,12 +87,12 @@ bodies stay under the 4 KB limit.
 | GET | `/api/pipelines/:name/events?limit=50` | Operator as-run feed (lane 3D): `{ events: [{ ts, actor, action, target, outcome, detail }] }`, newest first. A narrow, redacted slice of the audit log: only `switcher.*`, `failover.*`, `source.lost/recovered`, `onair.change`, `pipeline.start/stop/auto-return`, `record.start/stop`, `output.start/stop`; `detail` keeps only `to, source, locked, from, role, enabled, slot, kind, clip`. Limit 1..200. Not available to the API key. |
 
 The control routes (lane 2G) are for encode pipelines that are on air (409 otherwise), forward to
-`c2c-switcher` with `actor` = the console user or `api-key`, are audit-logged, and are allowed for the
+`pcl-switcher` with `actor` = the console user or `api-key`, are audit-logged, and are allowed for the
 Bearer API key. A switcher that can't be reached answers 503; its own 400/404/409 are passed through.
 `GET /api/pipelines` adds `switcher: { reachable, state, role, onAir, preview, failoverActive, locked,
 sources }` to each encode pipeline (`null` for passthrough; `{ reachable: false }` when the switcher is down).
 `capabilities` in `/api/pipelines/formats` is the switcher's `/capabilities` (null when unreachable).
-The console reads the switcher at `SWITCHER_STATUS_URL` (default `http://c2c-switcher:8092`).
+The console reads the switcher at `SWITCHER_STATUS_URL` (default `http://pcl-switcher:8092`).
 
 Program recording of a **passthrough** pipeline records its source input's OME stream (there is no
 `pgm-<name>` stream) and files it under `<shoot>/pgm-<name>/`; the record metadata carries `kind: "pgm"`.
@@ -144,7 +144,7 @@ and the comparison with OME's own thumbnail publisher: [findings/3C.md](findings
 ## Media library: stills and loops (lanes 2C, 3A)
 
 `/api/media` list, upload and delete are **admin only** (HTTP Basic, never the API key; mutating calls need
-`X-C2C-Request: 1`). Three read-only routes for the master-control view are open to **operators and the API key**:
+`X-PCL-Request: 1`). Three read-only routes for the master-control view are open to **operators and the API key**:
 `GET /api/media/:name/thumb`, `GET /api/media/default-slate` and `GET /api/media/summary`
 (`{ media: [{ name, kind, state, size, width, height, duration, fps, progress, error, uploadedAt, usedBy }] }`: the same fields as the list plus the pipelines using each clip; no paths). The upload body is the raw file; the stored name
 is server-generated (`<12 hex>-<stem>.png|jpg|mp4`).
@@ -177,9 +177,9 @@ only a small record (state `failed` plus `error`) until it is deleted. After a c
 that was running starts again from the kept source; if the source is gone it shows as `failed`.
 In the switcher a `media:<name>.mp4` source is a looping file source (`type: file`, `loop: true`).
 
-## `c2c-egress` status (lane 1B)
+## `pcl-egress` status (lane 1B)
 
-`GET http://c2c-egress:8091/status`:
+`GET http://pcl-egress:8091/status`:
 
 ```jsonc
 { "pipelines": { "main": { "slots": {
@@ -191,9 +191,9 @@ In the switcher a `media:<name>.mp4` source is a looping file source (`type: fil
 `state` ∈ `SLOT_STATES`. Backoff 1 s → 30 s, reset after 60 s live. `source-missing` = the program/input
 stream isn't present in OME.
 
-## `c2c-switcher` status (Phase 2)
+## `pcl-switcher` status (Phase 2)
 
-`GET http://c2c-switcher:8092/status` and `GET /capabilities` (see RESTREAM_ORCHESTRATION.md, design 2):
+`GET http://pcl-switcher:8092/status` and `GET /capabilities` (see RESTREAM_ORCHESTRATION.md, design 2):
 
 ```jsonc
 { "pipelines": { "main": {
@@ -277,7 +277,7 @@ feedback or option id changed, so no upgrade script was needed. The audit watche
 
 Design: [SCHEDULE_PLAN.md](SCHEDULE_PLAN.md). The contract below is enforced by `schedule-model.js`, a pure module
 that exists as two byte-identical copies (`console/src/` and `switcher/src/`, checked by a console test). Both sides
-validate with it. The switcher routes and runner (lane S3) are implemented; times in `/status` `schedule` are ISO 8601 strings. The actor for as-run entries comes from the `x-c2c-actor` request header (default `operator`).
+validate with it. The switcher routes and runner (lane S3) are implemented; times in `/status` `schedule` are ISO 8601 strings. The actor for as-run entries comes from the `x-pcl-actor` request header (default `operator`).
 
 ### Cue shape
 

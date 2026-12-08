@@ -8,7 +8,7 @@ how each PR is checked. Every agent working on this project reads this file firs
 | Resource | Finding |
 |---|---|
 | GPU | Quadro P6000 (Pascal), driver **550.163** (newest Debian package). R580 is the last branch NVIDIA supports for Pascal. |
-| NVENC | Current ffmpeg builds (`c2c-relay:0.3.0`, `linuxserver/ffmpeg`) need NVENC API 13.1, i.e. **driver ≥ 610**. They can't encode on this card. We build our own image against `nv-codec-headers` **n12.2** (driver ≥ 550), which also runs on every newer GPU and driver. |
+| NVENC | Current ffmpeg builds (`pcl-relay:0.3.0`, `linuxserver/ffmpeg`) need NVENC API 13.1, i.e. **driver ≥ 610**. They can't encode on this card. We build our own image against `nv-codec-headers` **n12.2** (driver ≥ 550), which also runs on every newer GPU and driver. |
 | NVDEC (1 engine) | 1080p59.94 H.264: ~600 fps total (≈ 7 live sources safe, 10 max). 4K29.97 H.264 ~150 fps, HEVC ~180 fps (≈ 3 safe). |
 | CPU | i7-5820K, 6 cores / 12 threads. x264 `veryfast` 1080p59.94 runs at 2.2× real time for one stream, 1.4× each for two. Software encode is an emergency path only (1 pipeline at 3G). |
 | RAM | 46 GB. ~14 GB used by processes; the ZFS read cache (ARC) takes up to the rest and gives it back. |
@@ -21,8 +21,8 @@ primary + backup. Expected load: ~50% of NVDEC, 1–2 NVENC sessions, roughly 3�
 
 ## Design additions (beyond RESTREAM_PLAN.md)
 
-1. **Encoder image tags:** `c2c-encoder:legacy` is built against nv-codec-headers n12.2 and is the default;
-   `c2c-encoder:current` is built against n13.x for Blackwell-era features. Set
+1. **Encoder image tags:** `pcl-encoder:legacy` is built against nv-codec-headers n12.2 and is the default;
+   `pcl-encoder:current` is built against n13.x for Blackwell-era features. Set
    `NVIDIA_DRIVER_CAPABILITIES=compute,video,utility` explicitly.
 2. **Capability probe:** at start-up the switcher probes the GPU model, driver, NVENC API version and the
    codecs/features that actually work, by running test encodes and decodes. It serves the result at
@@ -53,7 +53,7 @@ fans out.
 | ID | Work | Model | Lane |
 |---|---|---|---|
 | 0-CI | Coverage gate, docker image builds, integration harness: synthetic studios (ffmpeg SRT), local sinks (RTMP, self-signed RTMPS, SRT listener, UDP, HTTP PUT), ffprobe continuity checker | Sonnet | first |
-| 0-ENC | `c2c-encoder` image (legacy n12.2 / current n13.x), GPU smoke test | Sonnet | ∥ |
+| 0-ENC | `pcl-encoder` image (legacy n12.2 / current n13.x), GPU smoke test | Sonnet | ∥ |
 | 0-CAP | Capability probe, encoder plugin interface, capability fixtures | Sonnet | ∥ |
 | 0.1 | Tap point: how egress and the switcher read from OME | Sonnet | ∥ |
 | 0.2a | Switcher candidate: Eyevinn Strom | Sonnet | ∥ |
@@ -65,7 +65,7 @@ fans out.
 |---|---|---|---|
 | 1.0 | Shared formats PR: `pipelines.json` schema, `formats.js`, slot states, status shapes | Opus (orchestrator) | first |
 | 1A | `pipelines-config.js`, validators, routes, `pgm-` name rule | Sonnet | ∥ |
-| 1B | `c2c-egress`: arg builders, supervisor, backoff, Dockerfile, compose | Sonnet | ∥ |
+| 1B | `pcl-egress`: arg builders, supervisor, backoff, Dockerfile, compose | Sonnet | ∥ |
 | 1C | `redact()` for key path segments, `streamid=`, HLS auth | Sonnet | ∥ |
 | 1D | Destination presets | Haiku | ∥ |
 | 1E | Recording generalised to recordable streams | Sonnet | ∥ |
@@ -89,8 +89,8 @@ HTTPS, roles, audit log, egress-only outbound network (Sonnet).
 - **Isolation:** your own git worktree and branch, named `p<phase>/<id>-<slug>`, e.g. `p1/1B-egress`.
   Docker compose project `-p wt-<id>` (lowercase), and host ports **only** from your block:
   `20000 + 100 × lane number`, as given in your brief.
-- **Never touch the live stack:** the containers `ovenmediaengine`, `c2c-console`, `c2c-relay`,
-  `mediamtx`, `ftps-c2c` or anything in `~/stack`; host ports 3020, 8897–8912, 9999; the files
+- **Never touch the live stack:** the containers `ovenmediaengine`, `pcl-console`, `pcl-relay`,
+  `mediamtx`, `ftps-pcl` or anything in `~/stack`; host ports 3020, 8897–8912, 9999; the files
   `deploy/.env` and `deploy/data`. Don't restart Docker or change anything on the host itself.
 - **TDD:** test first, 80%+ line coverage, `npm test` green. The console stays free of runtime npm
   dependencies (built-ins only). Follow the existing patterns: injectable `spawn` and clock, pure arg

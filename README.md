@@ -9,25 +9,25 @@ to YouTube or other destinations) and can cut **replay clips** from recordings. 
 control it from a web console or from **Bitfocus Companion**.
 
 ```
-Sony FX2 / any SRT caller ──AES SRT──▶ c2c-relay (one UDP port per camera, passphrase per camera)
+Sony FX2 / any SRT caller ──AES SRT──▶ pcl-relay (one UDP port per camera, passphrase per camera)
                                           │ stream copy (no re-encode)
                                           ▼
                                    OvenMediaEngine ──▶ <shoot>/<camera>/<clip>_T001_<time>_s0.ts
                                           │ REST + LL-HLS
                                           ▼
-              browser ──▶ c2c-console :3020 ◀── Companion (companion-module)
+              browser ──▶ pcl-console :3020 ◀── Companion (companion-module)
                                 │ pipelines.json
-                                ├──▶ c2c-switcher (program/preview, failover, encode ─▶ pgm-<name> in OME)
-                                └──▶ c2c-egress   (pgm-<name> ─▶ RTMPS / SRT / UDP / HLS destinations)
+                                ├──▶ pcl-switcher (program/preview, failover, encode ─▶ pgm-<name> in OME)
+                                └──▶ pcl-egress   (pgm-<name> ─▶ RTMPS / SRT / UDP / HLS destinations)
 ```
 
 ## What's here
 
 | Path | What |
 |---|---|
-| [`console/`](console/) | **c2c-console** (web UI + API) and **c2c-relay** (SRT relay manager). Node, no npm dependencies. 62 tests |
+| [`console/`](console/) | **pcl-console** (web UI + API) and **pcl-relay** (SRT relay manager). Node, no npm dependencies. 62 tests |
 | [`companion-module/`](companion-module/) | Bitfocus Companion v5 module (`@companion-module/base` 2.x). Start/stop/toggle, shoot/clip/take naming, tally, variables, presets |
-| [`switcher/`](switcher/) | **c2c-switcher**: per-pipeline program/preview engine (controller in Node, engine in Python + GStreamer, NVENC or software) |
+| [`switcher/`](switcher/) | **pcl-switcher**: per-pipeline program/preview engine (controller in Node, engine in Python + GStreamer, NVENC or software) |
 | [`encoder/`](encoder/), [`e2e/`](e2e/), [`test/`](test/) | Encoder benchmarks, Playwright end-to-end tests, integration rigs |
 | [`deploy/`](deploy/) | `docker-compose.yml`, `.env.example`, OvenMediaEngine `Server.xml` |
 | [`docs/FINDINGS.md`](docs/FINDINGS.md) | Test results: Sony FX2 SRT behavior, MediaMTX vs OvenMediaEngine |
@@ -68,7 +68,7 @@ and warm, so cuts are instant, and publishes the result as `pgm-<name>`, which c
 - **Master control view** (`#/mc/<pipeline>`, operators and admins): PVW on the left, PGM on the right, live source tiles with tally and thumbnails, failover banner, output and recording status, and an as-run event log. Keys: `1`-`9` preview a source, `Space`/`Enter` take, `Esc` dismiss preview.
 - **Failover**: automatic cut to backup/placeholder on loss or degraded frame rate, with a startup grace period and a shared-stall freeze (when every source stalls at once, the program holds instead of cutting around). Failover can be **locked**. **Auto-return** to the primary after it has been stable for N seconds is optional (editor checkbox, master-control toggle, Companion). An operator cut holds auto-return so it doesn't undo a deliberate choice.
 - **On-air edits without a drop**: add or remove sources and adjust settings on a running pipeline; the edit-plan dry run tells you whether a change applies live or needs a restart.
-- **Outputs and recording**: up to two output slots per pipeline (RTMPS, SRT, UDP, HLS push, with YouTube presets) via `c2c-egress`, stream-copied in real time. The program can be recorded like any camera, under `<shoot>/pgm-<name>/`.
+- **Outputs and recording**: up to two output slots per pipeline (RTMPS, SRT, UDP, HLS push, with YouTube presets) via `pcl-egress`, stream-copied in real time. The program can be recorded like any camera, under `<shoot>/pgm-<name>/`.
 - **Modes**: *encode* (switching, failover, media; needs the switcher) or *passthrough* (one source straight to the outputs, no re-encode).
 - **Companion**: preview, take, cut-to-source, source tally feedback, preview variable and master-control presets.
 
@@ -89,7 +89,7 @@ Stills and loops for placeholders, pure-playback events and mid-stream ads (admi
 
 ### Download and delete recordings
 
-Each finished recording has a **Download** link (HTTP, resumable). Admins can also turn on **delete to trash** (`C2C_RECORDINGS_DELETE=1`, off by default; see [docs/OPERATIONS.md](docs/OPERATIONS.md) for the mount and permission changes it needs). Delete takes a second click and only moves the file to a trash folder; the trash can be restored from, emptied by hand, and is purged automatically after 30 days.
+Each finished recording has a **Download** link (HTTP, resumable). Admins can also turn on **delete to trash** (`PCL_RECORDINGS_DELETE=1`, off by default; see [docs/OPERATIONS.md](docs/OPERATIONS.md) for the mount and permission changes it needs). Delete takes a second click and only moves the file to a trash folder; the trash can be restored from, emptied by hand, and is purged automatically after 30 days.
 
 ![Recordings list: Download link per file, second-click Delete](docs/screenshots/recordings-delete-armed.png)
 ![Trash: restore, delete now, empty trash, auto-removal date](docs/screenshots/recordings-trash.png)
@@ -101,13 +101,11 @@ Each finished recording has a **Download** link (HTTP, resumable). Admins can al
 
 ## Naming
 
-The product is **PConAir Link**. Only display text uses that name (page title and header, the browser login
-prompt, README and docs, the Companion module's name and help). These identifiers keep their old names on
-purpose, because renaming them would break running installs: the `c2c-*` image, container, package and service
-names (`c2c-console`, `c2c-relay`, `c2c-switcher`, `c2c-egress`), the `C2C_*` environment variables, the Docker
-Compose project name `srt-recorder` (it prefixes network and volume names), the Companion module id
-`c2c-console` (installed connections are keyed on it), and the GitHub repository name `SRT_Recorder`.
-Renaming any of those is a separate, planned migration.
+The product is **PConAir Link**; the short prefix is `pcl`. Images, containers, services and packages are named
+`pcl-console`, `pcl-relay`, `pcl-switcher`, `pcl-egress`, `pcl-proxy`; environment variables start with `PCL_`; the
+CSRF header is `X-PCL-Request`; the Docker Compose project is `pconair-link`; the Companion module id is
+`pcl-console` (with `legacyIds: ["c2c-console"]` so installed connections carry over). The GitHub repository is still
+named `SRT_Recorder`. Coming from the old `c2c-*` names? See [docs/RENAME_MIGRATION.md](docs/RENAME_MIGRATION.md).
 
 ## Ports
 
