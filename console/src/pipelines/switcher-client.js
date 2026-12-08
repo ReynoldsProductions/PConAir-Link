@@ -18,8 +18,35 @@ export function createSwitcherClient({ url, fetchImpl = fetch, timeoutMs = 1500,
     return res.json();
   }
 
+  // Same contract as command(): the switcher's answer, or status 0 when it could not be reached.
+  async function scheduleRequest(method, path, body) {
+    if (!base) return { ok: false, status: 0, data: { error: 'switcher URL not configured' } };
+    try {
+      const init = { method, signal: AbortSignal.timeout(commandTimeoutMs) };
+      if (body !== undefined) {
+        init.headers = { 'content-type': 'application/json' };
+        init.body = JSON.stringify(body);
+      }
+      const res = await fetchImpl(`${base}${path}`, init);
+      const data = await res.json().catch(() => ({}));
+      return { ok: res.ok, status: res.status, data };
+    } catch (err) {
+      return { ok: false, status: 0, data: { error: `switcher unreachable: ${reason(err)}` } };
+    }
+  }
+
+  const schedulePath = (name) => `/pipelines/${encodeURIComponent(name)}/schedule`;
+
   return Object.freeze({
     configured: Boolean(base),
+
+    schedule: Object.freeze({
+      get: (name) => scheduleRequest('GET', schedulePath(name)),
+      put: (name, cueId, cue = {}) => scheduleRequest('PUT', `${schedulePath(name)}/${encodeURIComponent(cueId)}`, cue),
+      remove: (name, cueId) => scheduleRequest('DELETE', `${schedulePath(name)}/${encodeURIComponent(cueId)}`),
+      run: (name, cueId) => scheduleRequest('POST', `${schedulePath(name)}/${encodeURIComponent(cueId)}/run`, {}),
+      abort: (name) => scheduleRequest('POST', `${schedulePath(name)}/abort`, {}),
+    }),
 
     async status() {
       if (!base) return { ok: false, pipelines: {}, error: 'switcher URL not configured' };
