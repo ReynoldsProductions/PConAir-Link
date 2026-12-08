@@ -18,10 +18,10 @@ services:
     container_name: c2c-relay
     ports:
       # One UDP port per camera. Only this range is published; the status port (8090) is not.
-      - "${RELAY_PORT_MIN:-8897}-${RELAY_PORT_MAX:-8902}:${RELAY_PORT_MIN:-8897}-${RELAY_PORT_MAX:-8902}/udp"
+      - "${RELAY_PORT_MIN:-8897}-${RELAY_PORT_MAX:-8996}:${RELAY_PORT_MIN:-8897}-${RELAY_PORT_MAX:-8996}/udp"
     environment:
       - RELAY_PORT_MIN=${RELAY_PORT_MIN:-8897}
-      - RELAY_PORT_MAX=${RELAY_PORT_MAX:-8902}
+      - RELAY_PORT_MAX=${RELAY_PORT_MAX:-8996}
       # Where the console's read-only sync endpoint lives (internal host). https unless you set
       # SYNC_ALLOW_INSECURE_HTTP=1: the response carries every camera passphrase.
       - SYNC_URL=${SYNC_URL:?set SYNC_URL in .env}

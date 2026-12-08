@@ -97,6 +97,12 @@ Each finished recording has a **Download** link (HTTP, resumable). Admins can al
 - **OBS / vMix connection string** per input: one-line `srt://host:port?mode=caller&passphrase=...&pbkeylen=16&latency=...` with a Copy button (passphrase masked until revealed).
 - **Roles and security**: admin / operator / API-key roles, HTTPS reverse-proxy support, secrets encrypted at rest, audit log. See [docs/SECURITY.md](docs/SECURITY.md).
 
+## Ports
+
+One UDP port per **enabled** input; disabled inputs keep their port number but do not hold it. The range is
+`RELAY_PORT_MIN`/`RELAY_PORT_MAX` (default 8897-8996; set on the relay host and the console, which follows the relay's
+reported range). Forward the whole UDP range to the DMZ host. See docs/OPERATIONS.md#ports.
+
 ## Status
 
 Lab-tested on 2026-11-24 with a Sony FX2 (4K29.97 / 4K59.94 / 1080p59.94 H.264) and synthetic sources.

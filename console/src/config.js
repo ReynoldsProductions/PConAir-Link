@@ -74,7 +74,7 @@ export function loadConfig(env = process.env) {
   const port = Number(env.PORT ?? 3020);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new ConfigError('PORT must be an integer 1-65535');
   const relayPortMin = Number(env.RELAY_PORT_MIN || 8897);
-  const relayPortMax = Number(env.RELAY_PORT_MAX || 8912);
+  const relayPortMax = Number(env.RELAY_PORT_MAX || 8996);
   const validPort = (n) => Number.isInteger(n) && n >= 1 && n <= 65535;
   if (!validPort(relayPortMin) || !validPort(relayPortMax) || relayPortMin > relayPortMax) {
     throw new ConfigError('RELAY_PORT_MIN/RELAY_PORT_MAX must be ports 1-65535 with MIN <= MAX');

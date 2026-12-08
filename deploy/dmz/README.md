@@ -3,7 +3,7 @@
 Runs only `c2c-relay`, the public-facing SRT listener. Plan and reasoning: [`docs/DMZ_RELAY_PLAN.md`](../../docs/DMZ_RELAY_PLAN.md).
 
 ```
-camera --AES SRT--> [DMZ host: c2c-relay :8897-8902/udp] --backhaul SRT (own passphrase)--> OvenMediaEngine
+camera --AES SRT--> [DMZ host: c2c-relay :8897-8996/udp] --backhaul SRT (own passphrase)--> OvenMediaEngine
                           |                                                                  (internal host)
                           +-- polls GET /api/relay/inputs (read-only sync token) --> c2c-console (internal host)
 ```
@@ -46,8 +46,8 @@ unless `SYNC_ALLOW_INSECURE_HTTP=1`. Only set that on a link you trust end to en
 
 ## Port ranges must match
 
-`RELAY_PORT_MIN`/`RELAY_PORT_MAX` here (default 8897-8902) must equal the console's range on the internal host
-(`deploy/.env`, default 8897-8912) or be a superset of it. The console now reads the relay's served range from
+`RELAY_PORT_MIN`/`RELAY_PORT_MAX` here (default 8897-8996) must equal the console's range on the internal host
+(`deploy/.env`, default 8897-8996) or be a superset of it. The console now reads the relay's served range from
 `/status` (every 30 s) and only offers or accepts ports inside the overlap; an enabled input outside it shows
 "Not served by the relay" on the inputs page. The relay applies every valid input and skips invalid ones, listing them under
 `rejected` in `/status`, so one bad input no longer blocks the others. Align the ranges anyway: an older relay
@@ -58,3 +58,10 @@ without `range` in its status gives the console nothing to check against.
 Change `C2C_SYNC_TOKEN` on the internal host and `SYNC_TOKEN` on the DMZ host, then recreate both containers
 (`docker compose up -d`). Until both match, the relay logs `sync rejected: HTTP 401` and keeps running listeners.
 Repeated wrong tokens trigger the console's normal login lockout for the DMZ host's address.
+
+## Ports
+
+One UDP port per **enabled** input; disabled inputs do not hold ports. Default range 8897-8996
+(`RELAY_PORT_MIN`/`RELAY_PORT_MAX`, same on relay and console; the console follows the relay's reported range).
+Forward the whole UDP range from the firewall/NAT to this host. Publishing 100 UDP ports through Docker is cheaper with
+`userland-proxy` disabled in `daemon.json` (or `network_mode: host` for the relay); compose networking is unchanged.

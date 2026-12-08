@@ -58,7 +58,7 @@ export function createManager({ readInputs, target, range = null, makeSupervisor
 /* c8 ignore start — process entry point, exercised by the container */
 if (import.meta.url === `file://${process.argv[1]}`) {
   const file = process.env.INPUTS_FILE || '/data/inputs.json';
-  const range = { portMin: Number(process.env.RELAY_PORT_MIN || 8897), portMax: Number(process.env.RELAY_PORT_MAX || 8912) };
+  const range = { portMin: Number(process.env.RELAY_PORT_MIN || 8897), portMax: Number(process.env.RELAY_PORT_MAX || 8996) };
   const target = {
     omeHost: process.env.OME_SRT_HOST || 'ovenmediaengine',
     omePort: Number(process.env.OME_SRT_PORT || 9999),

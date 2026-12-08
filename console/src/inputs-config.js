@@ -20,7 +20,10 @@ export function generatePassphrase(length = 24) {
 }
 
 // Validates one input definition against the others; returns a frozen normalized copy.
-export function validateInput(raw, { others = [], portMin, portMax, relayRange = null }) {
+// Port uniqueness applies among ENABLED inputs only: a disabled input keeps its port as a preference
+// but holds nothing. The range checks apply when the input is enabled or `strictRange` is set (a new
+// input or a port move); a stale disabled input outside the range never blocks a load or a relabel.
+export function validateInput(raw, { others = [], portMin, portMax, relayRange = null, strictRange = true }) {
   const name = String(raw?.name ?? '').trim().toLowerCase();
   if (!NAME_RE.test(name)) throw new InputConfigError('name must be 1-24 chars: a-z, 0-9, "-" or "_", starting with a letter/digit');
   if (isReservedInputName(name)) {
@@ -29,14 +32,18 @@ export function validateInput(raw, { others = [], portMin, portMax, relayRange =
   if (others.some((o) => o.name === name)) throw new InputConfigError(`an input named "${name}" already exists`);
 
   const port = Number(raw?.port);
-  if (!Number.isInteger(port) || port < portMin || port > portMax) {
+  const enabled = raw?.enabled === undefined ? DEFAULTS.enabled : Boolean(raw.enabled);
+  const checkRange = enabled || strictRange;
+  if (!Number.isInteger(port) || port < 1 || port > 65535 || (checkRange && (port < portMin || port > portMax))) {
     throw new InputConfigError(`port must be in the relay range ${portMin}-${portMax}`);
   }
-  if (relayRange && (port < relayRange.portMin || port > relayRange.portMax)) {
+  if (checkRange && relayRange && (port < relayRange.portMin || port > relayRange.portMax)) {
     throw new InputConfigError(`port ${port} is outside the range the relay serves, ${relayRange.portMin}-${relayRange.portMax}`);
   }
-  const clash = others.find((o) => o.port === port);
-  if (clash) throw new InputConfigError(`port ${port} is already used by ${clash.name}`);
+  const holder = enabled ? others.find((o) => o.enabled && o.port === port) : null;
+  if (holder) {
+    throw Object.assign(new InputConfigError(`port ${port} is in use by ${holder.name} (enabled): disable it first or give this input another port`), { portConflict: true });
+  }
 
   const passphrase = String(raw?.passphrase ?? '');
   // SRT allows 10-79 chars; Sony recommends 16+. Restrict charset so it can be typed on a camera/phone.
@@ -46,20 +53,24 @@ export function validateInput(raw, { others = [], portMin, portMax, relayRange =
   if (!Number.isInteger(latencyMs) || latencyMs < 20 || latencyMs > 8000) throw new InputConfigError('latency must be 20-8000 ms');
 
   const label = String(raw?.label ?? '').trim().slice(0, 48);
-  const enabled = raw?.enabled === undefined ? DEFAULTS.enabled : Boolean(raw.enabled);
   return Object.freeze({ name, label, port, passphrase, latencyMs, enabled });
 }
 
+// Lowest port nobody uses; failing that, the lowest one only DISABLED inputs prefer. Enabled ports are never offered.
 export function nextFreePort(inputs, { portMin, portMax }) {
-  const used = new Set(inputs.map((i) => i.port));
-  for (let p = portMin; p <= portMax; p += 1) if (!used.has(p)) return p;
-  return null;
+  const enabledPorts = new Set(inputs.filter((i) => i.enabled).map((i) => i.port));
+  const preferred = new Set(inputs.map((i) => i.port));
+  const lowest = (taken) => {
+    for (let p = portMin; p <= portMax; p += 1) if (!taken.has(p)) return p;
+    return null;
+  };
+  return lowest(preferred) ?? lowest(enabledPorts);
 }
 
 export function parseInputsFile(text, range) {
   const parsed = JSON.parse(text);
   const list = Array.isArray(parsed?.inputs) ? parsed.inputs : [];
-  return list.reduce((acc, raw) => [...acc, validateInput(raw, { others: acc, ...range })], []);
+  return list.reduce((acc, raw) => [...acc, validateInput(raw, { others: acc, ...range, strictRange: false })], []);
 }
 
 // Intersection of the configured range and the range the relay reports serving (null/unknown = configured).
@@ -73,7 +84,7 @@ export function effectiveRange(configured, relayRange) {
 export function parseInputsLenient(list, range) {
   return (Array.isArray(list) ? list : []).reduce((acc, raw) => {
     try {
-      return { ...acc, inputs: [...acc.inputs, validateInput(raw, { others: acc.inputs, ...range })] };
+      return { ...acc, inputs: [...acc.inputs, validateInput(raw, { others: acc.inputs, ...range, strictRange: false })] };
     } catch (err) {
       const port = Number(raw?.port);
       const rejected = { name: String(raw?.name ?? ''), port: Number.isInteger(port) ? port : null, error: err.message };
@@ -148,7 +159,7 @@ export function createInputsStore(path, { portMin, portMax, seed = [], log = con
         // input can still be relabelled or disabled.
         const candidate = { ...existing, ...changes, name };
         const checkRelay = Number(candidate.port) !== existing.port || (Boolean(candidate.enabled) && !existing.enabled);
-        const updated = validateInput(candidate, { others, ...range, relayRange: checkRelay ? relayRange() : null });
+        const updated = validateInput(candidate, { others, ...range, relayRange: checkRelay ? relayRange() : null, strictRange: Number(candidate.port) !== existing.port });
         return cur.map((i) => (i.name === name ? updated : i));
       }),
     remove: (name) =>

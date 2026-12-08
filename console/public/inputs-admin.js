@@ -2,7 +2,7 @@
 // "Camera setup" panel showing exactly what to enter on the camera.
 
 import { buildObsUrl } from './input-urls.js';
-import { relayWarning, relayErrorText } from './relay-warning.js';
+import { relayWarning, relayErrorText, portHolderNotice } from './relay-warning.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -134,7 +134,7 @@ export function createInputsAdmin({ api, showBanner, onChange }) {
     $('.cam-pass', card).textContent = card.dataset.revealed === '1' ? input.passphrase : '••••••••••••';
     $('.cam-obs', card).textContent = obsUrl(input, card.dataset.revealed === '1');
     // textContent only: the relay's messages are data from another host.
-    const lines = [relayWarning(input, config.relay), input.enabled ? relayErrorText(config.relay) : null].filter(Boolean);
+    const lines = [portHolderNotice(input, config.inputs), relayWarning(input, config.relay), input.enabled ? relayErrorText(config.relay) : null].filter(Boolean);
     const warn = $('.relay-warn', card);
     warn.textContent = lines.join(' | ');
     warn.hidden = lines.length === 0;
