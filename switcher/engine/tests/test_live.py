@@ -2,8 +2,14 @@
 
     python3 -m unittest discover -s switcher/engine/tests -v
 """
+import json
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
+import time
+import urllib.request
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
@@ -85,6 +91,7 @@ class ValidateSourceTest(unittest.TestCase):
     good = [
         {"name": "input:a", "type": "srt", "uri": "srt://ome:9998?mode=caller", "streamid": "default/app/a", "latencyMs": 120},
         {"name": "media:loop.mp4", "type": "file", "path": "/media/loop.mp4", "container": "mp4", "loop": True},
+        {"name": "media:once.mp4", "type": "file", "path": "/media/once.mp4", "container": "mp4", "loop": False},
         {"name": "media:s.png", "type": "image", "path": "/media/s.png"},
         {"name": "black", "type": "builtin", "pattern": "black"},
         {"name": "slate", "type": "builtin", "pattern": "slate"},
@@ -100,7 +107,8 @@ class ValidateSourceTest(unittest.TestCase):
             {"name": "x" * 201, "type": "builtin", "pattern": "bars"}, {"name": "x", "type": "rtmp"},
             {"name": "x", "type": "srt", "uri": "http://x"}, {"name": "x", "type": "srt"},
             {"name": "x", "type": "file", "path": "/m/a.mp4", "container": "avi"},
-            {"name": "x", "type": "file", "container": "mp4"}, {"name": "x", "type": "image", "path": 5},
+            {"name": "x", "type": "file", "container": "mp4"},
+            {"name": "x", "type": "file", "path": "/m/a.mp4", "loop": "no"}, {"name": "x", "type": "image", "path": 5},
             {"name": "x", "type": "builtin", "pattern": "zebra"},
             {"name": "x", "type": "srt", "uri": "srt://h:1", "latencyMs": "120"},
         ]
@@ -154,6 +162,102 @@ class CutOrderTest(unittest.TestCase):
         self.assertTrue(order.accept(2))
         self.assertTrue(order.accept(None))
         self.assertFalse(order.accept(2))   # a replay of the same number is stale
+
+
+def _have_gst():
+    try:
+        import gi  # noqa: F401
+        gi.require_version("Gst", "1.0")
+        return shutil.which("gst-launch-1.0") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+@unittest.skipUnless(_have_gst(), "needs GStreamer (run in the c2c-switcher image, software encoder, no GPU)")
+class PlayOnceLiveTest(unittest.TestCase):
+    """Real engine, software encoder: a 2 s clip with loop:false ends once and the program keeps producing."""
+    PORT = 18080
+
+    def _get(self, path):
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.PORT}{path}", timeout=5) as resp:
+            return json.load(resp)
+
+    def _send(self, method, path, body):
+        req = urllib.request.Request(f"http://127.0.0.1:{self.PORT}{path}", method=method,
+                                     data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            return json.load(resp)
+
+    def _wait(self, cond, what, secs=20):
+        end = time.time() + secs
+        while time.time() < end:
+            try:
+                value = cond()
+                if value:
+                    return value
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.1)
+        self.fail(f"timeout waiting for {what}")
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.clip = os.path.join(self.tmp, "once.mp4")
+        subprocess.run(
+            ["gst-launch-1.0", "-q", "videotestsrc", "num-buffers=60", "is-live=false", "!",
+             "video/x-raw,width=320,height=180,framerate=30/1", "!", "x264enc", "tune=zerolatency", "key-int-max=15", "!",
+             "h264parse", "!", "mux.", "audiotestsrc", "num-buffers=94", "samplesperbuffer=1024", "!",
+             "audio/x-raw,rate=48000,channels=2", "!", "avenc_aac", "!", "aacparse", "!", "mux.",
+             "mp4mux", "name=mux", "!", "filesink", f"location={self.clip}"], check=True, timeout=60)
+        self.spec = {"name": "media:once.mp4", "type": "file", "path": self.clip, "container": "mp4", "loop": False}
+        cfg = {"encoder": "software", "format": {"width": 640, "height": 360, "fps": "30/1"},
+               "video": {"kbps": 1000, "gopSeconds": 1}, "audio": {"kbps": 96}, "latencyMs": 150,
+               "initial": self.spec["name"], "control": {"host": "127.0.0.1", "port": self.PORT}, "sources": [self.spec]}
+        cfg_path = os.path.join(self.tmp, "engine.json")
+        with open(cfg_path, "w", encoding="utf-8") as fh:
+            json.dump(cfg, fh)
+        src = os.path.join(os.path.dirname(__file__), "..", "src", "engine.py")
+        self.log = open(os.path.join(self.tmp, "engine.log"), "w", encoding="utf-8")
+        self.proc = subprocess.Popen([sys.executable, src, "--config", cfg_path], stdout=self.log, stderr=subprocess.STDOUT)
+        self.addCleanup(self._cleanup)
+
+    def _cleanup(self):
+        self.proc.terminate()
+        try:
+            self.proc.wait(10)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+        self.log.close()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _events(self):
+        self.log.flush()
+        with open(self.log.name, encoding="utf-8") as fh:
+            lines = [ln for ln in fh if ln.startswith("{")]
+        return [json.loads(ln) for ln in lines]
+
+    def _ended(self):
+        return [e for e in self._events() if e.get("type") == "ended"]
+
+    def test_plays_once_holds_and_replays_from_put(self):
+        name = self.spec["name"]
+        self._wait(lambda: self._get("/status")["sources"][name]["state"] == "live", "source live")
+        self._wait(lambda: self._get("/status")["sources"][name]["state"] == "ended", "source ended", 15)
+        time.sleep(1.5)
+        ended = self._ended()
+        self.assertEqual(len(ended), 1, "ended is emitted exactly once")
+        self.assertEqual(ended[0]["source"], name)
+        self.assertIsInstance(ended[0]["monoMs"], int)
+        self.assertEqual(self._get("/status")["sources"][name]["state"], "ended", "no restart after EOS")
+        frames = self._get("/status")["program"]["frames"]
+        time.sleep(1.0)
+        status = self._get("/status")
+        self.assertGreater(status["program"]["frames"] - frames, 15, "program keeps producing frames after the clip ended")
+        self.assertLess(status["program"]["lastFrameAgeMs"], 1000)
+        # PUT of the same spec plays it again from 0
+        self._send("PUT", f"/sources/{name}", self.spec)
+        self._wait(lambda: self._get("/status")["sources"][name]["state"] in ("connecting", "live"), "replay started")
+        self._wait(lambda: len(self._ended()) == 2, "second ended", 15)
 
 
 if __name__ == "__main__":

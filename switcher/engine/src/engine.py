@@ -271,6 +271,8 @@ class Engine:
             if src.cfg != spec:
                 src.reconfigure(spec)
                 log.info("source %s updated on air (%s)", src.sid, spec["type"])
+            elif src.state == "ended":   # same spec for a play-once clip that ended: play it again from 0
+                src.restart("replay")
             return "updated"
 
         result = self._on_main(run)

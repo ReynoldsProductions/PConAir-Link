@@ -35,7 +35,7 @@ program recording pick it up unchanged.
 |---|---|
 | `input:<n>` | `srt://ovenmediaengine:9998`, stream id `default/app/<n>` (OME SRT tap, caller; reconnects 250/500/1000 ms) |
 | `pgm:<p>` | the same tap, stream `pgm-<p>` |
-| `media:<file>` | `MEDIA_DIR/<file>`: `png/jpg/…` still (conformed once), `mp4/mov/ts` loop |
+| `media:<file>` | `MEDIA_DIR/<file>`: `png/jpg/…` still (conformed once), `mp4/mov/ts` loop; listed in `sources.once` it plays once instead: the engine emits `ended`, state `ended`, holds the last frame, silence; `PUT /sources/<name>` or restart plays it again |
 | `bars`, `black`, `slate` | built-in stills with silent audio (the audiomixer's base layer), usable as placeholder or extra; `slate` (“PLEASE STAND BY”) is the placeholder when `sources.placeholder` is empty or its file is missing (the console contract accepts `bars` / `black` as references; `slate` only as the default) |
 
 Every source is decoded and kept warm, so cuts are instant. H.264 and HEVC sources are decoded on the GPU
