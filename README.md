@@ -70,13 +70,20 @@ and warm, so cuts are instant, and publishes the result as `pgm-<name>`, which c
 - **Modes**: *encode* (switching, failover, media; needs the switcher) or *passthrough* (one source straight to the outputs, no re-encode).
 - **Companion**: preview, take, cut-to-source, source tally feedback, preview variable and master-control presets.
 
+![Master control: cam2 in preview, cam1 on air, source tiles with tally](docs/screenshots/master-control.png)
+*Master control with cam2 in preview and cam1 on air. The PVW/PGM monitors are black here because this capture was taken without a live camera stream.*
+
 ### Media library and replay
 
 Stills and loops for placeholders, pure-playback events and mid-stream ads (admin: **Media** page).
 
 - **Upload**: PNG/JPEG stills, and MP4/MOV/MKV/MPEG-TS loops (H.264, HEVC, ProRes). Each loop is validated with ffprobe and conformed once, in a one-at-a-time background queue, to an engine-ready mezzanine (H.264, 2 s closed GOP, constant frame rate, AAC). Only `ready` media can be used as a source; it then shows as a tile in master control.
 - **Replay from recordings (trimming)**: pick any recording on the server, scrub with frame previews, set **in/out** points (seconds or `m:ss`), and import the section as a loop. Nothing is uploaded or copied: the clip is cut straight from the recording by ffmpeg (1 s to `MEDIA_MAX_LOOP_SECONDS`), paths are confined to the recordings directory (traversal, symlink escapes and non-video types refused), and a recording still in progress can be cut up to its length so far. Admin only, audit-logged.
+
+![Replay from recordings: scrub, set in/out, import](docs/screenshots/replay-trim.png)
 - **Playback**: a replay or any loop plays on program by taking its tile like any other source (looping file source in the switcher), previewed first on PVW. The Media page shows poster-frame thumbnails; live LL-HLS confidence monitoring is available for inputs and programs.
+
+![Media library: the trimmed replay clip next to an uploaded loop, both ready](docs/screenshots/media-library.png)
 
 ### Also
 
