@@ -339,3 +339,19 @@ test('an item without outMs ends at its known clip length even if the clip never
   const out = cue({ id: 'b', kind: 'break', items: [{ source: 'media:ad.mp4', outMs: 5000 }] });
   assert.equal(find(ev({ cues: [out], running: runningOf({ cueId: 'b' }), durations, now: T0 + 5000 }), 'end').length, 1);
 });
+
+test('no-slot alert stays quiet while the clip is not needed soon (advance race), and fires when it is imminent', () => {
+  const p = playlist();
+  const loaded = ['media:a.mp4', 'media:b.mp4'];
+  // The cue has just advanced to item b but the cut has not landed: a is still on air, b is current, c is next
+  // and 20 s away. No slot is free for that one evaluation, but nothing is wrong yet.
+  const race = ev({ cues: [p], loaded, onAir: 'media:a.mp4', now: T0 + 10001, running: runningOf({ itemIndex: 1, itemStartedAt: T0 + 10000 }) });
+  assert.deepEqual(find(race, 'alert'), []);
+  assert.deepEqual(find(race, 'preload'), []);
+  // A tick later the cut has landed, a is idle and is evicted for c.
+  const landed = ev({ cues: [p], loaded, onAir: 'media:b.mp4', now: T0 + 10100, running: runningOf({ itemIndex: 1, itemStartedAt: T0 + 10000 }) });
+  assert.deepEqual(find(landed, 'preload'), [{ type: 'preload', source: 'media:c.mp4', cueId: 'p', evict: 'media:a.mp4' }]);
+  // Same stuck slots but c is due within 3 s: that is a real problem and must still alert.
+  const imminent = ev({ cues: [p], loaded, onAir: 'media:a.mp4', now: T0 + 28500, running: runningOf({ itemIndex: 1, itemStartedAt: T0 + 10000 }) });
+  assert.equal(find(imminent, 'alert')[0].code, 'no-slot');
+});
