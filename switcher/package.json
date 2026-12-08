@@ -1,7 +1,7 @@
 {
   "name": "c2c-switcher",
   "version": "0.2.0",
-  "description": "Camera2Cloud switcher: Node controller (failover state machine, admission control, API on :8092) driving one GStreamer engine per encode pipeline",
+  "description": "PConAir Link switcher: Node controller (failover state machine, admission control, API on :8092) driving one GStreamer engine per encode pipeline",
   "private": true,
   "type": "module",
   "main": "src/server.js",

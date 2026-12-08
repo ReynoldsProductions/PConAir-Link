@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!--
-  OvenMediaEngine config for SRT Cutbus (tested with ovenmedialabs/ovenmediaengine:v0.21.0).
+  OvenMediaEngine config for PConAir Link (tested with ovenmedialabs/ovenmediaengine:v0.21.0).
 
   - SRT provider on :9999 requires its own "backhaul" passphrase (OME_SRT_PASSPHRASE, distinct
     from each camera's own passphrase), set via the Options/SRTO_PASSPHRASE socket option below.

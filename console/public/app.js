@@ -1,4 +1,4 @@
-// C2C Console front end: polls the console API and renders inputs + recordings.
+// PConAir Link console front end: polls the console API and renders inputs + recordings.
 // All dynamic values are written with textContent (no HTML injection).
 
 import { createPreview } from './preview-player.js';

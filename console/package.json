@@ -1,7 +1,7 @@
 {
   "name": "c2c-console",
   "version": "0.3.0",
-  "description": "Camera2Cloud engineer console: SRT input monitoring and record control over OvenMediaEngine",
+  "description": "PConAir Link engineer console: SRT input monitoring and record control over OvenMediaEngine",
   "private": true,
   "type": "module",
   "main": "src/server.js",
