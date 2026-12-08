@@ -33,7 +33,7 @@ No npm dependencies (Node built-ins only). hls.js 1.5.20 is vendored in `public/
 | `INPUTS_FILE` | no | `/data/inputs.json` | Input registry (shared read-only with `c2c-relay`). Mode 0600 |
 | `STATE_FILE` | no | `/data/state.json` | Shoot, clip names, take counters, list-cleared time |
 | `INPUTS` | no | — | First-run seed only, e.g. `cam1:8897` (passphrases are generated) |
-| `RELAY_PORT_MIN` / `RELAY_PORT_MAX` | no | 8897 / 8912 | Port range for inputs. Must match the relay's published range |
+| `RELAY_PORT_MIN` / `RELAY_PORT_MAX` | no | 8897 / 8996 | Port range for inputs. Must match the relay's published range |
 | `RELAY_STATUS_URL` | no | — | `http://c2c-relay:8090` |
 | `PUBLIC_HOST` | no | — | Host/IP cameras connect to (shown in "Camera setup") |
 | `RECORDINGS_SHARE` | no | — | Shown in the UI as where operators find files (e.g. an SMB URL) |

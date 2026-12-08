@@ -27,9 +27,9 @@ test('validateInput normalizes and enforces rules', () => {
     [{ name: 'cam', port: 8898, passphrase: PP, latencyMs: 9000 }, /latency/],
   ];
   for (const [raw, re] of bad) assert.throws(() => validateInput(raw, { ...range }), re);
-  const others = [{ name: 'cam1', port: 8897 }];
+  const others = [{ name: 'cam1', port: 8897, enabled: true }];
   assert.throws(() => validateInput({ name: 'cam1', port: 8898, passphrase: PP }, { others, ...range }), /already exists/);
-  assert.throws(() => validateInput({ name: 'cam2', port: 8897, passphrase: PP }, { others, ...range }), /used by cam1/);
+  assert.throws(() => validateInput({ name: 'cam2', port: 8897, passphrase: PP, enabled: true }, { others, ...range }), /port 8897 is in use by cam1 \(enabled\)/);
 });
 
 test('validateInput: enabled defaults false, explicit true/false both honored', () => {
@@ -39,8 +39,8 @@ test('validateInput: enabled defaults false, explicit true/false both honored', 
 });
 
 test('nextFreePort finds gaps and returns null when full', () => {
-  assert.equal(nextFreePort([{ port: 8897 }, { port: 8899 }], range), 8898);
-  assert.equal(nextFreePort([8897, 8898, 8899, 8900].map((port) => ({ port })), range), null);
+  assert.equal(nextFreePort([{ port: 8897, enabled: true }, { port: 8899, enabled: true }], range), 8898);
+  assert.equal(nextFreePort([8897, 8898, 8899, 8900].map((port) => ({ port, enabled: true })), range), null);
 });
 
 test('store seeds on first run (mode 600), persists CRUD, name immutable', async () => {

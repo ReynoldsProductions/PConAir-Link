@@ -137,7 +137,7 @@ test('input config: add (auto port+passphrase), edit, regenerate, remove, guards
   const view = await data(t.get('/api/config/inputs'));
   assert.equal(view.suggestedPort, 8899);
   assert.equal(view.inputs[0].camera.url, 'srt://10.0.0.5');
-  const added = await data(t.post('/api/config/inputs', { name: 'Cam3', label: 'Wide' }));
+  const added = await data(t.post('/api/config/inputs', { name: 'Cam3', label: 'Wide', enabled: true }));
   const cam3 = added.inputs.find((i) => i.name === 'cam3');
   assert.equal(cam3.port, 8899);
   assert.match(cam3.passphrase, /^[A-Za-z0-9]{24}$/);

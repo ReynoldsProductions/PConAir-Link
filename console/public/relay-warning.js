@@ -18,3 +18,10 @@ export function relayWarning(input, relay) {
 export function relayErrorText(relay) {
   return relay?.error ? `Relay sync problem: ${relay.error}` : null;
 }
+
+/** Notice for a DISABLED input whose preferred port an enabled input now holds, or null. */
+export function portHolderNotice(input, inputs) {
+  if (!input || input.enabled) return null;
+  const holder = (inputs ?? []).find((o) => o.enabled && o.name !== input.name && o.port === input.port);
+  return holder ? `Port ${input.port} is in use by ${holder.name} - choose another port before enabling` : null;
+}

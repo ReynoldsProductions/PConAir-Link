@@ -47,7 +47,7 @@ test('store: add/suggestPort use the intersection; out-of-range is refused', asy
   let relay = RELAY;
   const { s, dir } = await store(() => relay);
   try {
-    for (let i = 0; i < 6; i += 1) await s.add({ name: `c${i}`, passphrase: PP });
+    for (let i = 0; i < 6; i += 1) await s.add({ name: `c${i}`, passphrase: PP, enabled: true });
     assert.equal(s.suggestPort(), null, 'ports 8903+ are not offered');
     await assert.rejects(s.add({ name: 'teradek', port: 8903 }), /port 8903 is outside the range the relay serves, 8897-8902/);
     relay = null; // relay unreachable/older: configured range applies

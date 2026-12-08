@@ -248,7 +248,7 @@ export function createApp({ config, relayInfo = () => EMPTY_RELAY_INFO, recordin
       await run();
       status = res.statusCode;
     } catch (err) {
-      status = err.status ?? (err instanceof InputConfigError ? 400 : 500);
+      status = err.status ?? (err instanceof InputConfigError ? (err.portConflict ? 409 : 400) : 500);
       throw err;
     } finally {
       const d = describe(route, match, bodyOf(req) ?? {});
@@ -426,7 +426,7 @@ export function createApp({ config, relayInfo = () => EMPTY_RELAY_INFO, recordin
         if (err.status === 413 || err.status === 415 || err.status === 422) res.setHeader('Connection', 'close');
         return fail(res, err.status, err.message);
       }
-      if (err instanceof InputConfigError) return fail(res, 400, err.message);
+      if (err instanceof InputConfigError) return fail(res, err.portConflict ? 409 : 400, err.message);
       if (err instanceof UserError) return fail(res, err.status, err.message);
       log.error(`[http] ${req.method} ${req.url} failed: ${err.stack ?? err.message}`);
       if (!res.headersSent) fail(res, err.status && err.status < 500 ? err.status : 502, 'request failed — see console logs');

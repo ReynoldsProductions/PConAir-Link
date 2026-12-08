@@ -56,7 +56,7 @@ services:
       # c2c-switcher internal API (Phase 2): status, capabilities and cut/swap/lock commands.
       - SWITCHER_STATUS_URL=${SWITCHER_STATUS_URL:-http://c2c-switcher:8092}
       - RELAY_PORT_MIN=${RELAY_PORT_MIN:-8897}
-      - RELAY_PORT_MAX=${RELAY_PORT_MAX:-8912}
+      - RELAY_PORT_MAX=${RELAY_PORT_MAX:-8996}
       - RELAY_STATUS_URL=http://c2c-relay:8090
       - PUBLIC_HOST=${PUBLIC_HOST:-}
       - RECORDINGS_SHARE=${RECORDINGS_SHARE:-}
@@ -119,14 +119,14 @@ services:
     container_name: c2c-relay
     ports:
       # Must match RELAY_PORT_MIN..RELAY_PORT_MAX (one UDP port per input).
-      - "${RELAY_PORT_MIN:-8897}-${RELAY_PORT_MAX:-8912}:${RELAY_PORT_MIN:-8897}-${RELAY_PORT_MAX:-8912}/udp"
+      - "${RELAY_PORT_MIN:-8897}-${RELAY_PORT_MAX:-8996}:${RELAY_PORT_MIN:-8897}-${RELAY_PORT_MAX:-8996}/udp"
     networks:
       - default
       - edge
     environment:
       - INPUTS_FILE=/data/inputs.json
       - RELAY_PORT_MIN=${RELAY_PORT_MIN:-8897}
-      - RELAY_PORT_MAX=${RELAY_PORT_MAX:-8912}
+      - RELAY_PORT_MAX=${RELAY_PORT_MAX:-8996}
       - OME_SRT_HOST=ovenmediaengine
       - OME_SRT_PORT=9999
       - OME_SRT_PASSPHRASE=${OME_SRT_PASSPHRASE:?set OME_SRT_PASSPHRASE in .env}

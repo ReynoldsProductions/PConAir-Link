@@ -208,3 +208,15 @@ converted after upload (state `conforming`, then `ready`); only `ready` loops ca
   session. The stall watchdog ends a session after `RELAY_STALL_MS` (default 5 s) without video, so the port frees
   itself about 10 s after the video stops; the log says `no video for N s: ending the session so the camera can
   reconnect`. The camera then reconnects on its own retry interval (the FX2 took about 14 s).
+
+## Ports
+
+- One UDP port per **enabled** input. A disabled input keeps its port number (so the encoder config on site stays valid)
+  but does not hold it: several disabled inputs may share a number, and a disabled input may share a number with an enabled one.
+- Enabling an input (or moving an enabled input's port) onto a port another enabled input uses is refused
+  (HTTP 409): disable the holder first or pick another port. The input card shows a notice when its port is held.
+- The range is `RELAY_PORT_MIN`/`RELAY_PORT_MAX` (default 8897-8996, 100 ports), set on the relay host and on the console;
+  the console follows the range the relay reports. Disabled inputs outside the range never block anything.
+- Forward the whole UDP range through the firewall/NAT to the DMZ host.
+- Note: publishing 100 UDP ports through Docker is cheaper with `"userland-proxy": false` in `daemon.json` (or
+  `network_mode: host` for the relay). The compose files are unchanged.
