@@ -204,10 +204,50 @@ export function createSwitcherManager({
     return typeof done?.then === 'function' ? done.then(() => entryStatus(name)) : entryStatus(name);
   }
 
+  /** The schedule of a pipeline: stored cues even while it is not running; changes need a running pipeline. */
+  function scheduleRunner(name) {
+    const running = runners.get(name)?.runner;
+    if (running) return running.schedule;
+    const e = entries.get(name);
+    if (!e) throw new CommandError(404, `unknown pipeline ${name}`);
+    if (e.mode !== 'encode') throw new CommandError(409, `pipeline ${name} is passthrough: nothing to schedule`);
+    throw new CommandError(409, `pipeline ${name} is not on air`);
+  }
+
+  function scheduleList(name) {
+    if (runners.has(name)) return runners.get(name).runner.schedule.list();
+    scheduleRunner(name); // 404 / 409
+    return null;
+  }
+
+  const scheduleApi = {
+    list(name) {
+      const e = entries.get(name);
+      if (!runners.has(name) && e?.mode === 'encode') {
+        return { cues: store.get(name)?.schedule?.cues ?? [], schedule: { cues: store.get(name)?.schedule?.cues ?? [], running: null, next: null, alerts: [] } };
+      }
+      return scheduleList(name);
+    },
+    put: (name, id, cue) => ({ cue: scheduleRunner(name).put(id, cue) }),
+    remove(name, id) {
+      scheduleRunner(name).remove(id);
+      return { ok: true };
+    },
+    async run(name, id, actor) {
+      await scheduleRunner(name).run(id, actor);
+      return { ok: true };
+    },
+    async abort(name, actor) {
+      await scheduleRunner(name).abort(actor);
+      return { ok: true };
+    },
+  };
+
   return Object.freeze({
     reconcile,
     status,
     command,
+    schedule: Object.freeze(scheduleApi),
     choices: () => Object.fromEntries(choices),
     async stopAll() {
       const all = [...runners.entries()];

@@ -140,6 +140,16 @@ connects (pipeline start, engine-settings change, engine crash/restart, containe
 state); sources without frames are `connecting`, not lost. A primary that never connects fails over at the
 end of the grace, not at `lossTimeoutMs`. `/status` shows `graceUntil` / `graceRemainingMs`.
 
+### Scheduled playout (`src/schedule-runtime.js`, `src/scheduler.js`)
+
+Cues (see `docs/PIPELINES_API.md`) are stored per pipeline with their run history in the state file. The runtime calls
+the pure `evaluate()` on a timer (its `wakeAt`, at most every second while a cue runs) and on every change, and executes
+the actions: preload through the lazy-clip path (LRU eviction), cut with actor `schedule:<cueId>`, replay of an ended
+play-once clip, return per `end`. Clips played by a cue are loaded with `loop:false` (the scheduler decides, not
+`pipelines.json`). A cue with `failover: pause` locks automatic failover while it is on a non-clip source (clips are
+already manual); at the end the lock is released and a failover tick runs. Any cut that is not the cue's own (operator,
+emergency, automatic failover) cancels it. A load failure skips the item and stays on the current source.
+
 ### Persistence
 
 The failover state (on-air source, preview, lock, manual/auto, roles after a swap) is written to
