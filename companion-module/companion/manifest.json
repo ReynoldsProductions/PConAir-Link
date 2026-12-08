@@ -7,8 +7,8 @@
 	"description": "Start/stop recording, shoot & clip naming, take numbers and signal tally for the PConAir Link console",
 	"version": "0.1.0",
 	"license": "MIT",
-	"repository": "git+https://github.com/ReynoldsProductions/SRT_Recorder.git",
-	"bugs": "https://github.com/ReynoldsProductions/SRT_Recorder/issues",
+	"repository": "git+https://github.com/ReynoldsProductions/PConAir-Link.git",
+	"bugs": "https://github.com/ReynoldsProductions/PConAir-Link/issues",
 	"maintainers": [
 		{
 			"name": "Tom Reynolds"

@@ -16,7 +16,7 @@
 	"license": "MIT",
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/ReynoldsProductions/SRT_Recorder.git",
+		"url": "git+https://github.com/ReynoldsProductions/PConAir-Link.git",
 		"directory": "companion-module"
 	},
 	"engines": {
