@@ -1,4 +1,4 @@
-# SRT_Recorder
+# SRT Cutbus
 
 A front end for SRT-based remote recording and live production: cameras push **encrypted SRT** to a server,
 which records camera-quality files with per-shoot / per-camera / per-take naming. It also runs **program /
