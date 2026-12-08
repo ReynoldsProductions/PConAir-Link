@@ -227,6 +227,9 @@ export function createRunner({
     const frames = [];
     for (const [source, s] of Object.entries(ev.sources ?? {})) {
       if (!fo.sources[source] || (lazySpecOf(source) && !loaded.has(source))) continue;
+      // A play-once clip that ended holds its last frame on purpose: it is not lost. Count every heartbeat as a
+      // frame so failover never times it out (the scheduler, lane S3, decides what happens to it).
+      if (s.state === 'ended') { frames.push({ source, now: ev.nowMonoMs + offset }); continue; }
       const seen = lastSeen[source] ?? -Infinity;
       for (const t of s.frameTimes ?? []) {
         if (Number.isFinite(t) && t > seen) frames.push({ source, now: t + offset });
@@ -238,7 +241,7 @@ export function createRunner({
     for (const f of frames) dispatch({ type: 'frame', source: f.source, now: f.now });
     const rateAt = ev.nowMonoMs + offset;
     for (const [source, s] of Object.entries(ev.sources ?? {})) {
-      if (fo.sources[source] && !(lazySpecOf(source) && !loaded.has(source)) && (s.fps !== undefined || s.fpsNominal !== undefined)) {
+      if (fo.sources[source] && s.state !== 'ended' && !(lazySpecOf(source) && !loaded.has(source)) && (s.fps !== undefined || s.fpsNominal !== undefined)) {
         dispatch({ type: 'rate', source, now: rateAt, fps: s.fps ?? null, nominal: s.fpsNominal ?? null });
       }
     }

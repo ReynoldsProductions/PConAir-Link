@@ -35,6 +35,27 @@ test('source references -> engine sources (table)', () => {
   assert.equal(engineSource('media:a.png', { mediaExists: () => false }).missing, true);
 });
 
+test('once: true maps a media clip to loop:false, default stays loop', () => {
+  assert.equal(engineSource('media:a.mp4', { mediaDir: '/m' }).spec.loop, true);
+  assert.equal(engineSource('media:a.mp4', { mediaDir: '/m', once: false }).spec.loop, true);
+  const once = engineSource('media:a.mp4', { mediaDir: '/m', once: true });
+  assert.equal(once.spec.loop, false);
+  assert.equal(once.live, true);
+  assert.equal(engineSource('media:b.ts', { mediaDir: '/m', once: true }).spec.loop, false);
+  for (const ref of ['input:a', 'media:s.png', 'bars', 'slate']) {
+    assert.throws(() => engineSource(ref, { once: true }), /once applies to media clips/, ref);
+  }
+});
+
+test('buildSpec: sources.once marks only the listed clips', () => {
+  const s = buildSpec({ ...PIPELINE, sources: { primary: 'input:a', backup: 'input:b', extra: ['media:a.mp4', 'media:b.mp4'], once: ['media:b.mp4'] } });
+  const byName = Object.fromEntries(s.engine.sources.map((x) => [x.name, x]));
+  assert.equal(byName['media:a.mp4'].loop, true);
+  assert.equal(byName['media:b.mp4'].loop, false);
+  assert.equal(byName['media:b.mp4'].lazy, true, 'a once clip is still lazy');
+  assert.throws(() => buildSpec({ ...PIPELINE, sources: { primary: 'input:a', backup: 'input:b', once: ['input:a'] } }), SpecError);
+});
+
 test('buildSpec: defaults, roles, engine config, program stream', () => {
   const s = buildSpec({ ...PIPELINE, sources: { primary: 'input:a', backup: 'input:b', extra: ['bars', 'input:a'] }, failover: undefined, renditions: undefined });
   assert.equal(s.failover.placeholder, 'slate');
