@@ -118,3 +118,12 @@ test('buildConformArgs seeks before the input only for a cut clip', () => {
   const cut = buildConformArgs({ ...info, start: 5 }, 'in', 'out');
   assert.ok(cut.indexOf('-ss') < cut.indexOf('-i'));
 });
+
+test('every browser module the page imports is served (static allowlist)', async () => {
+  const { readdir } = await import('node:fs/promises');
+  const app = await readFile(new URL('../src/app.js', import.meta.url), 'utf8');
+  const allowed = new Set([...app.matchAll(/'\/([\w-]+\.(?:js|css))'/g)].map((m) => m[1]));
+  for (const f of (await readdir(new URL('../public/', import.meta.url))).filter((n) => /\.(js|css)$/.test(n))) {
+    assert.ok(allowed.has(f), `${f} is in public/ but not in STATIC_FILES`);
+  }
+});

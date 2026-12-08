@@ -235,8 +235,11 @@
           <dt>Encryption</dt><dd>AES-128 (or AES-256)</dd>
           <dt>Passphrase</dt><dd><code class="cam-pass">••••••••</code> <button type="button" class="cam-reveal secondary small-btn">Reveal</button></dd>
           <dt>Latency</dt><dd class="cam-latency"></dd>
+          <dt>OBS / vMix</dt><dd><code class="cam-obs"></code> <button type="button" class="cam-copy-obs small-btn">Copy one-line URL</button></dd>
         </dl>
         <p class="muted small">Sony FX: enter the URL exactly as shown (nothing after the IP) and the port in its own field.</p>
+        <p class="muted small">OBS: Settings &rarr; Stream &rarr; Service <b>Custom</b>, paste the one-line URL into <b>Server</b>, leave Stream Key empty. It already sets caller mode, latency and the passphrase. The copy always includes the real passphrase.</p>
+        <p class="cam-copy-msg muted small" role="status" hidden></p>
         <div class="setup-btns">
           <button type="button" class="edit-input secondary small-btn">Edit</button>
           <button type="button" class="regen-pass secondary small-btn">New passphrase</button>
