@@ -4,10 +4,10 @@
 
   - SRT provider on :9999 requires its own "backhaul" passphrase (OME_SRT_PASSPHRASE, distinct
     from each camera's own passphrase), set via the Options/SRTO_PASSPHRASE socket option below.
-    This hop was unauthenticated when relay and OME shared one Docker network, but c2c-relay can
+    This hop was unauthenticated when relay and OME shared one Docker network, but pcl-relay can
     now run on a separate host (e.g. a DMZ box), so this leg can cross a real network boundary.
-    Never publish this port to the host/LAN regardless — only c2c-relay should reach it.
-  - FILE publisher: recordings are started/stopped by c2c-console via the REST API with
+    Never publish this port to the host/LAN regardless — only pcl-relay should reach it.
+  - FILE publisher: recordings are started/stopped by pcl-console via the REST API with
     per-recording filePath/infoPath; the FilePath below is only the fallback pattern.
     Use "hh" (not "HH") for hours in ${StartTime:...} tokens.
   - LL-HLS on :3333 feeds the console's authenticated preview proxy (also not host-published).
@@ -67,14 +67,14 @@
 			</SRT>
 		</Providers>
 		<Publishers>
-			<!-- LL-HLS for the c2c-console confidence preview (passthrough, no transcode).
+			<!-- LL-HLS for the pcl-console confidence preview (passthrough, no transcode).
 			     Port is NOT published to the host: the console proxies it behind its login.
 			     RTMP/WebRTC/HLSv3 remain disabled. -->
 			<LLHLS>
 				<Port>3333</Port>
 				<WorkerCount>1</WorkerCount>
 			</LLHLS>
-			<!-- SRT publisher: the tap that c2c-egress and c2c-switcher read from (docs/findings/0.1.md).
+			<!-- SRT publisher: the tap that pcl-egress and pcl-switcher read from (docs/findings/0.1.md).
 			     Consumers connect with streamid=default/app/<stream>. Internal docker network only:
 			     never publish this port to the host. -->
 			<SRT>
@@ -131,7 +131,7 @@
 						</OutputProfile>
 					</OutputProfiles>
 					<Providers>
-						<!-- Not camera-facing: fed only by c2c-relay over the internal network. -->
+						<!-- Not camera-facing: fed only by pcl-relay over the internal network. -->
 						<SRT />
 					</Providers>
 					<Publishers>

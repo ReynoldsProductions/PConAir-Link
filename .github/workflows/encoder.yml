@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   legacy:
-    name: Build c2c-encoder:legacy + software smoke
+    name: Build pcl-encoder:legacy + software smoke
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -25,7 +25,7 @@ jobs:
         with:
           context: encoder
           load: true
-          tags: c2c-encoder:legacy
+          tags: pcl-encoder:legacy
           build-args: |
             NVCODEC_HEADERS=n12.2.72.0
             JOBS=4
@@ -33,4 +33,4 @@ jobs:
           cache-to: type=gha,scope=encoder-legacy,mode=max
       # No GPU on GitHub runners: software, protocol and local RTMPS publish checks only.
       - name: Smoke test (software only)
-        run: encoder/run-smoke.sh c2c-encoder:legacy --software-only
+        run: encoder/run-smoke.sh pcl-encoder:legacy --software-only

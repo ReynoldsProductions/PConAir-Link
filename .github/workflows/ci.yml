@@ -72,7 +72,7 @@ jobs:
           context: console
           file: ${{ matrix.dockerfile }}
           push: false
-          tags: c2c-${{ matrix.name }}:ci
+          tags: pcl-${{ matrix.name }}:ci
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
