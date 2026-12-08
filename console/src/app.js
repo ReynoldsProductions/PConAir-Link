@@ -21,7 +21,7 @@ import { createThumbsRoutes } from './routes/thumbs.js';
 export { checkBasicAuth } from './auth.js';
 
 const STATIC_TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
-const STATIC_FILES = new Set(['/index.html', '/app.js', '/preview-player.js', '/inputs-admin.js', '/pipelines.js', '/pipeline-editor.js', '/pipeline-format.js', '/pipeline-slot.js', '/master-control.js', '/mc-model.js', '/media-model.js', '/media-library.js', '/media-upload.js', '/media-replay.js', '/input-urls.js', '/master-control.css', '/style.css', '/vendor/hls.min.js']);
+const STATIC_FILES = new Set(['/index.html', '/app.js', '/preview-player.js', '/inputs-admin.js', '/pipelines.js', '/pipeline-editor.js', '/pipeline-format.js', '/pipeline-slot.js', '/master-control.js', '/mc-model.js', '/media-model.js', '/media-library.js', '/media-upload.js', '/media-replay.js', '/recordings-trash.js', '/input-urls.js', '/master-control.css', '/style.css', '/vendor/hls.min.js']);
 const MAX_BODY_BYTES = 4096;
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
@@ -109,13 +109,18 @@ export function isHttps(req, trustProxy) {
   return Boolean(trustProxy) && String(req.headers['x-forwarded-proto'] ?? '').split(',').pop().trim().toLowerCase() === 'https';
 }
 
-export function createApp({ config, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle(), pipelines, egressClient, switcher, presets, capabilities, media, uploadLimiter, downloadLimiter = createDownloadLimiter(), thumbs, statics, users, audit = NO_AUDIT, authenticator, control = createThrottle({ maxFails: 120, windowMs: 60_000, lockMs: 20_000 }), userThrottle = createThrottle({ maxFails: 20, windowMs: 10 * 60_000, lockMs: 5 * 60_000 }), trust = config.trustProxy ? createTrustMatcher(config.trustedProxies ?? [], { log }) : null }) {
+export function createApp({ config, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle(), pipelines, egressClient, switcher, presets, capabilities, media, uploadLimiter, downloadLimiter = createDownloadLimiter(), trash, thumbs, statics, users, audit = NO_AUDIT, authenticator, control = createThrottle({ maxFails: 120, windowMs: 60_000, lockMs: 20_000 }), userThrottle = createThrottle({ maxFails: 20, windowMs: 10 * 60_000, lockMs: 5 * 60_000 }), trust = config.trustProxy ? createTrustMatcher(config.trustedProxies ?? [], { log }) : null }) {
   const viaTrustedProxy = (req) => Boolean(trust?.isTrusted(req.socket?.remoteAddress));
   const authenticate = authenticator ?? createAuthenticator({ config, users });
   const adminRoutes = createAdminRoutes({ users, audit });
   const mediaRoutes = media ? createMediaRoutes({ media, pipelines, limiter: uploadLimiter, log }) : null;
   const thumbsRoutes = thumbs ? createThumbsRoutes({ thumbs, statics }) : null;
   const pipelineRoutes = pipelines ? createPipelinesRoutes({ config, pipelines, recording, egressClient, switcher, presets, capabilities, log }) : null;
+
+  const needTrash = () => {
+    if (!trash) throw new HttpError(404, 'not found');
+    return trash;
+  };
 
   async function recordings(showAll) {
     const all = await listRecordings();
@@ -299,7 +304,7 @@ export function createApp({ config, recording, inputs, state, listRecordings, pu
     if (req.method === 'GET') {
       if (pathname === '/api/inputs') return ok(res, await recording.statuses());
       if (pathname === '/api/status') return ok(res, { shoot: state.get().shoot, clearedAt: state.get().clearedAt, inputs: await recording.statuses() });
-      if (pathname === '/api/state') return ok(res, { shoot: state.get().shoot, clearedAt: state.get().clearedAt, recordingsShare: config.recordingsShare || null });
+      if (pathname === '/api/state') return ok(res, { shoot: state.get().shoot, clearedAt: state.get().clearedAt, recordingsShare: config.recordingsShare || null, recordingsDelete: { enabled: Boolean(trash?.enabled), retentionDays: trash?.retentionDays ?? null } });
       if (pathname === '/api/recordings/download') {
         const rel = url.searchParams.get('path') ?? '';
         let status = 200;
@@ -312,6 +317,10 @@ export function createApp({ config, recording, inputs, state, listRecordings, pu
           if (status === 200) status = res.statusCode;
           await audit.record({ actor: principal.user, role: principal.role, via: principal.kind, ip, action: 'recordings.download', target: rel, outcome: status < 400 ? 'ok' : 'error', status, detail: { range: req.headers.range ?? null } });
         }
+      }
+      if (pathname === '/api/recordings/trash') {
+        if (!trash) throw new HttpError(404, 'not found');
+        return ok(res, { enabled: trash.enabled, retentionDays: trash.retentionDays, items: trash.enabled ? await trash.list() : [] });
       }
       if (pathname === '/api/recordings') return ok(res, await recordings(url.searchParams.get('all') === '1'));
       if (pathname === '/api/config/inputs') return ok(res, inputsConfigView());
@@ -329,6 +338,13 @@ export function createApp({ config, recording, inputs, state, listRecordings, pu
       log.info('[state] recordings list cleared (files untouched)');
       const s = await state.update({ clearedAt: new Date().toISOString() });
       return ok(res, { shoot: s.shoot, clearedAt: s.clearedAt });
+    }
+    if (pathname === '/api/recordings/delete') return ok(res, await needTrash().remove((await readJson(req)).path, principal.user));
+    if (pathname === '/api/recordings/trash/restore') return ok(res, await needTrash().restore((await readJson(req)).id));
+    if (pathname === '/api/recordings/trash/purge') {
+      const b = await readJson(req);
+      if (b.all !== true && typeof b.id !== 'string') throw new HttpError(400, 'send { id } to purge one item or { all: true } to empty the trash');
+      return ok(res, await needTrash().purge(b.all === true ? undefined : b.id));
     }
     if (pathname === '/api/record/start-all') return ok(res, await recording.startAll());
     if (pathname === '/api/record/stop-all') return ok(res, await recording.stopAll());

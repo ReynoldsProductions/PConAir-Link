@@ -54,6 +54,7 @@ const MAX_DEPTH = 3;
 async function collectTs(root, rel, depth, out) {
   const entries = await readdir(join(root, rel), { withFileTypes: true }).catch(() => []);
   for (const e of entries) {
+    if (e.name.startsWith('.')) continue; // .trash and friends
     const childRel = rel ? `${rel}/${e.name}` : e.name;
     if (e.isDirectory() && depth < MAX_DEPTH) await collectTs(root, childRel, depth + 1, out);
     else if (e.isFile() && e.name.endsWith('.ts') && depth > 0 && !e.name.startsWith('tmp_')) out.push(childRel);

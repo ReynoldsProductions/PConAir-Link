@@ -1,7 +1,7 @@
 // Pure functions turning raw OME responses into the console's per-input status model.
 import { parseSegmentPath } from './naming.js';
 
-const ACTIVE_RECORD_STATES = new Set(['recording', 'stopping', 'ready_to_record']);
+export const ACTIVE_RECORD_STATES = new Set(['recording', 'stopping', 'ready_to_record']);
 
 function findTrack(info, type) {
   const track = (info?.input?.tracks ?? []).find((t) => t.type === type);

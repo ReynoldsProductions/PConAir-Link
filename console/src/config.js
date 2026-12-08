@@ -96,6 +96,9 @@ export function loadConfig(env = process.env) {
     omeVhost: env.OME_VHOST || 'default',
     omeApp: env.OME_APP || 'app',
     recordingsDir: env.RECORDINGS_DIR || '/recordings',
+    // Deleting recordings (moves them to <recordings>/.trash): off unless asked for, and the folder must be mounted read-write.
+    recordingsDeleteEnabled: ['1', 'true'].includes(String(env.RECORDINGS_DELETE_ENABLED ?? '').toLowerCase()),
+    trashRetentionDays: positive(env.TRASH_RETENTION_DAYS, 30, 'TRASH_RETENTION_DAYS'),
     stateFile: env.STATE_FILE || '/data/state.json',
     omePreviewUrl: (env.OME_PREVIEW_URL || '').replace(/\/+$/, '') || null,
     seedInputs: parseInputs(env.INPUTS),

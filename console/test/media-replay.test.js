@@ -127,3 +127,32 @@ test('every browser module the page imports is served (static allowlist)', async
     assert.ok(allowed.has(f), `${f} is in public/ but not in STATIC_FILES`);
   }
 });
+
+test('sourceBusy: true only while a clip is still being cut from that recording', async () => {
+  const { root, rec, media } = await rig();
+  try {
+    const held = [];
+    const base = fakeSpawn();
+    const spawn = (bin, args) => {
+      const argv = bin === 'nice' ? args.slice(2) : args;
+      if (bin !== 'ffprobe' && argv.includes('-progress')) { // the conform job: hold it open
+        const c = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter() });
+        c.kill = () => c.emit('close', null);
+        held.push(() => { writeFileSync(argv.at(-1), Buffer.from('conformed')); c.emit('close', 0); });
+        return c;
+      }
+      return base(bin, args);
+    };
+    const m = createMediaStore({ dir: media, recordingsDir: rec, spawn, log: quiet });
+    await m.load();
+    const real = await resolveRecording(rec, 'top.mkv');
+    assert.equal(await m.sourceBusy(real), false);
+    await m.importClip({ path: 'top.mkv', start: 1, end: 5 });
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(await m.sourceBusy(real), true);
+    assert.equal(await m.sourceBusy(await resolveRecording(rec, 'shoot/pgm-main/a_T001.ts')), false);
+    held.forEach((finish) => finish());
+    await m.idle();
+    assert.equal(await m.sourceBusy(real), false);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

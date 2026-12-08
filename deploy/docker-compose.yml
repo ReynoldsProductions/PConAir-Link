@@ -29,6 +29,8 @@ services:
     build: ../console
     image: c2c-console:0.3.0
     container_name: c2c-console
+    # Deleting needs write access to folders OME creates as root: set C2C_CONSOLE_USER=0:0 together with the two settings above.
+    user: ${C2C_CONSOLE_USER:-node}
     ports:
       - "${CONSOLE_BIND:-0.0.0.0}:${CONSOLE_PORT:-3020}:3020"
     networks:
@@ -66,6 +68,10 @@ services:
       # One-off lost-password recovery: see docs/SECURITY.md (Migration).
       - RESET_ADMIN=${C2C_RESET_ADMIN:-}
       - RECORDINGS_DIR=/recordings
+      # Delete-to-trash for recordings (admin). Off by default; needs C2C_RECORDINGS_MOUNT=rw and a user that can write
+      # OME's (root-owned) folders, see docs/OPERATIONS.md "Deleting recordings".
+      - RECORDINGS_DELETE_ENABLED=${C2C_RECORDINGS_DELETE:-}
+      - TRASH_RETENTION_DAYS=${C2C_TRASH_RETENTION_DAYS:-30}
       - MEDIA_DIR=/media
       # Live thumbnails (GET /api/thumbs/...): ffmpeg grabbers start on request and stop after the idle time.
       - THUMBS_MAX=${THUMBS_MAX:-16}
@@ -73,7 +79,7 @@ services:
       - THUMBS_SOURCE_URL_TEMPLATE=${THUMBS_SOURCE_URL_TEMPLATE:-srt://ovenmediaengine:9998?streamid=default/app/{stream}}
       - TZ=${TZ:-UTC}
     volumes:
-      - ${RECORDINGS_DIR}:/recordings:ro
+      - ${RECORDINGS_DIR}:/recordings:${C2C_RECORDINGS_MOUNT:-ro}
       - ${C2C_DATA_DIR:-./data}:/data
       # Placeholder images uploaded in the UI (rw here; the switcher mounts the same path read-only).
       # Must be writable by uid 1000 (the container's node user).

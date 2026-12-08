@@ -6,6 +6,7 @@ import { createInputsAdmin } from './inputs-admin.js';
 import { createPipelines } from './pipelines.js';
 import { createMasterControl } from './master-control.js';
 import { createMediaLibrary } from './media-library.js';
+import { createTrashPanel } from './recordings-trash.js';
 
 const POLL_MS = 2000;
 const RECORDINGS_POLL_MS = 10000;
@@ -66,6 +67,7 @@ const admin = createInputsAdmin({ api, showBanner, onChange: () => refreshInputs
 
 const library = createMediaLibrary({ api, showBanner });
 const onTab = (id) => (id === 'tab-media' ? library.show() : library.hide());
+const trashPanel = createTrashPanel({ api, showBanner, onChange: () => refreshRecordings(), isAdmin: () => isAdmin });
 const pipelinesView = createPipelines({ api, showBanner, getInputs: () => lastInputs, onTab });
 createMasterControl({ api });
 
@@ -75,6 +77,7 @@ function applyState(state) {
   const field = $('#shoot-name');
   if (document.activeElement !== field) field.value = state.shoot;
   $('#save-root').textContent = `saving to <recordings>/${state.shoot}/<input>/`;
+  trashPanel.setConfig(state.recordingsDelete);
   if (state.recordingsShare) {
     $('#share-url').textContent = state.recordingsShare;
     $('#share-line').hidden = false;
@@ -341,6 +344,8 @@ function downloadCell(r) {
   a.textContent = 'Download';
   a.setAttribute('download', '');
   td.append(a);
+  const del = isAdmin ? trashPanel.deleteButton(r) : null;
+  if (del) td.append(' ', del);
   return td;
 }
 

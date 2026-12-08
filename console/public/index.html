@@ -44,11 +44,24 @@
         <label class="check"><input type="checkbox" id="show-all"> Show cleared</label>
         <button id="clear-list" type="button" class="secondary">Clear list</button>
       </div>
-      <p class="muted small"><span id="share-line" hidden>Files are on <code id="share-url"></code>. </span>Clearing the list only hides entries here — files on disk are never deleted.</p>
+      <p class="muted small"><span id="share-line" hidden>Files are on <code id="share-url"></code>. </span>Clearing the list only hides entries here. Deleting a file moves it to the trash below (when enabled); nothing is erased until the trash is emptied or expires.</p>
       <div class="table-wrap">
         <table>
           <thead><tr><th>Clip</th><th>Take</th><th>Input</th><th>Start (local)</th><th>Duration</th><th>Size</th><th>File</th><th></th></tr></thead>
           <tbody id="recordings"><tr><td colspan="8" class="muted">loading…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+    <section id="trash" data-admin hidden>
+      <div class="section-head">
+        <h2>Trash</h2>
+        <button id="trash-empty" type="button" class="danger" hidden>Empty trash</button>
+      </div>
+      <p id="trash-note" class="muted small"></p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>File</th><th>Deleted</th><th>By</th><th>Size</th><th>Removed for good</th><th></th></tr></thead>
+          <tbody id="trash-items"></tbody>
         </table>
       </div>
     </section>

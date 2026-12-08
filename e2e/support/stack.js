@@ -6,7 +6,7 @@
 
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +14,12 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const dir = mkdtempSync(join(tmpdir(), 'c2c-e2e-'));
 mkdirSync(join(dir, 'rec'));
+// Two finished recordings (with OME sidecars) for the download / delete / trash spec.
+mkdirSync(join(dir, 'rec', 'E2E', 'cam1'), { recursive: true });
+for (const n of ['demo_T001_2026-12-08_10-00-00_s0', 'demo_T002_2026-12-08_10-05-00_s0']) {
+  writeFileSync(join(dir, 'rec', 'E2E', 'cam1', `${n}.ts`), `video:${n}`);
+  writeFileSync(join(dir, 'rec', 'E2E', 'cam1', `${n}.xml`), `<files><file><id>${n}</id><stream>cam1</stream><recordTime>65000</recordTime><startTime>2026-12-08T10:00:00.000+00:00</startTime><finishTime>2026-12-08T10:01:05.000+00:00</finishTime><metadata>{"shoot":"E2E","clip":"demo","input":"cam1","take":${n.includes('T002') ? 2 : 1}}</metadata></file></files>`);
+}
 const port = Number(process.env.E2E_PORT || 20810);
 
 const listen = (server) => new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
@@ -85,6 +91,7 @@ const child = spawn(process.execPath, [join(root, 'console', 'src', 'server.js')
     EGRESS_STATUS_URL: `http://127.0.0.1:${egressPort}`,
     SWITCHER_STATUS_URL: `http://127.0.0.1:${Number(process.env.E2E_SWITCHER_PORT || port + 1)}`,
     RECORDINGS_DIR: join(dir, 'rec'),
+    RECORDINGS_DELETE_ENABLED: '1',
     STATE_FILE: join(dir, 'state.json'),
     INPUTS_FILE: join(dir, 'inputs.json'),
     PIPELINES_FILE: join(dir, 'pipelines.json'),

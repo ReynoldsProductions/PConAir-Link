@@ -3,7 +3,7 @@
 // bytes (never the client's name or Content-Type), the size cap is enforced while streaming, and
 // ffprobe confirms the file really is a PNG/JPEG within the dimension cap before it is renamed in.
 
-import { open, mkdir, readdir, rename, rm, stat, chmod, readFile, writeFile, symlink } from 'node:fs/promises';
+import { open, mkdir, readdir, rename, rm, stat, chmod, readFile, writeFile, symlink, readlink } from 'node:fs/promises';
 import { spawn as nodeSpawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { join, dirname } from 'node:path';
@@ -371,6 +371,14 @@ export function createMediaStore({
     return index.get(name);
   }
 
+  // True while a replay clip that is still being cut reads from this (real) recording path: it must not be moved away.
+  async function sourceBusy(real) {
+    for (const [name, entry] of index) {
+      if (entry.state === 'conforming' && (await readlink(srcFile(name)).catch(() => null)) === real) return true;
+    }
+    return false;
+  }
+
   const list = () => [...index.values()].sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt));
   // Names a pipeline may reference: stills and loops that are ready.
   const names = () => [...index.values()].filter((e) => e.state === 'ready').map(({ name }) => ({ name }));
@@ -426,5 +434,5 @@ export function createMediaStore({
     return { type: 'image/png', body: await readFile(DEFAULT_SLATE_PATH) };
   }
 
-  return Object.freeze({ load, upload, recordingFiles, recordingInfo, recordingFrame, importClip, list, names, has, exists, remove, thumb, defaultSlate, idle });
+  return Object.freeze({ load, upload, recordingFiles, recordingInfo, recordingFrame, importClip, sourceBusy, list, names, has, exists, remove, thumb, defaultSlate, idle });
 }

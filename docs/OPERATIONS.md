@@ -54,6 +54,22 @@ for why (an idle port with nothing listening is lower-risk than one with an alwa
 - **Start/Stop** per card, or **Start all / Stop all**. Start all only starts inputs with signal.
 - When a camera drops, OME ends that recording. Press Start again once the signal is back.
 
+## Download and delete recordings
+
+- **Download**: the **Download** link on each finished row of the Recordings list (operators and admins; resumable, not available to the API key).
+- **Delete** (admin, off by default): moves the file and its `.xml` sidecar to `<recordings>/.trash/` after a second click on the button. Nothing is erased yet. The **Trash** section lists everything with **Restore**, **Delete now** and **Empty trash** (each erase also needs a second click). Items are removed automatically after `C2C_TRASH_RETENTION_DAYS` (default 30), checked hourly.
+- It refuses a file that belongs to a take still recording (or if OME can't be asked), and one a replay clip is still being cut from.
+- **Turn it on** in `.env`, then `docker compose up -d` (recreate, not restart):
+
+  ```
+  C2C_RECORDINGS_DELETE=1
+  C2C_RECORDINGS_MOUNT=rw
+  C2C_CONSOLE_USER=0:0
+  ```
+
+  OME creates the shoot folders as root, so the console needs to run as root to move files out of them. That is the cost of this feature: the console container then has write access to the recordings and owns new files in `./data`. Leave all three unset to keep the console unable to touch recordings. The trash sits inside the recordings folder (same disk, so a delete is an instant move and frees no space until the trash is purged).
+- Clearing the list is unchanged: it only hides entries.
+
 ## Bitfocus Companion (v5)
 
 1. Build the package: `cd companion-module && yarn install && yarn package` (Node 26, Yarn 4 via corepack)

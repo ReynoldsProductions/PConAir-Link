@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { loadConfig, ConfigError } from './config.js';
 import { createOmeClient } from './ome-client.js';
 import { listRecordings } from './recordings.js';
+import { createTrash } from './trash.js';
 import { createApp } from './app.js';
 import { createStateStore } from './state.js';
 import { createInputsStore, generatePassphrase } from './inputs-config.js';
@@ -76,13 +77,19 @@ async function relayStatus() {
 }
 
 const recording = createRecordingService({ config, ome, state, inputs, pipelines, relayStatus });
+const trash = createTrash({ root: config.recordingsDir, enabled: config.recordingsDeleteEnabled, retentionDays: config.trashRetentionDays, activeTakes: recording.activeTakes, sourceBusy: media.sourceBusy, log: console });
+if (trash.enabled) {
+  const sweep = () => trash.autoPurge().then((r) => r.purged && console.info(`[trash] retention: purged ${r.purged} item(s)`)).catch((err) => console.error(`[trash] retention sweep failed: ${err.message}`));
+  sweep();
+  setInterval(sweep, 3_600_000).unref();
+}
 const publicDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const trust = config.trustProxy ? createTrustMatcher(config.trustedProxies, {}) : null;
 await trust?.start();
 const thumbSize = { width: config.thumbsWidth, height: config.thumbsHeight, quality: config.thumbsQuality };
 const thumbs = createThumbs({ template: config.thumbsSourceTemplate || DEFAULT_SOURCE_TEMPLATE, inputs, pipelines, max: config.thumbsMax, idleMs: config.thumbsIdleMs, size: thumbSize, ffmpegBin: config.ffmpegBin, log: console });
 const statics = createStaticThumbs({ ffmpegBin: config.ffmpegBin, slatePath: DEFAULT_SLATE_PATH, size: thumbSize });
-const handler = createApp({ trust, config, recording, inputs, state, publicDir, listRecordings: () => listRecordings(config.recordingsDir), pipelines, egressClient, switcher, presets: PRESETS, capabilities: () => switcher.capabilities(), media, thumbs, statics, users, audit });
+const handler = createApp({ trust, config, recording, inputs, state, publicDir, listRecordings: () => listRecordings(config.recordingsDir), pipelines, egressClient, switcher, presets: PRESETS, capabilities: () => switcher.capabilities(), media, trash, thumbs, statics, users, audit });
 createFailoverWatcher({ switcher, audit }).start();
 
 if (config.trustProxy && !config.trustedProxies.length) {
