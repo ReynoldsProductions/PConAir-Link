@@ -62,3 +62,13 @@ exact exit test from the phase table, and "do not edit files owned by another la
 | S5 | `console/src/pipelines/switcher-client.js` |
 | S6 | `console/public/schedule*.js`, page markup, `e2e/tests/schedule.spec.js` |
 | S7 | `companion-module/` |
+
+## Status
+
+Updated by the orchestrator as lanes move. States: todo, running, PR open, merged.
+
+| ID | State | PR |
+|---|---|---|
+| S0 | todo | |
+| S1 | todo | |
+| S2-S11 | todo | |
