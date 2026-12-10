@@ -1,0 +1,57 @@
+version: 2
+updates:
+  # npm packages
+  - package-ecosystem: npm
+    directory: /console
+    schedule: { interval: weekly }
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: npm
+    directory: /switcher
+    schedule: { interval: weekly }
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: npm
+    directory: /e2e
+    schedule: { interval: weekly }
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: npm
+    directory: /companion-module
+    schedule: { interval: weekly }
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  # Docker base images (each directory containing Dockerfile*)
+  - package-ecosystem: docker
+    directories:
+      - /console
+      - /switcher
+      - /switcher/engine
+      - /encoder
+      - /deploy/proxy
+      - /tools/sbc-stream
+      - /test/integration/netimp
+      - /spikes/0.2a-strom
+    schedule: { interval: weekly }
+
+  # docker-compose image tags
+  - package-ecosystem: docker-compose
+    directories:
+      - /deploy
+      - /deploy/dmz
+      - /tools/tap/rig
+      - /spikes/0.2a-strom
+    schedule: { interval: weekly }
+
+  # GitHub Actions used in .github/workflows
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      actions:
+        patterns: ["*"]
