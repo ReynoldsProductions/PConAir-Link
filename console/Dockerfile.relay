@@ -4,7 +4,7 @@
 # Sony FX2's SRT handshake ("Error opening input: I/O error"), verified 2026-11-24.
 # Node 24 is copied from the official Debian image (both pinned by digest).
 FROM node@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS node
-FROM linuxserver/ffmpeg@sha256:66fa8e2351fb78f9dad2c59c946be2658edcc529339320da3f2cf788312368af
+FROM linuxserver/ffmpeg@sha256:e8310ad08911ce7adada3a4d84f25050ded91fbe28beb58a6dff4338d824f809
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 WORKDIR /app
 COPY package.json ./
