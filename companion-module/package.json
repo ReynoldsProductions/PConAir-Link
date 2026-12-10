@@ -4,6 +4,7 @@
 	"main": "dist/main.js",
 	"type": "module",
 	"scripts": {
+		"postinstall": "husky",
 		"format": "prettier -w .",
 		"package": "run build && companion-module-build",
 		"build": "rimraf dist && run build:main",
@@ -11,7 +12,8 @@
 		"dev": "tsc -p tsconfig.build.json --watch",
 		"lint:raw": "eslint",
 		"lint": "run lint:raw .",
-		"test": "node --test test/*.test.mjs"
+		"test": "node --test test/*.test.mjs",
+		"version:set": "node scripts/set-version.mjs"
 	},
 	"license": "MIT",
 	"repository": {
@@ -47,5 +49,5 @@
 		]
 	},
 	"packageManager": "yarn@4.18.1",
-	"description": "Bitfocus Companion module for the PConAir Link console (SRT recording, pipelines, scheduled playout)"
+	"description": "Control the PConAir Link console: SRT recording, shoot/clip/take naming, signal tally, program pipelines, master control and scheduled playout"
 }

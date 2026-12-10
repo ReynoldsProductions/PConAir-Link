@@ -78,7 +78,7 @@ Companion module and the console UI are updated in this change. Bearer-token cli
 | Old | New |
 |---|---|
 | package/dir name `companion-module-c2c-console` | `companion-module-pcl-console` |
-| manifest `id` `c2c-console` | `pcl-console`, with `"legacyIds": ["c2c-console"]` so Companion migrates existing connections |
+| manifest `id` `c2c-console` | `pcl-console` (no `legacyIds`, so Companion does not migrate old connections: re-create them) |
 | `shortname` `c2c` | `pcl` |
 | error class `C2CError`, client `C2CClient` | `PclError`, `PclClient` |
 | variable references `$(c2c:...)` | `$(pcl:...)` (these follow the connection label; check any connection whose label was still `c2c`) |
@@ -88,7 +88,6 @@ Companion module and the console UI are updated in this change. Bearer-token cli
 | Name | Where | Why kept |
 |---|---|---|
 | `c2c-pipelines-secret-v1` | `console/src/secrets-box.js`, AES-GCM associated data | Part of the authentication of every `enc:v1:` value in `pipelines.json`. Changing it makes already-encrypted stream keys and passphrases undecryptable. |
-| `c2c-console` | Companion manifest `legacyIds` | Companion's own id-migration field. |
 
 No other persisted file name, JSON key, cookie, volume or DB key contained `c2c`. Test temp-directory prefixes were
 renamed freely.
@@ -135,9 +134,9 @@ curl -s -u "$USER:$PASS" http://localhost:3020/api/status
 Keep the same value for the secrets key: only the variable name changes (`C2C_SECRETS_KEY` to `PCL_SECRETS_KEY`).
 Users are asked to log in again once (new container, new session store).
 
-Then in Companion: import the new `companion-module-pcl-console` package. The `legacyIds` entry carries existing
-connections over to the new module id; confirm the connection comes back with its settings. Update any script or
-button that sends `X-C2C-Request`.
+Then in Companion: import the new `companion-module-pcl-console` package and re-create the connection (the new
+module id does not carry old `c2c-console` connections over, and buttons that used it need re-pointing to the new
+connection). Update any script or button that sends `X-C2C-Request`.
 
 ## 3. Cutover: DMZ edge host
 

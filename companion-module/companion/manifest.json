@@ -4,7 +4,7 @@
 	"id": "pcl-console",
 	"name": "PConAir Link",
 	"shortname": "pcl",
-	"description": "Start/stop recording, shoot & clip naming, take numbers and signal tally for the PConAir Link console",
+	"description": "Control the PConAir Link console: SRT recording, shoot/clip/take naming, signal tally, program pipelines, master control and scheduled playout",
 	"version": "0.1.0",
 	"license": "MIT",
 	"repository": "git+https://github.com/ReynoldsProductions/PConAir-Link.git",
@@ -20,7 +20,6 @@
 		"apiVersion": "0.0.0",
 		"entrypoint": "../dist/main.js"
 	},
-	"legacyIds": ["c2c-console"],
 	"manufacturer": "Reynolds Productions",
 	"products": ["PConAir Link"],
 	"keywords": ["srt", "recording", "ovenmediaengine", "sony", "camera"]

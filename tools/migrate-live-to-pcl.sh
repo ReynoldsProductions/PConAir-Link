@@ -161,5 +161,5 @@ Old images were kept. To roll back:
   cp docker-compose.yml.bak-$TS-pcl docker-compose.yml; cp .env.bak-$TS-pcl .env
   mv pcl-console c2c-console; mv pcl-switcher c2c-switcher
   docker compose up -d ${RUNNING_NEW[*]//pcl-/c2c-}
-Users are asked to log in again once. Update Companion (new module id, legacyIds carries connections over).
+Users are asked to log in again once. Update Companion (new module id: re-create the connection).
 EOF

@@ -48,6 +48,13 @@ jobs:
       - run: yarn build
       - run: yarn lint
       - run: yarn test
+      # Builds the importable package (Companion: Modules -> Import module package).
+      - run: yarn package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: companion-module-pcl-console
+          path: companion-module/pcl-console-*.tgz
+          if-no-files-found: error
 
   images:
     name: Docker image builds

@@ -104,7 +104,7 @@ Each finished recording has a **Download** link (HTTP, resumable). Admins can al
 The product is **PConAir Link**; the short prefix is `pcl`. Images, containers, services and packages are named
 `pcl-console`, `pcl-relay`, `pcl-switcher`, `pcl-egress`, `pcl-proxy`; environment variables start with `PCL_`; the
 CSRF header is `X-PCL-Request`; the Docker Compose project is `pconair-link`; the Companion module id is
-`pcl-console` (with `legacyIds: ["c2c-console"]` so installed connections carry over). The GitHub repository is still
+`pcl-console`. The GitHub repository is still
 named `SRT_Recorder`. Coming from the old `c2c-*` names? See [docs/RENAME_MIGRATION.md](docs/RENAME_MIGRATION.md).
 
 ## Ports
