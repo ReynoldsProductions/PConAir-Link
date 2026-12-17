@@ -8,7 +8,7 @@
 # Python 3 + PyGObject for the engine. The NVIDIA container runtime injects the driver libraries
 # (libcuda, libnvcuvid, libnvidia-encode, nvidia-smi) at run time.
 # Node 24 is copied from the official Debian image (both pinned by digest), as in Dockerfile.egress.
-FROM node@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS node
+FROM node@sha256:dbb2466ce9312874d6fb2e7424c0b85a11ba3da17d1c322d0760c78c47d031ff AS node
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
 ENV DEBIAN_FRONTEND=noninteractive
