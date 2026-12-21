@@ -11,7 +11,7 @@ const denied = (claims, policy, reason) => assert.throws(() => identityFromClaim
 
 test('a verified Workspace account becomes a frozen identity keyed by sub', () => {
   const id = identityFromClaims(good, GOOGLE);
-  assert.deepEqual({ ...id, groups: [...id.groups] }, { provider: 'google', subject: '1098765', email: 'Alice@Example.com', name: 'Alice', groups: [], hd: 'example.com' });
+  assert.deepEqual({ ...id, groups: [...id.groups] }, { provider: 'google', subject: '1098765', email: 'Alice@Example.com', emailVerified: true, name: 'Alice', groups: [], hd: 'example.com' });
   assert.ok(Object.isFrozen(id));
 });
 
@@ -36,11 +36,15 @@ test('a missing subject or malformed claims are denied', () => {
   denied({ ...good, sub: 7 }, GOOGLE, 'subject_missing');
   denied({ ...good, name: 'x'.repeat(300) }, GOOGLE, 'bad_claims');
   denied({ ...good, name: 'bad\u0000name' }, GOOGLE, 'bad_claims');
+  denied({ ...good, name: 'evil\u202Eeman' }, GOOGLE, 'bad_claims');
+  denied({ ...good, email: 'alic\u00e9@example.com' }, GOOGLE, 'bad_claims');
+  denied({ ...good, sub: 'sub\u200Bx' }, GOOGLE, 'bad_claims');
 });
 
 test('generic provider: an unverified email is dropped (cannot match an email rule), hd is ignored', () => {
   const id = identityFromClaims({ sub: 'u1', email: 'a@b.test', email_verified: false, hd: 'example.com' }, GENERIC);
   assert.equal(id.email, '');
+  assert.equal(id.emailVerified, false);
   assert.equal(id.hd, '');
   assert.equal(identityFromClaims({ sub: 'u1', email: 'a@b.test', email_verified: true }, GENERIC).email, 'a@b.test');
   assert.equal(identityFromClaims({ sub: 'u1', name: 42 }, GENERIC).name, '');

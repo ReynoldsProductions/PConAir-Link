@@ -42,7 +42,7 @@ export function createAdminRoutes({ users, audit, providerLabel, sessions }) {
   async function changePassword(principal, body) {
     if (!isPerson(principal.kind)) throw new HttpError(403, 'only a signed-in person has a password');
     // 403 (Stage 2 decision): an SSO principal has no users.json record and no password here.
-    if (isSso(principal)) throw new HttpError(403, `your account is managed by ${providerLabel ?? principal.provider}: change your password there`);
+    if (isSso(principal)) throw new HttpError(403, `SSO accounts have no password here: your account is managed by ${providerLabel ?? principal.provider}, change your password there`);
     if (!(await users.verify(principal.user, body.currentPassword))) throw new HttpError(403, 'current password is wrong');
     await users.setPassword(principal.user, body.newPassword);
     // Changing a password ends that user's sessions (session principals must sign in again).

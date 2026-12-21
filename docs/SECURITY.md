@@ -198,7 +198,7 @@ namespace and button label; default `google`, `okta` or `oidc` from the issuer).
   `sub`, so the console user is `google:<sub>`; `GET /api/me` also returns `provider`, `email` and `name`.
 - **Session.** A successful login destroys any session the browser presented and creates an SSO session (Stage 1 cookie, Max-Age =
   `SESSION_SSO_ABSOLUTE_HOURS`, default 8). Role changes for SSO users take effect when the rules change (every SSO session is then dropped)
-  or at the next login. SSO sessions get the same CSRF and origin checks as password sessions. `POST /api/me/password` answers 409
+  or at the next login. SSO sessions get the same CSRF and origin checks as password sessions. `POST /api/me/password` answers 403
   ("managed by Google") for them; they never resolve to a local account.
 - **Revoking access now.** `POST /api/sessions/<provider:subject>/revoke` (admin only, audited as `sessions.revoke`) ends every session of
   that SSO identity at once, without waiting for `SESSION_SSO_ABSOLUTE_HOURS`. It does not stop a new sign-in: also remove or suspend the

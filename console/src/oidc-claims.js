@@ -7,7 +7,8 @@
 //   hostedDomains         non-empty: the hd claim must be present and one of these (lowercase). Google Workspace only
 //                         asserts hd for accounts it manages, so a consumer account (no hd) or another tenant is denied
 //                         here, before any role rule runs. Empty: hd is ignored (set to '') because only Google asserts it.
-// The subject is the provider's stable `sub` (not the email, which can be renamed or reassigned).
+// The subject is the provider's stable `sub` (never the email, which can be renamed or reassigned). Emails and hd must be
+// ASCII and names free of control/format characters (identity.js); anything else is denied as bad_claims.
 // Denials throw OidcDeniedError with a short machine-readable `reason` (audited) and a person-readable message.
 // Shared by every OIDC provider (Google now, Okta in Stage 4).
 
@@ -50,7 +51,8 @@ export function identityFromClaims(claims, policy) {
   const email = checkEmail(claims, Boolean(policy.requireVerifiedEmail));
   const hd = checkHostedDomain(claims, policy.hostedDomains ?? []);
   try {
-    return normalizeIdentity({ provider: policy.provider, subject, email, name: str(claims.name), groups: [], hd });
+    // emailVerified and hd come only from these verified claims (identity.js trust rule); email rules need emailVerified.
+    return normalizeIdentity({ provider: policy.provider, subject, email, emailVerified: Boolean(email), name: str(claims.name), groups: [], hd });
   } catch (err) {
     if (err instanceof IdentityError) deny('bad_claims', 'The sign-in provider sent account details this console cannot use.');
     throw err;

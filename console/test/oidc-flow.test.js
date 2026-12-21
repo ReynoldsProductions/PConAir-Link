@@ -259,12 +259,12 @@ test('SSO session: API calls work, CSRF and origin checks still apply, role-rule
   } finally { await t.close(); }
 });
 
-test('SSO session: change-password is a clear 409, never a local user, and the users table is unaffected', async () => {
+test('SSO session: change-password is a clear 403, never a local user, and the users table is unaffected', async () => {
   const t = await app();
   try {
     const cookie = sessionCookie((await fullLogin(t)).res);
     const res = await fetch(`${t.base}/api/me/password`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-PCL-Request': '1', 'Sec-Fetch-Site': 'same-origin', Cookie: cookie, ...HTTPS }, body: JSON.stringify({ currentPassword: 'x'.repeat(12), newPassword: 'y'.repeat(12) }) });
-    assert.equal(res.status, 409);
+    assert.equal(res.status, 403);
     assert.match((await res.json()).error, /managed by Google/);
   } finally { await t.close(); }
 });
