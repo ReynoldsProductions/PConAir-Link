@@ -38,6 +38,7 @@ export function createSessionRoutes({ sessions, users, throttle, userThrottle, a
     if (!who) return failed({ name: body.username, ip, userKey });
     throttle.succeed(ip);
     userThrottle.succeed(userKey);
+    sessions.destroy(sessionIdFrom(req, secure)); // a new login replaces any session this browser already holds (no fixation)
     const id = await sessions.create(users.view(who.name));
     await record({ actor: who.name, role: who.role, ip, action: 'login.success' });
     return {

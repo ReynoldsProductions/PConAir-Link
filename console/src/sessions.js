@@ -17,7 +17,7 @@ const hashId = (id) => createHash('sha256').update(id).digest('hex');
 const stampOf = (user) => `${user.createdAt ?? ''}|${user.updatedAt ?? ''}`;
 const validRecord = (r) => r && typeof r.user === 'string' && typeof r.role === 'string' && typeof r.stamp === 'string' && Number.isFinite(r.created) && Number.isFinite(r.seen);
 
-export function createSessionStore({ users, clock = () => Date.now(), idleMs = 2 * 3_600_000, absoluteMs = 12 * 3_600_000, maxSessions = 1000, file = null, persistEveryMs = 60_000, log = console } = {}) {
+export function createSessionStore({ users, clock = () => Date.now(), idleMs = 2 * 3_600_000, absoluteMs = 12 * 3_600_000, maxSessions = 1000, maxPerUser = 10, file = null, persistEveryMs = 60_000, log = console } = {}) {
   let sessions = new Map(); // hash -> { user, role, stamp, created, seen }
   let saved = 0;
   let queue = Promise.resolve();
@@ -41,7 +41,8 @@ export function createSessionStore({ users, clock = () => Date.now(), idleMs = 2
     try {
       const parsed = JSON.parse(await readFile(file, 'utf8'));
       const now = clock();
-      const entries = Object.entries(parsed?.sessions ?? {}).filter(([, rec]) => validRecord(rec) && !expired(rec, now));
+      // Records stamped in the future (clock moved back, or a tampered file) would never expire: drop them.
+      const entries = Object.entries(parsed?.sessions ?? {}).filter(([, rec]) => validRecord(rec) && rec.created <= now && rec.seen <= now && !expired(rec, now));
       sessions = new Map(entries);
     } catch (err) {
       if (err.code !== 'ENOENT') log.error(`[sessions] ignoring unreadable ${file}: ${err.message}`);
@@ -54,6 +55,10 @@ export function createSessionStore({ users, clock = () => Date.now(), idleMs = 2
   async function create(user) {
     const now = clock();
     prune(now);
+    // Per-user cap first, so one account looping logins evicts only its own oldest sessions, never other users'.
+    const mine = [...sessions].filter(([, rec]) => rec.user === user.name).sort((a, b) => a[1].seen - b[1].seen);
+    const evict = new Set(mine.slice(0, Math.max(0, mine.length - maxPerUser + 1)).map(([key]) => key));
+    sessions = new Map([...sessions].filter(([key]) => !evict.has(key)));
     if (sessions.size >= maxSessions) {
       const oldest = [...sessions].sort((a, b) => a[1].seen - b[1].seen)[0];
       sessions = new Map([...sessions].filter(([key]) => key !== oldest[0]));
@@ -78,6 +83,7 @@ export function createSessionStore({ users, clock = () => Date.now(), idleMs = 2
     if (!rec) return null;
     const now = clock();
     const current = users.view(rec.user);
+    // The stamp (createdAt|updatedAt) already changes on a role change; the explicit role check is belt-and-braces.
     if (expired(rec, now) || !current || current.role !== rec.role || stampOf(current) !== rec.stamp) {
       drop(key);
       return null;

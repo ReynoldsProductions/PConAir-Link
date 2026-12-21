@@ -143,11 +143,12 @@ redirects to HTTPS (credentials are never accepted there). Set `PCL_TRUST_PROXY=
   forwarded host is believed only from a trusted proxy). This is enforced at all three guard sites (`gate()` in `app.js`, `routes/pipelines.js`,
   `routes/media.js`) by one function in `console/src/csrf.js`, which fails closed: any principal kind not explicitly listed as non-ambient
   (Bearer, sync token) is guarded. `test/csrf.test.js` fails if a new kind skips it. The login and logout endpoints are guarded the same way.
+- **Basic clients over HTTPS.** Where login is possible the console no longer sends a `WWW-Authenticate` challenge, so a non-browser Basic client that waits for the challenge before sending credentials now fails over the HTTPS URL. Send credentials preemptively, or use Bearer. Bearer and plain-HTTP Basic are unaffected.
 - **Audit.** Entries from a session have `via: "session"` (plus `login.success`, `login.failure`, `login.lockout`, `logout`).
 - **Restart behavior.** Sessions are in memory by default: a console restart signs everyone out. Set `SESSIONS_FILE` (for example
   `/data/sessions.json`, mode 0600) to keep them across restarts; the file holds only hashed ids and is reloaded at start (expired and
   invalid entries are dropped, an unreadable file is logged and ignored). File-backed is not the default.
-- **Limits.** At most 1000 live sessions (the least recently used is evicted).
+- **Limits.** At most 1000 live sessions and 10 per user (the least recently used of that user is evicted first). A new login destroys any session the browser presented. Changing your own password returns `sessionEnded: true`.
 
 ## Secrets at rest
 

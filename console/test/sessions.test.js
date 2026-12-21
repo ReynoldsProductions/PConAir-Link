@@ -190,3 +190,38 @@ test('cookies: parse and serialize', () => {
   assert.equal(serializeCookie('n', 'v', { maxAge: 5, secure: true }), 'n=v; Path=/; HttpOnly; SameSite=Lax; Max-Age=5; Secure');
   assert.equal(serializeCookie('n', 'v', { maxAge: 0 }), 'n=v; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
 });
+
+test('per-user cap: looping logins evicts only that user\'s oldest sessions', async () => {
+  const bob = { name: 'bob', role: 'operator', createdAt: 't' };
+  const users = fakeUsers([alice, bob]);
+  let now = 1000;
+  const store = createSessionStore({ users, clock: () => now, idleMs: MIN, absoluteMs: 10 * MIN, maxPerUser: 3, log: quiet });
+  const keep = await store.create(alice); now += 1;
+  const bobIds = [];
+  for (let i = 0; i < 5; i += 1) { bobIds.push(await store.create(bob)); now += 1; }
+  assert.ok(store.resolve(keep));
+  assert.equal(store.size(), 4);
+  assert.equal(store.resolve(bobIds[0]), null);
+  assert.equal(store.resolve(bobIds[1]), null);
+  assert.ok(store.resolve(bobIds[4]));
+});
+
+test('file-backed: records dated in the future are dropped on load', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pcl-sess-'));
+  try {
+    const file = join(dir, 'sessions.json');
+    const users = fakeUsers([alice]);
+    const mk = (now) => createSessionStore({ users, clock: () => now, idleMs: 30 * MIN, absoluteMs: 480 * MIN, file, log: quiet });
+    const later = mk(10_000_000);
+    await later.load();
+    await later.create(alice);
+    await later.flush();
+    assert.equal(await mk(9_000_000).load(), 0); // clock moved back: created > now
+    const raw = JSON.parse(await readFile(file, 'utf8'));
+    const [key, rec] = Object.entries(raw.sessions)[0];
+    await writeFile(file, JSON.stringify({ version: 1, sessions: { [key]: { ...rec, created: 1, seen: 99_000_000 } } }));
+    assert.equal(await mk(10_000_000).load(), 0); // seen > now
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

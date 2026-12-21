@@ -277,3 +277,33 @@ test('cookie sessions never reach the relay sync path or the config of other kin
     assert.equal((await fetch(`${t.base}/api/relay/inputs`, { headers: authed(cookie) })).status, 403);
   } finally { await t.close(); }
 });
+
+test('a session id issued over trusted HTTPS is useless on a plain-HTTP request', async () => {
+  const t = await startTestApp({ configExtra: BEHIND_PROXY });
+  try {
+    const res = await login(t, 'engineer', PASS, { 'X-Forwarded-Proto': 'https' });
+    const id = res.headers.get('set-cookie').split(';')[0].split('=')[1];
+    assert.equal((await fetch(`${t.base}/api/me`, { headers: { Cookie: `__Host-pcl_session=${id}`, 'X-Forwarded-Proto': 'https' } })).status, 200);
+    assert.equal((await fetch(`${t.base}/api/me`, { headers: { Cookie: `pcl_session=${id}` } })).status, 401);
+    assert.equal((await fetch(`${t.base}/api/me`, { headers: { Cookie: `__Host-pcl_session=${id}` } })).status, 401);
+  } finally { await t.close(); }
+});
+
+test('an unknown Authorization scheme is not authenticated via a valid session cookie', async () => {
+  const t = await startTestApp({ configExtra: DEV });
+  try {
+    const cookie = cookieOf(await login(t));
+    assert.equal((await fetch(`${t.base}/api/me`, { headers: { Authorization: 'Foo x', Cookie: cookie } })).status, 401);
+  } finally { await t.close(); }
+});
+
+test('logging in again destroys the session the browser presented', async () => {
+  const t = await startTestApp({ configExtra: DEV });
+  try {
+    const old = cookieOf(await login(t));
+    const fresh = cookieOf(await login(t, 'engineer', PASS, { Cookie: old }));
+    assert.notEqual(fresh, old);
+    assert.equal((await fetch(`${t.base}/api/me`, { headers: authed(old) })).status, 401);
+    assert.equal((await fetch(`${t.base}/api/me`, { headers: authed(fresh) })).status, 200);
+  } finally { await t.close(); }
+});
