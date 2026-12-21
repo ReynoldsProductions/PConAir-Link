@@ -119,8 +119,9 @@ redirects to HTTPS (credentials are never accepted there). Set `PCL_TRUST_PROXY=
   `form-action 'self'`), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`.
   For requests that arrived over HTTPS the console adds `Strict-Transport-Security: max-age=31536000; includeSubDomains` and
   `upgrade-insecure-requests` (no mixed content). On plain HTTP neither is sent, so a LAN console without the proxy keeps working.
-- **Cookies.** The only cookie is the login session cookie (`__Host-pcl_session`): `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure`
-  whenever the request is HTTPS via a trusted proxy (or TLS directly). See "Sessions and the login page".
+- **Cookies.** The login session cookie (`__Host-pcl_session`) and, only while a single sign-on is in progress, the OIDC transaction cookie
+  (`__Host-pcl_oidc`, 10 minutes, deleted on the callback). Both are `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure`
+  whenever the request is HTTPS via a trusted proxy (or TLS directly). See "Sessions and the login page" and "Single sign-on (OIDC)".
 - The plain-HTTP console port stays published for Companion and old bookmarks (`CONSOLE_BIND=0.0.0.0`). Once everything uses HTTPS, set
   `CONSOLE_BIND=127.0.0.1` so Basic credentials can no longer be sent in clear over the LAN.
 
@@ -146,11 +147,14 @@ redirects to HTTPS (credentials are never accepted there). Set `PCL_TRUST_PROXY=
 - **Basic clients over HTTPS.** Where login is possible the console no longer sends a `WWW-Authenticate` challenge, so a non-browser Basic client that waits for the challenge before sending credentials now fails over the HTTPS URL. Send credentials preemptively, or use Bearer. Bearer and plain-HTTP Basic are unaffected.
 - **Audit.** Entries from a session have `via: "session"` (plus `login.success`, `login.failure`, `login.lockout`, `logout`).
 - **Restart behavior.** Sessions are in memory by default: a console restart signs everyone out. Set `SESSIONS_FILE` (for example
-  `/data/sessions.json`, mode 0600) to keep them across restarts; the file holds hashed ids (never a usable cookie) plus, for SSO sessions, the identity, and is reloaded at start (expired and
-  invalid entries are dropped, an unreadable file is logged and ignored). File-backed is not the default. SSO sessions also store the identity (email, name, groups, hd) in that file, still mode 0600.
+  `/data/sessions.json`, mode 0600) to keep them across restarts. The file never holds a usable cookie (ids are stored as SHA-256 hashes),
+  but it is not secret-free metadata: every record has the user, role and timestamps, and SSO records also hold the identity
+  (provider, subject, email, emailVerified, name, hosted domain, groups) and the role-rule version they were created under. No OIDC tokens are
+  stored anywhere. Keep it mode 0600 on the data volume. It is reloaded at start (expired and invalid entries are dropped, an unreadable
+  file is logged and ignored). File-backed is not the default.
 - **Limits.** At most 1000 live sessions and 10 per user (the least recently used of that user is evicted first). A new login destroys any session the browser presented. Changing your own password returns `sessionEnded: true`.
 
-## Identity providers and SSO sessions (Stage 2: seam only, no SSO login yet)
+## Identity providers and SSO sessions
 
 - **Provider order.** `authenticate(request)` (`console/src/auth.js`) tries bearer (API key), sync (relay token), session (cookie), then basic, and the first
   that claims the request decides. If an `Authorization` header is present at all, the session cookie is never consulted. The Basic digest cache lives
@@ -166,8 +170,44 @@ redirects to HTTPS (credentials are never accepted there). Set `PCL_TRUST_PROXY=
 - **SSO session revalidation.** SSO users have no `users.json` record, so their sessions are checked against the rule set instead: each session stores the
   identity and a hash of the rules it was created under, and is dropped on the next request if the rules changed (any change, including reordering) or no
   longer give the same role. SSO sessions also have their own absolute lifetime, `SESSION_SSO_ABSOLUTE_HOURS` (default 8, never longer than
-  `SESSION_ABSOLUTE_HOURS`). Local sessions keep the per-user check described above. There is no SSO login route yet; `createForIdentity` is the entry point for it.
+  `SESSION_ABSOLUTE_HOURS`). Local sessions keep the per-user check described above. `createForIdentity` is the entry point used by the OIDC callback (below).
 - **Sync token.** Still limited to `GET /api/relay/inputs`; a session of any provider is refused there (403), and the sync token is refused everywhere else.
+
+## Single sign-on (OIDC)
+
+One OpenID Connect provider per deployment (Google Workspace first; setup guide: `docs/OIDC_GOOGLE_SETUP.md`). Off unless `OIDC_ISSUER`,
+`OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and `OIDC_REDIRECT_URI` are all set; any `OIDC_*` variable without the rest stops the console at start
+with a message naming what is missing. OIDC on with no `OIDC_ROLE_RULES` also stops it (nobody could sign in). Google additionally needs
+`OIDC_HOSTED_DOMAIN`. Optional: `OIDC_SCOPES` (default `openid email profile`, must include `openid`) and `OIDC_PROVIDER_NAME` (the identity
+namespace and button label; default `google`, `okta` or `oidc` from the issuer). Error messages and logs name variables, never the secret.
+
+- **Flow.** `GET /auth/oidc/login` -> provider -> `GET /auth/oidc/callback` (both in `access.js` `PUBLIC_ROUTES`, 404 when OIDC is off).
+  Authorization Code with PKCE (S256) through `openid-client` (the protocol is not hand-written). Discovery from the issuer; the discovered
+  `issuer` must equal `OIDC_ISSUER`. ID tokens are verified against the provider's published keys (`jwks_uri`), and only RS256 and ES256 are
+  accepted, so `alg: none` and HS256 (a token "signed" with the client secret) are refused. State, nonce, issuer, audience, expiry and PKCE
+  are checked by the library. The token exchange uses the configured `OIDC_REDIRECT_URI` exactly (never the request's Host header).
+- **Transaction.** State, nonce, PKCE verifier and the post-login path are kept server side (in memory, at most 1000, 10 minutes); the
+  browser holds only a random 256-bit id in the `pcl_oidc` cookie. The callback takes the record (single use, even when it then fails) and
+  deletes the cookie, so a replayed or injected callback (login CSRF) has nothing to match. A restart abandons logins in progress.
+- **HTTPS.** Both routes obey the password-login rule: refused (403) over plain HTTP unless `PCL_ALLOW_INSECURE_LOGIN=1`. `OIDC_REDIRECT_URI`
+  must be `https://` (http only with the dev flag) and must end in `/auth/oidc/callback`.
+- **Who gets in** (`console/src/oidc-claims.js`, shared with later providers). Google: `email_verified` must be the boolean `true`, and the
+  `hd` (hosted domain) claim must be present and one of `OIDC_HOSTED_DOMAIN`. A personal Google account has no `hd` and is denied; an account
+  of another Workspace is denied even if an email rule would match it. Other providers: an unverified email is dropped, so it cannot match
+  an email rule, and `hd` is ignored. Then the role rules decide; an identity no rule maps is denied. The subject is the provider's stable
+  `sub`, so the console user is `google:<sub>`; `GET /api/me` also returns `provider`, `email` and `name`.
+- **Session.** A successful login destroys any session the browser presented and creates an SSO session (Stage 1 cookie, Max-Age =
+  `SESSION_SSO_ABSOLUTE_HOURS`, default 8). Role changes for SSO users take effect when the rules change (every SSO session is then dropped)
+  or at the next login. SSO sessions get the same CSRF and origin checks as password sessions. `POST /api/me/password` answers 409
+  ("managed by Google") for them; they never resolve to a local account.
+- **Redirects.** The only post-login destination is `returnTo` on the login URL, and only a same-origin relative path (no scheme, no `//`,
+  no backslash, not back into `/auth/` or `/login`); anything else becomes `/`.
+- **Throttling and audit.** Login starts are limited per address (30 a minute). Every failed callback counts toward the same per-address
+  lockout as password logins. Audit entries have `via: "oidc"`: `login.success` (actor `provider:subject`, role, email), `login.failure`
+  and `login.lockout` (with a short reason such as `hd_missing`, `email_not_verified`, `unmapped`, `no_transaction` or the library's
+  protocol error). Tokens are never logged or audited; protocol errors keep only the library's message and code.
+- **Dependency.** `openid-client` (and its two dependencies, `jose` and `oauth4webapi`, same author) is the console's only runtime npm
+  dependency, pinned by `package-lock.json` and installed with `npm ci --omit=dev --ignore-scripts` in the image. It is loaded only when OIDC is on.
 
 ## Secrets at rest
 
