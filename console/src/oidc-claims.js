@@ -1,12 +1,18 @@
 // ID token claims -> identity. Runs only on claims the OIDC library has already verified (signature, issuer, audience,
 // expiry, nonce); this module decides whether those verified claims describe someone this deployment accepts.
 //
-// policy: { provider, requireVerifiedEmail, hostedDomains }
+// policy: { provider, requireVerifiedEmail, hostedDomains, groupsClaim }
 //   requireVerifiedEmail  deny unless email is present and email_verified === true (boolean, not "true"). Google: on.
 //                         Off (other providers): an unverified email is dropped, so it can never match an email rule.
 //   hostedDomains         non-empty: the hd claim must be present and one of these (lowercase). Google Workspace only
 //                         asserts hd for accounts it manages, so a consumer account (no hd) or another tenant is denied
 //                         here, before any role rule runs. Empty: hd is ignored (set to '') because only Google asserts it.
+//   groupsClaim           non-empty (Okta/generic): that top-level claim must be absent or a list of strings; it becomes the
+//                         identity's groups (role rules match them exactly, case-sensitively). Absent = no groups (the role
+//                         rules then decide: a groups-only rule set denies). Any other type is denied as groups_invalid.
+//                         Empty (Google): groups are always [] whatever the token carries.
+// Okta/generic emails count as verified only when email_verified === true; an unverified email is dropped, so an email
+// rule never matches it. hd is never read for them. Role rules for Okta should be group based.
 // The subject is the provider's stable `sub` (never the email, which can be renamed or reassigned). Emails and hd must be
 // ASCII and names free of control/format characters (identity.js); anything else is denied as bad_claims.
 // Denials throw OidcDeniedError with a short machine-readable `reason` (audited) and a person-readable message.
@@ -42,6 +48,14 @@ function checkHostedDomain(claims, hostedDomains) {
   return hd;
 }
 
+function groupsFrom(claims, groupsClaim) {
+  if (!groupsClaim || !Object.hasOwn(claims, groupsClaim)) return [];
+  const raw = claims[groupsClaim];
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw) || !raw.every((g) => typeof g === 'string')) deny('groups_invalid', 'The sign-in provider sent group information this console cannot use.');
+  return raw;
+}
+
 // Returns a frozen identity or throws OidcDeniedError.
 export function identityFromClaims(claims, policy) {
   if (!policy?.provider) throw new TypeError('identityFromClaims: policy.provider is required');
@@ -52,7 +66,7 @@ export function identityFromClaims(claims, policy) {
   const hd = checkHostedDomain(claims, policy.hostedDomains ?? []);
   try {
     // emailVerified and hd come only from these verified claims (identity.js trust rule); email rules need emailVerified.
-    return normalizeIdentity({ provider: policy.provider, subject, email, emailVerified: Boolean(email), name: str(claims.name), groups: [], hd });
+    return normalizeIdentity({ provider: policy.provider, subject, email, emailVerified: Boolean(email), name: str(claims.name), groups: groupsFrom(claims, policy.groupsClaim), hd });
   } catch (err) {
     if (err instanceof IdentityError) deny('bad_claims', 'The sign-in provider sent account details this console cannot use.');
     throw err;
