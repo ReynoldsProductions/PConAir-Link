@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { join, dirname } from 'node:path';
-import { ROUTES, matchRoute, authorize, describe, pathKnown } from '../src/access.js';
+import { ROUTES, PUBLIC_ROUTES, matchPublic, matchRoute, authorize, describe, pathKnown } from '../src/access.js';
 import { startTestApp, AUTH, OP_AUTH, API_KEY } from './helpers.js';
 
 // One concrete request per route id. Adding a route to ROUTES without adding it here fails the first test.
@@ -77,6 +77,9 @@ const CALLERS = {
   admin: AUTH,
   apikey: `Bearer ${API_KEY}`,
 };
+
+// Session callers sign in once (dev flag: plain HTTP) and must land exactly where Basic callers of the same role do.
+const SESSION_CALLERS = { sessionOperator: ['op1', 'operator-pass-12345', 'operator'], sessionAdmin: ['engineer', 'correct-horse-battery', 'admin'] };
 
 const refused = (status, text) => status === 401 || (status === 403 && /requires the|API key may not use/.test(text));
 
@@ -160,6 +163,50 @@ test('every route, every caller: lands on the declared role', async () => {
   } finally {
     await t.close();
   }
+});
+
+test('every route, session callers: same verdicts as Basic callers of the same role', async () => {
+  const t = await startTestApp({ configExtra: { allowInsecureLogin: true } });
+  try {
+    const cookies = {};
+    for (const [who, [username, password]] of Object.entries(SESSION_CALLERS)) {
+      const res = await fetch(`${t.base}/login`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-PCL-Request': '1', 'Sec-Fetch-Site': 'same-origin' }, body: JSON.stringify({ username, password }) });
+      assert.equal(res.status, 200);
+      cookies[who] = res.headers.get('set-cookie').split(';')[0];
+    }
+    for (const route of ROUTES) {
+      const [method, path, body] = SAMPLES[route.id];
+      for (const [who, [, , role]] of Object.entries(SESSION_CALLERS)) {
+        const headers = { 'X-PCL-Request': '1', 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/json', Cookie: cookies[who] };
+        const res = await fetch(t.base + path, { method, headers, body: method === 'GET' || method === 'DELETE' || body === undefined ? undefined : JSON.stringify(body) });
+        const text = await res.text();
+        const allowed = role === 'admin' || route.role === 'operator';
+        const label = `${who} ${method} ${path} -> ${res.status} ${text.slice(0, 80)}`;
+        if (allowed) assert.ok(!refused(res.status, text), label);
+        else assert.ok(res.status === 403 && refused(res.status, text), label);
+        // Sessions that the route itself ended (own password change) must be re-established for the next route.
+        if (route.id === 'me.password') {
+          const again = await fetch(`${t.base}/login`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-PCL-Request': '1', 'Sec-Fetch-Site': 'same-origin' }, body: JSON.stringify({ username: SESSION_CALLERS[who][0], password: SESSION_CALLERS[who][1] }) });
+          cookies[who] = again.headers.get('set-cookie').split(';')[0];
+        }
+      }
+    }
+  } finally {
+    await t.close();
+  }
+});
+
+test('pre-auth routes (login, logout, login page) are listed in the table', () => {
+  assert.deepEqual(PUBLIC_ROUTES.map((r) => r.id), ['login.page', 'login.assets', 'login', 'logout']);
+  assert.equal(matchPublic('POST', '/login')?.route.id, 'login');
+  assert.equal(matchPublic('POST', '/logout')?.route.id, 'logout');
+  assert.equal(matchPublic('GET', '/login')?.route.id, 'login.page');
+  assert.equal(matchPublic('GET', '/login.js')?.route.id, 'login.assets');
+  assert.equal(matchPublic('GET', '/style.css')?.route.id, 'login.assets');
+  assert.equal(matchPublic('GET', '/logout'), null);
+  assert.equal(matchPublic('PUT', '/login'), null);
+  assert.equal(matchPublic('GET', '/index.html'), null);
+  for (const r of PUBLIC_ROUTES) assert.ok(!r.re.test('/api/x') && r.methods.every((m) => ['GET', 'POST'].includes(m)), `${r.id}: pre-auth routes live outside /api`);
 });
 
 test('an /api path with no table entry is refused for everyone, even admin', async () => {
