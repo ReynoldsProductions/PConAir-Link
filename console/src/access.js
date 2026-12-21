@@ -97,11 +97,18 @@ export const ROUTES = Object.freeze([
 // Routes reachable without credentials (outside /api, so the table above stays "everything needs a role"):
 // the login page and its two assets, and the two session endpoints. POST /login verifies a password itself
 // (throttled, audited); POST /logout and POST /login are CSRF-guarded like any session request (see csrf.js).
+// SSO (routes/oidc.js): GET /auth/providers says which sign-in buttons to show (no secrets); GET /auth/oidc/login starts
+// an OIDC login and GET /auth/oidc/callback finishes it (state, PKCE, nonce, signature checked; throttled, audited).
+// Both OIDC routes are 404 when OIDC is not configured. GET-only top-level navigations, so no CSRF header is possible;
+// the single-use transaction cookie plus state binds the callback to the browser that started the login.
 export const PUBLIC_ROUTES = Object.freeze([
   { id: 'login.page', methods: GET, re: R('/login') },
   { id: 'login.assets', methods: GET, re: R('/(login\\.js|style\\.css)') },
   { id: 'login', methods: POST, re: R('/login'), action: 'login' },
   { id: 'logout', methods: POST, re: R('/logout'), action: 'logout' },
+  { id: 'auth.providers', methods: GET, re: R('/auth/providers') },
+  { id: 'oidc.login', methods: GET, re: R('/auth/oidc/login'), action: 'login' },
+  { id: 'oidc.callback', methods: GET, re: R('/auth/oidc/callback'), action: 'login' },
 ]);
 
 export function matchPublic(method, pathname) {

@@ -8,6 +8,22 @@ function show(message) {
   errorEl.hidden = !message;
 }
 
+// Single sign-on button: shown only when the console has an OIDC provider configured (GET /auth/providers).
+async function showProviders() {
+  try {
+    const res = await fetch('/auth/providers', { headers: { Accept: 'application/json' } });
+    const oidc = res.ok ? (await res.json()).data?.oidc : null;
+    if (!oidc) return;
+    const link = document.getElementById('sso-link');
+    link.textContent = `Sign in with ${oidc.label}`;
+    link.href = oidc.loginUrl;
+    document.getElementById('sso').hidden = false;
+  } catch {
+    // No button: password sign-in still works.
+  }
+}
+showProviders();
+
 if (location.protocol !== 'https:') {
   show('Sign-in needs a secure (https://) connection. Open the HTTPS address of this console.');
 }

@@ -67,6 +67,16 @@ services:
       - PCL_SECRETS_KEY=${PCL_SECRETS_KEY:-}
       # One-off lost-password recovery: see docs/SECURITY.md (Migration).
       - RESET_ADMIN=${PCL_RESET_ADMIN:-}
+      # Single sign-on (OIDC, one provider). Off while these are empty; see docs/OIDC_GOOGLE_SETUP.md.
+      - OIDC_ISSUER=${PCL_OIDC_ISSUER:-}
+      - OIDC_CLIENT_ID=${PCL_OIDC_CLIENT_ID:-}
+      - OIDC_CLIENT_SECRET=${PCL_OIDC_CLIENT_SECRET:-}
+      - OIDC_REDIRECT_URI=${PCL_OIDC_REDIRECT_URI:-}
+      - OIDC_HOSTED_DOMAIN=${PCL_OIDC_HOSTED_DOMAIN:-}
+      - OIDC_ROLE_RULES=${PCL_OIDC_ROLE_RULES:-}
+      - OIDC_SCOPES=${PCL_OIDC_SCOPES:-}
+      - OIDC_PROVIDER_NAME=${PCL_OIDC_PROVIDER_NAME:-}
+      - SESSION_SSO_ABSOLUTE_HOURS=${PCL_SESSION_SSO_ABSOLUTE_HOURS:-8}
       - RECORDINGS_DIR=/recordings
       # Delete-to-trash for recordings (admin). Off by default; needs PCL_RECORDINGS_MOUNT=rw and a user that can write
       # OME's (root-owned) folders, see docs/OPERATIONS.md "Deleting recordings".

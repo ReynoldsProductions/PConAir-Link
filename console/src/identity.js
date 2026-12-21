@@ -13,7 +13,7 @@
 
 export const LOCAL_PROVIDER = 'local';
 export const NAMESPACE_SEP = ':';
-const PROVIDER_RE = /^[a-z][a-z0-9-]{0,31}$/;
+export const PROVIDER_RE = /^[a-z][a-z0-9-]{0,31}$/;
 const MAX_FIELD = 256;
 // Control characters plus Unicode format/separator characters (bidi overrides, zero-width, line/paragraph separators).
 // eslint-disable-next-line no-control-regex
