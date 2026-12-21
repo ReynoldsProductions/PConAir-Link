@@ -133,17 +133,31 @@ export function matchRoute(method, pathname) {
 
 export const pathKnown = (pathname) => ROUTES.some((r) => r.re.test(pathname));
 
+// decodeURIComponent that never throws: null for malformed percent-encoding (e.g. "%E0%A4%A"). Handlers turn null into a
+// 400; the audit trail falls back to the raw segment so a malformed request is still recorded.
+export function safeDecode(segment) {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return null;
+  }
+}
+
+export const MALFORMED_URL = 'malformed percent-encoding in the URL';
+
+const auditSeg = (segment) => safeDecode(segment) ?? segment;
+
 // What to write to the audit log for a matched route: { action, target, detail? }. `body` is the parsed request body.
 export function describe(route, match, body = {}) {
-  const seg = match[1] ? decodeURIComponent(match[1]) : undefined;
+  const seg = match[1] ? auditSeg(match[1]) : undefined;
   const target = seg ?? (route.nameFromBody && typeof body.name === 'string' ? body.name : undefined);
   switch (route.id) {
     case 'pipeline.power': return { action: `pipeline.${match[2]}`, target, detail: body.confirm ? { confirm: true } : undefined };
-    case 'pipeline.output': return { action: `output.${match[3]}`, target, detail: { slot: decodeURIComponent(match[2]) } };
+    case 'pipeline.output': return { action: `output.${match[3]}`, target, detail: { slot: auditSeg(match[2]) } };
     case 'pipeline.record': return { action: `record.${match[2]}`, target, detail: { kind: 'pgm', ...(body.clip ? { clip: body.clip } : {}) } };
     case 'input.record': return { action: `record.${match[2]}`, target, detail: { kind: 'input', ...(body.clip ? { clip: body.clip } : {}) } };
     case 'pipeline.control': return { action: `switcher.${match[2]}`, target, detail: body };
-    case 'schedule.put': case 'schedule.delete': case 'schedule.run': return { action: route.action, target, detail: { cueId: decodeURIComponent(match[2]) } };
+    case 'schedule.put': case 'schedule.delete': case 'schedule.run': return { action: route.action, target, detail: { cueId: auditSeg(match[2]) } };
     default: return { action: route.action, target, detail: route.detail ? body : undefined };
   }
 }

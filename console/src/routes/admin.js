@@ -4,6 +4,7 @@
 import { HttpError } from '../recording.js';
 import { isPerson } from '../csrf.js';
 import { LOCAL_PROVIDER, NAMESPACE_SEP, PROVIDER_RE } from '../identity.js';
+import { safeDecode, MALFORMED_URL } from '../access.js';
 
 const AUDIT_FILTERS = ['since', 'until', 'action', 'actor', 'target'];
 
@@ -34,6 +35,13 @@ function ssoName(raw) {
     throw new HttpError(400, 'send an SSO user as provider:subject (e.g. google:1098...); local accounts are managed under /api/users');
   }
   return raw;
+}
+
+// A path segment, decoded, or a 400 for malformed percent-encoding.
+function decoded(segment) {
+  const value = safeDecode(segment);
+  if (value === null) throw new HttpError(400, MALFORMED_URL);
+  return value;
 }
 
 export function createAdminRoutes({ users, audit, providerLabel, sessions }) {
@@ -67,7 +75,7 @@ export function createAdminRoutes({ users, audit, providerLabel, sessions }) {
 
   // Ends every session of one SSO identity at once. Audited by the gate (action sessions.revoke, target = the name).
   function revoke(segment) {
-    const name = ssoName(decodeURIComponent(segment));
+    const name = ssoName(decoded(segment));
     if (!sessions) throw new HttpError(404, 'not found');
     const before = sessions.size();
     sessions.destroyUser(name);
@@ -89,7 +97,7 @@ export function createAdminRoutes({ users, audit, providerLabel, sessions }) {
     }
     if (route.id === 'users.list') return done({ users: users.list() });
     if (route.id === 'sessions.revoke') return revoke(match[1]);
-    const name = match[1] ? decodeURIComponent(match[1]) : null;
+    const name = match[1] ? decoded(match[1]) : null;
     return userRoute(req.method, name, req.method === 'DELETE' ? {} : await readJson(req), principal);
   }
 
