@@ -25,7 +25,7 @@ const EXPIRED_MESSAGE = 'This sign-in expired or was already used. Start again f
 
 // limiter: failed OIDC callbacks per address. startLimiter: OIDC login starts per address. Neither is consulted outside OIDC.
 export function createOidcRoutes({ cfg, client, transactions, sessions, limiter, startLimiter, audit, loginAllowed, log = console }) {
-  const policy = Object.freeze({ provider: cfg.providerName, requireVerifiedEmail: cfg.requireVerifiedEmail, hostedDomains: cfg.hostedDomains });
+  const policy = Object.freeze({ provider: cfg.providerName, requireVerifiedEmail: cfg.requireVerifiedEmail, hostedDomains: cfg.hostedDomains, groupsClaim: cfg.groupsClaim ?? '' });
   const txCookie = (secure, value, maxAge) => serializeCookie(txCookieName(secure), value, { maxAge, secure });
   const sessionMaxAge = () => Math.floor(Math.min(sessions.ssoAbsoluteMs, sessions.absoluteMs) / 1000);
   const tooMany = (wait, headers = {}) => page(429, 'Too many attempts', `Too many sign-in attempts. Try again in ${wait} seconds.`, { 'Retry-After': String(wait), ...headers });

@@ -175,11 +175,11 @@ redirects to HTTPS (credentials are never accepted there). Set `PCL_TRUST_PROXY=
 
 ## Single sign-on (OIDC)
 
-One OpenID Connect provider per deployment (Google Workspace first; setup guide: `docs/OIDC_GOOGLE_SETUP.md`). Off unless `OIDC_ISSUER`,
+One OpenID Connect provider per deployment (Google Workspace or Okta; setup guides: `docs/OIDC_GOOGLE_SETUP.md`, `docs/OIDC_OKTA_SETUP.md`). Off unless `OIDC_ISSUER`,
 `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and `OIDC_REDIRECT_URI` are all set; any `OIDC_*` variable without the rest stops the console at start
 with a message naming what is missing. OIDC on with no `OIDC_ROLE_RULES` also stops it (nobody could sign in). Google additionally needs
 `OIDC_HOSTED_DOMAIN`. Optional: `OIDC_SCOPES` (default `openid email profile`, must include `openid`) and `OIDC_PROVIDER_NAME` (the identity
-namespace and button label; default `google`, `okta` or `oidc` from the issuer). Error messages and logs name variables, never the secret.
+namespace and button label; default `google`, `okta` or `oidc` from the provider type), `OIDC_PROVIDER_TYPE` (`google`, `okta` or `generic`) and `OIDC_GROUPS_CLAIM` (Okta/generic, default `groups`). Error messages and logs name variables, never the secret.
 
 - **Flow.** `GET /auth/oidc/login` -> provider -> `GET /auth/oidc/callback` (both in `access.js` `PUBLIC_ROUTES`, 404 when OIDC is off).
   Authorization Code with PKCE (S256) through `openid-client` (the protocol is not hand-written). Discovery from the issuer; the discovered
@@ -195,7 +195,16 @@ namespace and button label; default `google`, `okta` or `oidc` from the issuer).
   `hd` (hosted domain) claim must be present and one of `OIDC_HOSTED_DOMAIN`. A personal Google account has no `hd` and is denied; an account
   of another Workspace is denied even if an email rule would match it. Other providers: an unverified email is dropped, so it cannot match
   an email rule, and `hd` is ignored. For those issuers an email rule therefore trusts that provider's own `email_verified` claim: only
-  use email rules with a provider whose administrators control (or verify) the email addresses it asserts. Then the role rules decide; an identity no rule maps is denied. The subject is the provider's stable
+  use email rules with a provider whose administrators control (or verify) the email addresses it asserts. **Okta (Stage 4):** the claim rules are chosen by `OIDC_PROVIDER_TYPE`. An explicit value always wins;
+  otherwise the type is inferred from the issuer host (`*.okta.com`, `*.oktapreview.com`, `*.okta-emea.com`, or Google's issuer). The inference is a
+  convenience, not a security control: it only selects which claim rules apply, and the role rules still decide who gets in (an unknown host is
+  `generic`, which behaves like Okta). Google-only checks (`hd`, `OIDC_HOSTED_DOMAIN`, verified email required) apply only to type `google`;
+  `OIDC_HOSTED_DOMAIN` on another type stops startup (hd is never trusted or required there), and Google rejects `OIDC_GROUPS_CLAIM`. For
+  Okta/generic the configured top-level claim (default `groups`) must be absent or a JSON list of strings; any other type is denied
+  (`groups_invalid`). Entries follow the identity rules (no control, bidi or zero-width characters, else `bad_claims`), more than 200 are truncated, and
+  rules match group names exactly and case-sensitively. A missing groups claim means no groups, so a groups-only rule set denies the user (the
+  usual cause is the claim not being added to the ID token on the Okta authorization server; see the setup guide). An email rule matches only
+  with `email_verified: true`. Prefer group rules for Okta. Then the role rules decide; an identity no rule maps is denied. The subject is the provider's stable
   `sub`, so the console user is `google:<sub>`; `GET /api/me` also returns `provider`, `email` and `name`.
 - **Session.** A successful login creates an SSO session and only then destroys any session the browser presented (a refused attempt
   leaves an existing session alone); the new session is a Stage 1 cookie (Max-Age =
