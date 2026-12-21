@@ -78,6 +78,24 @@ Discovery cached per process; throttle key cap (1000); pending-login cap (1000) 
 individually; no rate limit on the public static login assets and `/auth/providers`; ID token stored in the sessions file when
 end-session and `SESSIONS_FILE` are both on; nested group claims unsupported.
 
+## Independent follow-up review (second reviewer) and fixes
+
+- **M7 (Stage 5, fixed): SSO-only mode let a stale tab lock out Companion.** With `PCL_DISABLE_PASSWORD_LOGIN=1` every Basic
+  header was a counted failure, so a LAN tab polling with cached Basic locked its address (8 in 10 minutes) and a valid Bearer
+  request from that address then got 429. Fix: Basic refused only because password login is off counts towards neither the
+  address nor the account lockout and is audited at most once a minute per address (`sampled: true`). Also, a valid API key or
+  sync token no longer *clears* the address lockout counter (Companion polling could otherwise reset a password guesser on the
+  same address). A locked address still waits for every credential, keys included, so tokens cannot be guessed during a lockout
+  (the relay lockout requirement). Tests: `password-off.test.js`, `sync.test.js`.
+- **M8 (docs, fixed): rollout runbook.** Merge order corrected (#98 then #99; #96/#97 reach `main` only through #98), with git
+  commands to check what is on `main`. Env names checked against `config.js` and both compose files (`RESET_ADMIN`, not
+  `PCL_RESET_ADMIN`, inside the container; the live compose lists `environment:` lines directly). Live steps use
+  `docker compose up -d --no-deps pcl-console`. Added the IPv6 publishing risk of the live `"3020:3020"` mapping and the
+  `docker port pcl-console` check.
+- **L5 (fixed):** compose test also fails on one-line port lists and on `network_mode: host` for switcher, egress and relay.
+- **L6 (fixed):** tests that the ID token is not kept when `OIDC_END_SESSION` is off and that an expired session yields none.
+- **L7 (fixed):** a port on the rightmost `X-Forwarded-For` entry (`1.2.3.4:5678`, `[v6]:443`) is stripped before the IP check.
+
 ## Stage 4 (#97) notes
 
 Read in full: `oidc-config.js` (type, groups claim, scopes, hosted-domain rules), `oidc-claims.js` (groups handling),

@@ -95,6 +95,12 @@ test('clientAddress: rightmost X-Forwarded-For only from a trusted peer and only
   assert.equal(clientAddress(req('fd7a:115c:a1e0::1'), true), 'fd7a:115c:a1e0::1');
   assert.equal(clientAddress(req(undefined, '::ffff:192.168.1.50'), true), '192.168.1.50');
   assert.equal(clientAddress({ headers: {}, socket: {} }, false), 'unknown');
+  // Some proxies append the client port: strip it before the IP check.
+  assert.equal(clientAddress(req('9.9.9.9, 1.2.3.4:5678'), true), '1.2.3.4');
+  assert.equal(clientAddress(req('[fd7a:115c:a1e0::1]:443'), true), 'fd7a:115c:a1e0::1');
+  assert.equal(clientAddress(req('[fd7a:115c:a1e0::1]'), true), 'fd7a:115c:a1e0::1');
+  assert.equal(clientAddress(req('1.2.3.4:99999x'), true), '172.19.0.1');
+  assert.equal(clientAddress(req('host.example:80'), true), '172.19.0.1');
 });
 
 test('turning SSO off or switching provider ends SSO sessions, even restored ones with unchanged rules', async () => {

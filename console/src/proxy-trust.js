@@ -23,12 +23,20 @@ export function parseTrustedList(raw) {
   return String(raw ?? '').split(',').map((s) => s.trim()).filter(Boolean).map(parseTrustedEntry);
 }
 
+// "1.2.3.4:5678" -> "1.2.3.4", "[v6]:443" or "[v6]" -> "v6"; anything else unchanged (a bare IPv6 has several colons).
+function stripPort(entry) {
+  const v6 = entry.match(/^\[([^\]]+)\](?::\d{1,5})?$/);
+  if (v6) return v6[1];
+  const v4 = entry.match(/^(\d{1,3}(?:\.\d{1,3}){3}):\d{1,5}$/);
+  return v4 ? v4[1] : entry;
+}
+
 // Client address for throttling and audit. The rightmost X-Forwarded-For entry (the one our own proxy appended) counts
 // only when the socket peer is a trusted proxy AND that entry is an IP address; anything else (a proxy that passed a
 // client-supplied header through, garbage) falls back to the socket peer.
 export function clientAddress(req, fromTrustedProxy) {
   if (fromTrustedProxy) {
-    const last = stripMapped(String(req.headers['x-forwarded-for'] ?? '').split(',').pop().trim());
+    const last = stripMapped(stripPort(String(req.headers['x-forwarded-for'] ?? '').split(',').pop().trim()));
     if (isIP(last)) return last;
   }
   return stripMapped(req.socket?.remoteAddress || 'unknown');

@@ -97,3 +97,37 @@ test('break-glass window closed: everything is refused again, including the earl
     assert.equal((await login(t, 'engineer', PASS)).status, 403);
   } finally { await t.close(); }
 });
+
+test('password login off: a stale tab polling with Basic never locks the address or the account (Companion keeps working)', async () => {
+  const t = await h.app({ extra: { passwordLogin: OFF, syncToken: SYNC } });
+  try {
+    for (let i = 0; i < 25; i += 1) assert.equal((await me(t, { Authorization: AUTH })).status, 401);
+    assert.equal((await me(t, { Authorization: `Bearer ${API_KEY}` })).status, 200);
+    assert.equal((await fetch(`${t.base}/api/relay/inputs`, { headers: { Authorization: `Bearer ${SYNC}` } })).status, 200);
+    // The account name is not locked either: once SSO-only is lifted (or during break-glass) the admin can still sign in.
+    const refusals = (await h.auditEntries(t)).filter((e) => e.detail?.reason === 'password_login_disabled');
+    assert.ok(refusals.length >= 1 && refusals.length <= 2, `refusals are sampled, got ${refusals.length}`);
+    assert.ok(refusals.every((e) => e.action === 'login.failure'));
+  } finally { await t.close(); }
+});
+
+test('break-glass: Basic refusals from the same address do not lock the admin out of the login page', async () => {
+  const t = await h.app({ extra: { passwordLogin: glass(60_000) } });
+  try {
+    for (let i = 0; i < 25; i += 1) assert.equal((await me(t, { Authorization: AUTH })).status, 401);
+    assert.equal((await login(t, 'engineer', PASS)).status, 200);
+  } finally { await t.close(); }
+});
+
+test('a valid machine key does not clear the address lockout counter (Companion polling cannot reset a guesser)', async () => {
+  const t = await h.app();
+  try {
+    const bad = `Basic ${Buffer.from('engineer:wrong-password-x').toString('base64')}`;
+    for (let i = 0; i < 7; i += 1) assert.equal((await me(t, { Authorization: bad })).status, 401);
+    assert.equal((await me(t, { Authorization: `Bearer ${API_KEY}` })).status, 200);
+    assert.equal((await me(t, { Authorization: bad })).status, 401); // the 8th failure locks
+    assert.equal((await me(t, { Authorization: bad })).status, 429);
+    // While locked, every credential from that address waits, the valid key too (no token guessing during a lockout).
+    assert.equal((await me(t, { Authorization: `Bearer ${API_KEY}` })).status, 429);
+  } finally { await t.close(); }
+});

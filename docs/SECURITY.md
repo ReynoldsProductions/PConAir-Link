@@ -234,7 +234,8 @@ Review: `docs/AUTH_SECURITY_REVIEW.md`. Rollout, topologies and recovery: `docs/
 
 - **SSO only.** `PCL_DISABLE_PASSWORD_LOGIN=1` turns local password sign-in off once SSO is proven: `POST /login` answers 403 before
   any password check (counted per address, audited `login.failure` with reason `password_login_disabled`), HTTP Basic is refused
-  without a challenge, local-account cookie sessions stop resolving, and the login page shows only the SSO button. The API key and
+  without a challenge (such refusals do not count towards any lockout and are audited at most once a minute per address, so a
+  stale tab cannot lock Companion's address), local-account cookie sessions stop resolving, and the login page shows only the SSO button. The API key and
   the relay sync token are not affected. The console refuses to start with this flag and no OIDC configured.
 - **Break-glass.** `PCL_PASSWORD_LOGIN_UNTIL=<ISO time with zone>` (at most 24 hours ahead, else the console refuses to start)
   re-opens `POST /login` for local **admin** accounts only, over HTTPS only, until that time. Basic stays off. When the time passes

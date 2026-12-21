@@ -5,26 +5,33 @@ breaking Companion. Background: `docs/SECURITY.md` (design), `docs/AUTH_SECURITY
 `docs/OIDC_GOOGLE_SETUP.md` and `docs/OIDC_OKTA_SETUP.md` (provider setup). All environment variables are listed in the
 README ("Sign-in settings").
 
-## 1. Merge order (stacked PRs)
+## 1. Merge order
 
-Each stage's PR targets the previous stage's branch. Merge strictly in order, retargeting the next PR to `main` each time:
+State as of this PR: Stage 1 (#94) and Stage 2 (#95) are on `main`. Stages 3 and 4 (#96, #97) were merged into their
+stacked base branches, not into `main`; both are on `auth/stage-3-oidc` and reach `main` only through **PR #98**
+(`auth/stage-3-oidc` -> `main`). Stage 5 is PR #99 (base `auth/stage-3-oidc`).
 
-| Order | PR | Branch | After merging |
-|---|---|---|---|
-| 1 | #94 Stage 1 sessions | `auth/stage-1-sessions` | Retarget #95 to `main` (`gh pr edit 95 --base main`) |
-| 2 | #95 Stage 2 provider seam | `auth/stage-2-provider-seam` | Retarget #96 to `main` |
-| 3 | #96 Stage 3 OIDC (Google) | `auth/stage-3-oidc` | Retarget #97 to `main` |
-| 4 | #97 Stage 4 Okta | `auth/stage-4-okta` | Retarget the Stage 5 PR to `main` |
-| 5 | Stage 5 hardening (this) | `auth/stage-5-hardening` | Done |
+1. Merge **#98** (Stages 3 + 4) into `main`.
+2. Retarget **#99** to `main`: `gh pr edit 99 --base main`. Wait for CI (`Console tests`) on #99.
+3. Merge **#99**.
 
-- Prefer "Create a merge commit" or "Rebase and merge" over squash for the stacked PRs: a squash rewrites the base, so the next PR
-  then shows the earlier stages' commits again and needs `git rebase --onto main <old-base> <branch>` first.
-- After each retarget, wait for CI (`Console tests`) on the retargeted PR before merging it.
-- The stack branched from a `main` that predates some Dependabot merges. Expect a trivial conflict-free merge; if GitHub
-  reports a conflict, rebase the PR branch on `main` and push with `--force-with-lease`.
-- `.github/dependabot.yml` on `main` already has an `npm` entry for `/console` (weekly, minor and patch grouped), so
-  `openid-client` and its two dependencies get updates once Stage 3 is on `main`. Nothing to add. Check after the merge that the
-  first Dependabot run lists `/console`.
+Prefer a merge commit (or rebase) for #98: after a squash, #99 shows the Stage 3/4 commits again and needs
+`git rebase --onto origin/main origin/auth/stage-3-oidc auth/stage-5-hardening` and a `--force-with-lease` push first.
+
+Check what is on `main` before each step instead of trusting this list:
+
+```bash
+git fetch origin
+git ls-tree --name-only origin/main console/src/ | grep -E 'sessions.js|identity.js|oidc-config.js|password-policy.js'
+#   sessions.js      -> Stage 1     identity.js -> Stage 2
+#   oidc-config.js   -> Stage 3/4   password-policy.js -> Stage 5
+git grep -q OIDC_GROUPS_CLAIM origin/main -- console/src/oidc-config.js && echo "Stage 4 on main"
+gh pr list --state open --search 'auth/stage' --json number,baseRefName,headRefName
+```
+
+`.github/dependabot.yml` on `main` already has an `npm` entry for `/console` (weekly, minor and patch grouped), so
+`openid-client` and its two dependencies get updates once Stage 3 is on `main`. Nothing to add; check that the first
+Dependabot run after the merge lists `/console`.
 
 ## 2. Supported topologies
 
@@ -52,8 +59,9 @@ PCL_TRUSTED_PROXIES=172.19.0.1      # the exact gateway of the console's network
   host (hairpin via docker-proxy), also arrives from the gateway and can set forwarded headers. The worst it can do is
   claim another client address (dodging the per-address lockout; the per-account lockout still applies) or make the
   console treat its own plain-HTTP request as HTTPS. It cannot read anyone else's cookie. The trust boundary is the host.
-- Publish :3020 on IPv4 only (the default `${CONSOLE_BIND:-0.0.0.0}` does). If the port were also published on `[::]`,
-  Docker's userland proxy would carry IPv6 LAN clients, and they too would appear as the gateway (trusted).
+- Publish :3020 on IPv4 only (the default `${CONSOLE_BIND:-0.0.0.0}` in `deploy/docker-compose.yml` does; the live
+  `"3020:3020"` does not, see section 3). If the port is also published on `[::]`, Docker's userland proxy carries IPv6 LAN
+  clients, they appear as the gateway (trusted) and can forge `X-Forwarded-*`. Verify with `docker port pcl-console`.
 - Verify after deploy: `docker logs pcl-console` has no "need HTTPS" warning, the login page over the tailnet URL signs in,
   and the audit log's `ip` for that login is your tailnet address (100.x), not 172.19.0.1.
 
@@ -75,21 +83,49 @@ cd ~/stack && docker compose build pcl-console && docker compose up -d pcl-conso
 docker logs --since 2m pcl-console | grep -E '\[(auth|config|sessions|users)\]'
 ```
 
-Environment for `pcl-console` in the live compose (names as the console reads them; `deploy/docker-compose.yml` maps the
-`PCL_`-prefixed `.env` names onto these):
+Variable names: the console reads exactly the names in the README table (`TRUST_PROXY`, `PCL_TRUSTED_PROXIES`, `OIDC_*`,
+`SESSION_*`, `SESSIONS_FILE`, `RESET_ADMIN`, `PCL_DISABLE_PASSWORD_LOGIN`, `PCL_PASSWORD_LOGIN_UNTIL`). `deploy/docker-compose.yml`
+maps `PCL_`-prefixed `.env` values onto them (for example `RESET_ADMIN=${PCL_RESET_ADMIN:-}`, `OIDC_ISSUER=${PCL_OIDC_ISSUER:-}`).
+The **live** `~/stack/docker-compose.yml` does not use that indirection: its `pcl-console` service lists `environment:` entries
+directly, and today it sets only `TRUST_PROXY=1` and `PCL_TRUSTED_PROXIES=172.19.0.1` of these. Anything else must be added
+there as literal lines (secrets via `${...}` from `~/stack/.env`), for example:
 
-| Step | Variables |
-|---|---|
-| HTTPS via tailscale serve | `TRUST_PROXY=1`, `PCL_TRUSTED_PROXIES=172.19.0.1` |
-| Sessions (optional) | `SESSIONS_FILE=/data/sessions.json` to survive restarts; `SESSION_IDLE_MINUTES`, `SESSION_ABSOLUTE_HOURS` |
-| SSO (Google) | `OIDC_ISSUER=https://accounts.google.com`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_REDIRECT_URI=https://skullai.tail4e3a9d.ts.net:8444/auth/oidc/callback`, `OIDC_HOSTED_DOMAIN`, `OIDC_ROLE_RULES` |
-| SSO (Okta) | as above with the Okta issuer, `OIDC_PROVIDER_TYPE=okta`, group rules, no `OIDC_HOSTED_DOMAIN`; optional `OIDC_END_SESSION=1` |
-| SSO only (last) | `PCL_DISABLE_PASSWORD_LOGIN=1` |
+```yaml
+    environment:
+      # ... existing lines ...
+      - TRUST_PROXY=1
+      - PCL_TRUSTED_PROXIES=172.19.0.1
+      - SESSIONS_FILE=/data/sessions.json                       # optional
+      - OIDC_ISSUER=https://accounts.google.com                # SSO (Google)
+      - OIDC_CLIENT_ID=${PCL_OIDC_CLIENT_ID}
+      - OIDC_CLIENT_SECRET=${PCL_OIDC_CLIENT_SECRET}
+      - OIDC_REDIRECT_URI=https://skullai.tail4e3a9d.ts.net:8444/auth/oidc/callback
+      - OIDC_HOSTED_DOMAIN=example.com
+      - OIDC_ROLE_RULES=[{"email":"you@example.com","role":"admin"},{"domain":"example.com","role":"operator"}]
+      # - PCL_DISABLE_PASSWORD_LOGIN=1                         # SSO only, last (section 6)
+      # - PCL_PASSWORD_LOGIN_UNTIL=2026-05-01T18:00:00Z         # break-glass only (section 6)
+      # - RESET_ADMIN=1                                         # one restart only (section 6)
+```
+
+Then apply it to the console alone:
+
+```bash
+cd /home/tom/stack && docker compose up -d --no-deps pcl-console
+```
+
+Okta instead of Google: the Okta issuer, `OIDC_PROVIDER_TYPE=okta`, group rules, no `OIDC_HOSTED_DOMAIN`; optional `OIDC_END_SESSION=1`.
+
+**Port mapping (live).** The live compose publishes `"3020:3020"`, which binds IPv4 **and** IPv6. IPv6 connections are carried by
+Docker's userland proxy and reach the container from the bridge gateway, the very address trusted as the proxy, so an IPv6 LAN
+client could forge `X-Forwarded-For`/`-Proto`. Change the mapping to `"0.0.0.0:3020:3020"` (IPv4 only; Companion uses IPv4)
+before or together with `TRUST_PROXY=1`. Check with `docker port pcl-console`: only `3020/tcp -> 0.0.0.0:3020` may appear,
+no `[::]:3020` line.
 
 ## 4. Verify each login path
 
 Run these after each step; stop and roll back if one fails.
 
+0. **Port mapping:** `docker port pcl-console` lists only `0.0.0.0:3020` (no `[::]:3020`; see section 3).
 1. **Companion (must never break):** a button press records; `curl -s -H "Authorization: Bearer $PCL_API_KEY" http://<lan-ip>:3020/api/status` returns 200.
 2. **Relay sync token (DMZ):** the relay log shows a successful input sync; the token is still refused on any other route (`/api/status` returns 403).
 3. **Basic over LAN HTTP** (until password login is off): `curl -u engineer:... http://<lan-ip>:3020/api/me` returns 200.
@@ -122,7 +158,7 @@ Run these after each step; stop and roll back if one fails.
 - **Code:** redeploy the previous image (`docker compose build` from the previous commit, or keep the old image tag and
   `docker compose up -d pcl-console`). Data files stay compatible: `users.json` and the audit log are unchanged in format;
   `SESSIONS_FILE` records from these stages are ignored or dropped by older builds (sign in again).
-- **Config:** unset the `OIDC_*` variables to turn SSO off (all SSO sessions end at the next request, even restored ones);
+- **Config** (then `docker compose up -d --no-deps pcl-console`): unset the `OIDC_*` variables to turn SSO off (all SSO sessions end at the next request, even restored ones);
   unset `PCL_DISABLE_PASSWORD_LOGIN` to bring password login and Basic back; unset `TRUST_PROXY` to go back to plain HTTP
   (browser login stops; Basic and Bearer keep working).
 - **Each PR on its own:** reverting Stage 5 alone is safe (it only adds options that default off); reverting Stage 3 or 4
@@ -134,8 +170,12 @@ Only after SSO has worked for every admin for a while:
 
 1. Make sure at least two people have the admin role through a role rule, and that the local `engineer` admin's password
    is in the password manager (it is the break-glass account).
-2. Set `PCL_DISABLE_PASSWORD_LOGIN=1` and recreate the console. The console refuses to start if OIDC is not configured.
-3. Check: the login page shows only the SSO button; `POST /login` answers 403; Basic answers 401 (no browser prompt); Companion and
+2. Close or reload every browser tab that still uses the old LAN address (`http://<lan-ip>:3020`) with Basic: after the switch
+   those tabs only get 401s. (They no longer lock anything: refusals caused by the switch do not count towards lockouts and are
+   audited at most once a minute per address, but they are noise.)
+3. Add `PCL_DISABLE_PASSWORD_LOGIN=1` to the console environment (live compose: a literal line, section 3; `deploy/`: `PCL_DISABLE_PASSWORD_LOGIN=1`
+   in `.env`) and `docker compose up -d --no-deps pcl-console`. The console refuses to start if OIDC is not configured.
+4. Check: the login page shows only the SSO button; `POST /login` answers 403; Basic answers 401 (no browser prompt); Companion and
    the relay still work; local-account sessions ended.
 
 What changes: no password sign-in for anyone (login page or HTTP Basic), local-account cookie sessions stop resolving, the
@@ -144,17 +184,20 @@ API key and sync token are unaffected. `users.json` stays as it is (break-glass 
 **Break-glass (IdP down or misconfigured).** Someone with shell access on the host:
 
 1. Pick an end time no more than 24 hours ahead, with a zone, e.g. `PCL_PASSWORD_LOGIN_UNTIL=2026-05-01T18:00:00Z`.
-   Add it to the console environment next to `PCL_DISABLE_PASSWORD_LOGIN=1` and recreate the console
-   (`docker compose up -d pcl-console`). The log shows `BREAK-GLASS: password sign-in for local ADMIN accounts is open until ...`.
+   Add it to the console environment next to `PCL_DISABLE_PASSWORD_LOGIN=1` (live compose: the line
+   `- PCL_PASSWORD_LOGIN_UNTIL=2026-05-01T18:00:00Z`; `deploy/`: the same name in `.env`) and run
+   `cd /home/tom/stack && docker compose up -d --no-deps pcl-console`. The log shows `BREAK-GLASS: password sign-in for local ADMIN accounts is open until ...`.
 2. Sign in on the **HTTPS** login page with a local **admin** account (operators are refused; Basic stays off). Each
    such login is audited as `login.success` with `detail.breakGlass: true` and logged as `[auth] BREAK-GLASS password sign-in`.
-3. Lost the admin password as well: also set `PCL_RESET_ADMIN=1` with a new `PCL_CONSOLE_PASSWORD` for that one restart
-   (it re-applies the password to `CONSOLE_USER` and makes it admin), then remove `PCL_RESET_ADMIN`.
+3. Lost the admin password as well: for that one restart also set `RESET_ADMIN=1` (the name the console reads; live compose:
+   add the line `- RESET_ADMIN=1`; `deploy/.env`: `PCL_RESET_ADMIN=1`, which the compose file maps to `RESET_ADMIN`) and a new
+   `CONSOLE_PASSWORD` (live and `deploy/`: `PCL_CONSOLE_PASSWORD` in `.env`). It re-applies the password to `CONSOLE_USER`
+   (`engineer`) and makes it admin. Remove `RESET_ADMIN` afterwards, or it re-applies on every restart.
 4. Fix SSO. At the end time the window closes on its own: the form disappears and break-glass sessions stop working.
    Remove `PCL_PASSWORD_LOGIN_UNTIL` at the next restart (the log reminds you).
 
 If the HTTPS front end is down too (tailscale or pcl-proxy), the login page cannot work at all. Last resort: remove
-`PCL_DISABLE_PASSWORD_LOGIN` and recreate the console; Basic over the LAN (`http://<lan-ip>:3020`) works again. Put it back
+`PCL_DISABLE_PASSWORD_LOGIN` and run `docker compose up -d --no-deps pcl-console`; Basic over the LAN (`http://<lan-ip>:3020`) works again. Put it back
 when HTTPS works. `PCL_ALLOW_INSECURE_LOGIN` is a development flag: do not use it for recovery on a deployment.
 
 ## 7. Companion unaffected checklist
@@ -164,7 +207,8 @@ when HTTPS works. `PCL_ALLOW_INSECURE_LOGIN` is a development flag: do not use i
 - [ ] Turning on `TRUST_PROXY`, SSO, end-session or `PCL_DISABLE_PASSWORD_LOGIN` does not change the key's routes (the key
       is checked before cookies, needs no CSRF header, and is never a password login).
 - [ ] The per-address lockout cannot lock Companion out because of browser sign-in failures from other addresses; SSO
-      failures have their own limiter. A failed-key storm from Companion's own address can still lock that address (5 minutes).
+      failures have their own limiter. Wrong passwords or keys from Companion's own address can still lock it (5 minutes);
+      Basic refused only because of SSO-only mode never does. Companion's successful polls do not reset that counter.
 - [ ] Do not bind :3020 to 127.0.0.1 while Companion uses the LAN address.
 
 ## 8. Live deploy notes
