@@ -15,7 +15,7 @@ name: pconair-link
 
 services:
   ovenmediaengine:
-    image: ovenmedialabs/ovenmediaengine:v0.21.0
+    image: ovenmedialabs/ovenmediaengine:v0.21.3
     container_name: ovenmediaengine
     environment:
       - OME_API_TOKEN=${OME_API_TOKEN:?set OME_API_TOKEN in .env}
