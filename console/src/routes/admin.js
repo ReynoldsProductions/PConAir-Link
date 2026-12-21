@@ -1,9 +1,9 @@
-// /api/me, /api/users and /api/audit. Authorization is decided by access.js before these run.
+// /api/me, /api/users, /api/sessions/:user/revoke and /api/audit. Authorization is decided by access.js before these run.
 // Returns { status, data }; throws HttpError / UserError.
 
 import { HttpError } from '../recording.js';
 import { isPerson } from '../csrf.js';
-import { LOCAL_PROVIDER } from '../identity.js';
+import { LOCAL_PROVIDER, NAMESPACE_SEP, PROVIDER_RE } from '../identity.js';
 
 const AUDIT_FILTERS = ['since', 'until', 'action', 'actor', 'target'];
 
@@ -26,7 +26,17 @@ function me(principal) {
   return isSso(principal) ? { ...base, provider: principal.provider, email: principal.email ?? '', name: principal.name ?? '' } : base;
 }
 
-export function createAdminRoutes({ users, audit, providerLabel }) {
+// An SSO user name as sessions store it: provider:subject, provider never "local".
+function ssoName(raw) {
+  const idx = typeof raw === 'string' ? raw.indexOf(NAMESPACE_SEP) : -1;
+  const provider = idx > 0 ? raw.slice(0, idx) : '';
+  if (raw.length > 300 || !PROVIDER_RE.test(provider) || provider === LOCAL_PROVIDER || idx === raw.length - 1) {
+    throw new HttpError(400, 'send an SSO user as provider:subject (e.g. google:1098...); local accounts are managed under /api/users');
+  }
+  return raw;
+}
+
+export function createAdminRoutes({ users, audit, providerLabel, sessions }) {
   const done = (data, status = 200) => ({ status, data });
 
   async function changePassword(principal, body) {
@@ -55,6 +65,15 @@ export function createAdminRoutes({ users, audit, providerLabel }) {
     return done({ removed: name });
   }
 
+  // Ends every session of one SSO identity at once. Audited by the gate (action sessions.revoke, target = the name).
+  function revoke(segment) {
+    const name = ssoName(decodeURIComponent(segment));
+    if (!sessions) throw new HttpError(404, 'not found');
+    const before = sessions.size();
+    sessions.destroyUser(name);
+    return done({ user: name, ended: before - sessions.size() });
+  }
+
   // ctx: { req, url, principal, route, match, readJson }
   async function handle({ req, url, principal, route, match, readJson }) {
     if (route.id === 'me') return done(me(principal));
@@ -69,12 +88,13 @@ export function createAdminRoutes({ users, audit, providerLabel }) {
       return done({ events: all.filter((e) => EVENT_ACTION.test(e.action ?? '')).slice(0, limit).map(eventView) });
     }
     if (route.id === 'users.list') return done({ users: users.list() });
+    if (route.id === 'sessions.revoke') return revoke(match[1]);
     const name = match[1] ? decodeURIComponent(match[1]) : null;
     return userRoute(req.method, name, req.method === 'DELETE' ? {} : await readJson(req), principal);
   }
 
   return Object.freeze({
     handle,
-    handles: (route) => ['me', 'me.password', 'audit.read', 'pipeline.events'].includes(route.id) || route.id.startsWith('users.'),
+    handles: (route) => ['me', 'me.password', 'audit.read', 'pipeline.events', 'sessions.revoke'].includes(route.id) || route.id.startsWith('users.'),
   });
 }

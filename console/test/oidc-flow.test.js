@@ -2,7 +2,7 @@
 // audience, expiry, signature and algorithm pinning, Google claim rules, role mapping, sessions, CSRF, HTTPS rule.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { startTestApp } from './helpers.js';
+import { startTestApp, AUTH, OP_AUTH } from './helpers.js';
 import { startMockIdp } from './oidc-mock.js';
 import { parseTrustedList } from '../src/proxy-trust.js';
 import { parseRoleRules } from '../src/role-rules.js';
@@ -345,4 +345,20 @@ test('OIDC off: routes are 404 and /auth/providers says so; on: it names the but
   try {
     assert.deepEqual((await (await fetch(`${on.base}/auth/providers`)).json()).data, { password: true, oidc: { label: 'Google', loginUrl: '/auth/oidc/login' } });
   } finally { await on.close(); }
+});
+
+test('admin can end every session of one SSO identity at once (audited); bad names are 400', async () => {
+  const t = await app();
+  try {
+    const one = sessionCookie((await fullLogin(t)).res);
+    const two = sessionCookie((await fullLogin(t)).res);
+    const revoke = (name, auth = AUTH) => fetch(`${t.base}/api/sessions/${encodeURIComponent(name)}/revoke`, { method: 'POST', headers: { Authorization: auth, 'X-PCL-Request': '1' } });
+    const res = await revoke('google:1098765');
+    assert.equal(res.status, 200);
+    assert.deepEqual((await res.json()).data, { user: 'google:1098765', ended: 2 });
+    for (const c of [one, two]) assert.equal((await fetch(`${t.base}/api/me`, { headers: { Cookie: c, ...HTTPS } })).status, 401);
+    assert.ok((await auditEntries(t)).some((e) => e.action === 'sessions.revoke' && e.target === 'google:1098765' && e.actor === 'engineer'));
+    for (const bad of ['engineer', 'local:engineer', 'google:', ':x', `google:${'x'.repeat(300)}`]) assert.equal((await revoke(bad)).status, 400, bad);
+    assert.equal((await revoke('google:1098765', OP_AUTH)).status, 403);
+  } finally { await t.close(); }
 });
