@@ -194,21 +194,28 @@ namespace and button label; default `google`, `okta` or `oidc` from the issuer).
 - **Who gets in** (`console/src/oidc-claims.js`, shared with later providers). Google: `email_verified` must be the boolean `true`, and the
   `hd` (hosted domain) claim must be present and one of `OIDC_HOSTED_DOMAIN`. A personal Google account has no `hd` and is denied; an account
   of another Workspace is denied even if an email rule would match it. Other providers: an unverified email is dropped, so it cannot match
-  an email rule, and `hd` is ignored. Then the role rules decide; an identity no rule maps is denied. The subject is the provider's stable
+  an email rule, and `hd` is ignored. For those issuers an email rule therefore trusts that provider's own `email_verified` claim: only
+  use email rules with a provider whose administrators control (or verify) the email addresses it asserts. Then the role rules decide; an identity no rule maps is denied. The subject is the provider's stable
   `sub`, so the console user is `google:<sub>`; `GET /api/me` also returns `provider`, `email` and `name`.
-- **Session.** A successful login destroys any session the browser presented and creates an SSO session (Stage 1 cookie, Max-Age =
+- **Session.** A successful login creates an SSO session and only then destroys any session the browser presented (a refused attempt
+  leaves an existing session alone); the new session is a Stage 1 cookie (Max-Age =
   `SESSION_SSO_ABSOLUTE_HOURS`, default 8). Role changes for SSO users take effect when the rules change (every SSO session is then dropped)
   or at the next login. SSO sessions get the same CSRF and origin checks as password sessions. `POST /api/me/password` answers 403
   ("managed by Google") for them; they never resolve to a local account.
 - **Revoking access now.** `POST /api/sessions/<provider:subject>/revoke` (admin only, audited as `sessions.revoke`) ends every session of
   that SSO identity at once, without waiting for `SESSION_SSO_ABSOLUTE_HOURS`. It does not stop a new sign-in: also remove or suspend the
   person at the provider, or change the role rules. Local accounts are revoked by deleting them or changing their role or password.
-- **Redirects.** The only post-login destination is `returnTo` on the login URL, and only a same-origin relative path (no scheme, no `//`,
-  no backslash, not back into `/auth/` or `/login`); anything else becomes `/`.
-- **Throttling and audit.** Login starts are limited per address (30 a minute). Every failed callback counts toward the same per-address
-  lockout as password logins. Audit entries have `via: "oidc"`: `login.success` (actor `provider:subject`, role, email), `login.failure`
+- **Redirects.** The only post-login destination is `returnTo` on the login URL, and only a same-origin relative path; anything else becomes `/`.
+  It is checked before and after URL normalization (dot segments such as `/..//evil.example` normalize to `//evil.example`, a
+  different host): no scheme or host, no leading `//`, no backslash, no encoded `/` or `\`, no control characters, not back into `/auth/` or `/login`.
+- **Throttling and audit.** OIDC has its own per-address limiters, never consulted for password login, Basic, Bearer or `/api`:
+  login starts (30 a minute) and failed callbacks (20 in 10 minutes locks the OIDC routes for 5 minutes; a successful OIDC login resets
+  it). A cross-site page firing cookieless callbacks, or a provider outage, can therefore at worst pause single sign-on from that address,
+  never lock out Companion or password users. Requests to the provider time out after 10 seconds (error page, no hang). Audit entries have `via: "oidc"`: `login.success` (actor `provider:subject`, role, email), `login.failure`
   and `login.lockout` (with a short reason such as `hd_missing`, `email_not_verified`, `unmapped`, `no_transaction` or the library's
   protocol error). Tokens are never logged or audited; protocol errors keep only the library's message and code.
+- **Malformed URLs.** A path segment with malformed percent-encoding (e.g. `%E0%A4%A`) is a 400 on every route, and an audited route
+  still writes its audit line (the raw segment is recorded as the target).
 - **Dependency.** `openid-client` (and its two dependencies, `jose` and `oauth4webapi`, same author) is the console's only runtime npm
   dependency, pinned by `package-lock.json` and installed with `npm ci --omit=dev --ignore-scripts` in the image. It is loaded only when OIDC is on.
 

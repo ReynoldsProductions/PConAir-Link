@@ -2,7 +2,8 @@
 //
 // login:    HTTPS rule (as password login), rate limit per address, fresh state + nonce + PKCE verifier kept server
 //           side (oidc-transactions.js) behind an HttpOnly, SameSite=Lax, 10-minute transaction cookie; 302 to the provider.
-// callback: failed-login throttle per address; the transaction is taken (single use) and its cookie deleted whatever
+// callback: OIDC failure limiter per address (its own, never the password/Basic throttle: a cross-site page firing
+//           cookieless callbacks must not lock a victim's address out of Basic, Bearer or password login); the transaction is taken (single use) and its cookie deleted whatever
 //           happens; the library verifies state, PKCE, signature (RS256/ES256 only), issuer, audience, expiry and nonce;
 //           oidc-claims.js applies the provider's claim rules; the role rules map the identity or deny it; any session
 //           the browser presented is destroyed and a new SSO session cookie is set; 302 to a validated same-origin path.
@@ -22,7 +23,8 @@ const txCookieName = (secure) => (secure ? '__Host-pcl_oidc' : 'pcl_oidc');
 const HTTPS_MESSAGE = 'Sign-in needs a secure (https://) connection. Open the HTTPS address of this console.';
 const EXPIRED_MESSAGE = 'This sign-in expired or was already used. Start again from the sign-in page.';
 
-export function createOidcRoutes({ cfg, client, transactions, sessions, throttle, startLimiter, audit, loginAllowed, log = console }) {
+// limiter: failed OIDC callbacks per address. startLimiter: OIDC login starts per address. Neither is consulted outside OIDC.
+export function createOidcRoutes({ cfg, client, transactions, sessions, limiter, startLimiter, audit, loginAllowed, log = console }) {
   const policy = Object.freeze({ provider: cfg.providerName, requireVerifiedEmail: cfg.requireVerifiedEmail, hostedDomains: cfg.hostedDomains });
   const txCookie = (secure, value, maxAge) => serializeCookie(txCookieName(secure), value, { maxAge, secure });
   const sessionMaxAge = () => Math.floor(Math.min(sessions.ssoAbsoluteMs, sessions.absoluteMs) / 1000);
@@ -47,7 +49,7 @@ export function createOidcRoutes({ cfg, client, transactions, sessions, throttle
   }
 
   async function denied({ ip, actor, reason, message, clearTx }) {
-    const locked = throttle.fail(ip);
+    const locked = limiter.fail(ip);
     log.error(`[auth] oidc sign-in denied from ${ip} (${actor}): ${clean(reason)}${locked ? ' - locked out' : ''}`);
     await audit.record({ actor, via: 'oidc', ip, action: locked ? 'login.lockout' : 'login.failure', outcome: 'denied', status: 403, detail: { provider: cfg.providerName, reason: clean(reason).slice(0, 200) } });
     return page(403, 'Sign-in failed', message, { 'Set-Cookie': clearTx });
@@ -67,7 +69,7 @@ export function createOidcRoutes({ cfg, client, transactions, sessions, throttle
   async function callback({ req, url, ip, secure }) {
     if (!loginAllowed(secure)) return page(403, 'Sign-in failed', HTTPS_MESSAGE);
     const clearTx = txCookie(secure, '', 0);
-    const wait = throttle.retryAfter(ip);
+    const wait = limiter.retryAfter(ip);
     if (wait) return tooMany(wait, { 'Set-Cookie': clearTx });
     const unknown = `${cfg.providerName}:(unknown)`;
     const tx = transactions.take(parseCookies(req.headers.cookie)[txCookieName(secure)]);
@@ -85,7 +87,6 @@ export function createOidcRoutes({ cfg, client, transactions, sessions, throttle
 
   async function establish({ req, ip, secure, tx, identity, clearTx }) {
     const actor = namespacedUser(identity);
-    sessions.destroy(sessionIdFrom(req, secure)); // a new login replaces any session this browser already holds (no fixation)
     let id;
     try {
       id = await sessions.createForIdentity(identity);
@@ -93,8 +94,11 @@ export function createOidcRoutes({ cfg, client, transactions, sessions, throttle
       if (!(err instanceof SessionDeniedError)) throw err;
       return denied({ ip, actor, reason: 'unmapped', message: 'Your account is not allowed to use this console. Ask an administrator for access.', clearTx });
     }
+    // Only now, with the new session created, replace the one this browser held (no fixation). A refused attempt above
+    // leaves the existing session alone, so an admin trying an unmapped account is not signed out.
+    sessions.destroy(sessionIdFrom(req, secure));
     const who = sessions.resolve(id);
-    throttle.succeed(ip);
+    limiter.succeed(ip);
     await audit.record({ actor, role: who?.role, via: 'oidc', ip, action: 'login.success', outcome: 'ok', status: 302, detail: { provider: cfg.providerName, ...(identity.email ? { email: identity.email } : {}) } });
     return redirect(tx.returnTo, { 'Set-Cookie': [clearTx, serializeCookie(cookieName(secure), id, { maxAge: sessionMaxAge(), secure })] });
   }

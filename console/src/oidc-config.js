@@ -91,17 +91,23 @@ export function parseOidcConfig(env, { roleRules = null, allowInsecure = false }
   });
 }
 
-// Post-login destination: a same-origin relative path only (no scheme, no //host, no backslashes, no control
-// characters, not back into the login flow). Anything else becomes "/". The fragment is dropped.
+// Post-login destination: a same-origin relative path only. Anything else becomes "/"; the fragment is dropped.
+// Checked twice: on the raw input (no backslash, no encoded backslash or slash, no control characters, must start with one "/"),
+// and again AFTER URL normalization, because dot segments can turn a harmless path into a protocol-relative one
+// ("/..//evil.example" normalizes to "//evil.example", which a browser treats as another host).
+const UNSAFE_RAW = /[\\\u0000-\u001f\u007f]|%5c|%2f/i; // backslash, controls, encoded backslash or slash
+const BASE = 'https://console.invalid';
+
 export function safeReturnTo(raw) {
-  // eslint-disable-next-line no-control-regex
-  if (typeof raw !== 'string' || raw.length > 512 || !raw.startsWith('/') || raw.startsWith('//') || /[\\\u0000-\u001f\u007f]/.test(raw)) return '/';
+  if (typeof raw !== 'string' || raw.length > 512 || !raw.startsWith('/') || raw.startsWith('//') || UNSAFE_RAW.test(raw)) return '/';
   let url;
   try {
-    url = new URL(raw, 'https://console.invalid');
+    url = new URL(raw, BASE);
   } catch {
     return '/';
   }
-  if (url.origin !== 'https://console.invalid' || url.pathname.startsWith('/auth/') || url.pathname === '/login') return '/';
-  return `${url.pathname}${url.search}`;
+  const out = `${url.pathname}${url.search}`;
+  if (url.origin !== BASE || !out.startsWith('/') || out.startsWith('//') || UNSAFE_RAW.test(out)) return '/';
+  if (url.pathname.startsWith('/auth/') || url.pathname === '/login') return '/';
+  return out;
 }

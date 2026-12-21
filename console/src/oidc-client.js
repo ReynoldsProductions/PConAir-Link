@@ -10,7 +10,8 @@
 // Errors are rethrown as OidcProtocolError carrying only the library's code and message (no tokens, no response body).
 
 export const ALLOWED_ALGS = Object.freeze(['RS256', 'ES256']);
-const TIMEOUT_SECONDS = 10;
+// Every request to the provider (discovery, JWKS, token) gives up after this long, so a hung provider cannot hang a login.
+export const DEFAULT_TIMEOUT_SECONDS = 10;
 
 export class OidcProtocolError extends Error {
   constructor(message, { code = 'OIDC_ERROR', stage = 'callback' } = {}) {
@@ -28,7 +29,7 @@ const wrap = (stage) => (err) => {
 };
 
 // cfg: the parseOidcConfig() result. allowInsecureRequests: tests only (mock provider on http://127.0.0.1).
-export function createOidcClient(cfg, { allowInsecureRequests = false, importLibrary = () => import('openid-client') } = {}) {
+export function createOidcClient(cfg, { allowInsecureRequests = false, timeoutSeconds = DEFAULT_TIMEOUT_SECONDS, importLibrary = () => import('openid-client') } = {}) {
   let ready = null;
 
   function configuration() {
@@ -36,7 +37,7 @@ export function createOidcClient(cfg, { allowInsecureRequests = false, importLib
       ready = (async () => {
         const lib = await importLibrary();
         const metadata = { id_token_signed_response_alg: [...ALLOWED_ALGS] };
-        const options = { execute: allowInsecureRequests ? [lib.allowInsecureRequests] : [], timeout: TIMEOUT_SECONDS };
+        const options = { execute: allowInsecureRequests ? [lib.allowInsecureRequests] : [], timeout: timeoutSeconds };
         const config = await lib.discovery(new URL(cfg.issuer), cfg.clientId, metadata, lib.ClientSecretPost(cfg.clientSecret), options);
         lib.enableNonRepudiationChecks(config);
         return { lib, config };

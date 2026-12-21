@@ -7,7 +7,7 @@ import { createAuthenticator, parseBasic } from './auth.js';
 import { createTrustMatcher } from './proxy-trust.js';
 import { HttpError } from './recording.js';
 import { UserError } from './users.js';
-import { matchRoute, matchPublic, pathKnown, authorize, describe } from './access.js';
+import { matchRoute, matchPublic, pathKnown, authorize, describe, safeDecode, MALFORMED_URL } from './access.js';
 import { assertCsrf, markTrustedPeer } from './csrf.js';
 import { createSessionStore } from './sessions.js';
 import { createSessionRoutes, sessionIdFrom } from './routes/session.js';
@@ -119,7 +119,7 @@ export function isHttps(req, trustProxy) {
   return Boolean(trustProxy) && String(req.headers['x-forwarded-proto'] ?? '').split(',').pop().trim().toLowerCase() === 'https';
 }
 
-export function createApp({ config, relayInfo = () => EMPTY_RELAY_INFO, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle(), pipelines, egressClient, switcher, presets, capabilities, media, uploadLimiter, schedule, downloadLimiter = createDownloadLimiter(), trash, thumbs, statics, users, audit = NO_AUDIT, authenticator, sessions, control = createThrottle({ maxFails: 120, windowMs: 60_000, lockMs: 20_000 }), userThrottle = createThrottle({ maxFails: 20, windowMs: 10 * 60_000, lockMs: 5 * 60_000 }), trust = config.trustProxy ? createTrustMatcher(config.trustedProxies ?? [], { log }) : null, oidcOptions = {}, oidcStart = createThrottle({ maxFails: 30, windowMs: 60_000, lockMs: 60_000 }) }) {
+export function createApp({ config, relayInfo = () => EMPTY_RELAY_INFO, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle(), pipelines, egressClient, switcher, presets, capabilities, media, uploadLimiter, schedule, downloadLimiter = createDownloadLimiter(), trash, thumbs, statics, users, audit = NO_AUDIT, authenticator, sessions, control = createThrottle({ maxFails: 120, windowMs: 60_000, lockMs: 20_000 }), userThrottle = createThrottle({ maxFails: 20, windowMs: 10 * 60_000, lockMs: 5 * 60_000 }), trust = config.trustProxy ? createTrustMatcher(config.trustedProxies ?? [], { log }) : null, oidcOptions = {}, oidcStart = createThrottle({ maxFails: 30, windowMs: 60_000, lockMs: 60_000 }), oidcThrottle = createThrottle({ maxFails: 20, windowMs: 10 * 60_000, lockMs: 5 * 60_000 }) }) {
   const viaTrustedProxy = (req) => Boolean(trust?.isTrusted(req.socket?.remoteAddress));
   const authenticate = authenticator ?? createAuthenticator({ config, users, session: (req) => sessionPrincipal(req) });
   const sessionStore = sessions ?? createSessionStore({ users, idleMs: config.sessionIdleMs, absoluteMs: config.sessionAbsoluteMs, ssoAbsoluteMs: config.ssoSessionAbsoluteMs, roleRules: config.roleRules, log });
@@ -129,7 +129,7 @@ export function createApp({ config, relayInfo = () => EMPTY_RELAY_INFO, recordin
   // One OIDC provider per deployment (config.oidc), or none. oidcOptions.allowInsecureRequests: tests only.
   const oidcRoutes = config.oidc ? createOidcRoutes({
     cfg: config.oidc, client: createOidcClient(config.oidc, oidcOptions), transactions: createOidcTransactions(), sessions: sessionStore,
-    throttle, startLimiter: oidcStart, audit, loginAllowed: sessionRoutes.loginAllowed, log,
+    limiter: oidcThrottle, startLimiter: oidcStart, audit, loginAllowed: sessionRoutes.loginAllowed, log,
   }) : null;
   const providers = Object.freeze({ password: true, oidc: config.oidc ? { label: config.oidc.label, loginUrl: LOGIN_PATH } : null });
   const mediaRoutes = media ? createMediaRoutes({ media, pipelines, limiter: uploadLimiter, log }) : null;
@@ -242,7 +242,7 @@ export function createApp({ config, relayInfo = () => EMPTY_RELAY_INFO, recordin
   }
 
   const snapshot = (route, match, req, principal) => {
-    const raw = route.snap === 'self' ? principal.user : (route.nameFromBody ? bodyOf(req)?.name : match[1] && decodeURIComponent(match[1]));
+    const raw = route.snap === 'self' ? principal.user : (route.nameFromBody ? bodyOf(req)?.name : match[1] && safeDecode(match[1]));
     if (typeof raw !== 'string') return { value: null, secrets: [] };
     if (route.snap === 'pipeline') {
       const p = pipelines?.find(raw) ?? null;
@@ -264,7 +264,7 @@ export function createApp({ config, relayInfo = () => EMPTY_RELAY_INFO, recordin
       await run();
       status = res.statusCode;
     } catch (err) {
-      status = err.status ?? (err instanceof InputConfigError ? (err.portConflict ? 409 : 400) : 500);
+      status = err.status ?? (err instanceof InputConfigError ? (err.portConflict ? 409 : 400) : err instanceof URIError ? 400 : 500);
       throw err;
     } finally {
       const d = describe(route, match, bodyOf(req) ?? {});
@@ -486,6 +486,8 @@ export function createApp({ config, relayInfo = () => EMPTY_RELAY_INFO, recordin
       }
       if (err instanceof InputConfigError) return fail(res, err.portConflict ? 409 : 400, err.message);
       if (err instanceof UserError) return fail(res, err.status, err.message);
+      // A path segment with malformed percent-encoding reached a decodeURIComponent: the client's fault, not ours.
+      if (err instanceof URIError) return fail(res, 400, MALFORMED_URL);
       log.error(`[http] ${req.method} ${req.url} failed: ${err.stack ?? err.message}`);
       if (!res.headersSent) fail(res, err.status && err.status < 500 ? err.status : 502, 'request failed — see console logs');
     }
