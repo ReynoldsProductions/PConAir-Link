@@ -3,10 +3,20 @@
 
 import { parseTrustedList } from './proxy-trust.js';
 import { parseKey } from './secrets-box.js';
+import { parseRoleRules, RoleRulesError } from './role-rules.js';
 
 const NAME_RE = /^[A-Za-z0-9_-]{1,32}$/;
 
 export class ConfigError extends Error {}
+
+function roleRules(raw) {
+  try {
+    return parseRoleRules(raw);
+  } catch (err) {
+    if (err instanceof RoleRulesError) throw new ConfigError(`OIDC_ROLE_RULES: ${err.message}`);
+    throw err;
+  }
+}
 
 function secretsKey(raw) {
   try {
@@ -121,6 +131,9 @@ export function loadConfig(env = process.env) {
     // Cookie sessions (docs/SECURITY.md): idle and absolute lifetimes; SESSIONS_FILE makes them survive a restart.
     sessionIdleMs: positive(env.SESSION_IDLE_MINUTES, 120, 'SESSION_IDLE_MINUTES') * 60_000,
     sessionAbsoluteMs: positive(env.SESSION_ABSOLUTE_HOURS, 12, 'SESSION_ABSOLUTE_HOURS') * 3_600_000,
+    // SSO sessions get their own, shorter absolute lifetime; role rules (JSON list) decide which SSO identities may sign in.
+    ssoSessionAbsoluteMs: positive(env.SESSION_SSO_ABSOLUTE_HOURS, 8, 'SESSION_SSO_ABSOLUTE_HOURS') * 3_600_000,
+    roleRules: roleRules(env.OIDC_ROLE_RULES),
     sessionsFile: env.SESSIONS_FILE || null,
     // Development only: allow password login over plain HTTP. Never set this on a deployment.
     allowInsecureLogin: ['1', 'true'].includes(String(env.PCL_ALLOW_INSECURE_LOGIN ?? '').toLowerCase()),

@@ -118,8 +118,8 @@ export function isHttps(req, trustProxy) {
 
 export function createApp({ config, relayInfo = () => EMPTY_RELAY_INFO, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle(), pipelines, egressClient, switcher, presets, capabilities, media, uploadLimiter, schedule, downloadLimiter = createDownloadLimiter(), trash, thumbs, statics, users, audit = NO_AUDIT, authenticator, sessions, control = createThrottle({ maxFails: 120, windowMs: 60_000, lockMs: 20_000 }), userThrottle = createThrottle({ maxFails: 20, windowMs: 10 * 60_000, lockMs: 5 * 60_000 }), trust = config.trustProxy ? createTrustMatcher(config.trustedProxies ?? [], { log }) : null }) {
   const viaTrustedProxy = (req) => Boolean(trust?.isTrusted(req.socket?.remoteAddress));
-  const authenticate = authenticator ?? createAuthenticator({ config, users });
-  const sessionStore = sessions ?? createSessionStore({ users, idleMs: config.sessionIdleMs, absoluteMs: config.sessionAbsoluteMs, log });
+  const authenticate = authenticator ?? createAuthenticator({ config, users, session: (req) => sessionPrincipal(req) });
+  const sessionStore = sessions ?? createSessionStore({ users, idleMs: config.sessionIdleMs, absoluteMs: config.sessionAbsoluteMs, ssoAbsoluteMs: config.ssoSessionAbsoluteMs, roleRules: config.roleRules, log });
   const sessionRoutes = createSessionRoutes({ sessions: sessionStore, users, throttle, userThrottle, audit, allowInsecure: Boolean(config.allowInsecureLogin), log });
   const isSecure = (req) => isHttps(req, viaTrustedProxy(req));
   const adminRoutes = createAdminRoutes({ users, audit });
@@ -422,8 +422,8 @@ export function createApp({ config, relayInfo = () => EMPTY_RELAY_INFO, recordin
     const wait = Math.max(throttle.retryAfter(ip), userKey === 'user:' ? 0 : userThrottle.retryAfter(userKey));
     if (wait) return send(res, 429, 'too many failed logins — try again later', { 'Retry-After': String(wait) });
 
-    // Credentials in an Authorization header win; a session cookie is only looked at when there are none.
-    const principal = (await authenticate(req.headers)) ?? (req.headers.authorization ? null : sessionPrincipal(req));
+    // Providers run in order bearer, sync, session, basic (auth.js); an Authorization header means the cookie is ignored.
+    const principal = await authenticate(req);
     if (!principal || principal.rejected) {
       // A request with no credentials is just the browser's first visit; only wrong credentials count.
       if (principal?.rejected) {

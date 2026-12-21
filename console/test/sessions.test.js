@@ -37,7 +37,7 @@ test('ids are random 256-bit values and never repeat', async () => {
 test('resolve returns a session principal with the current role', async () => {
   const { store } = setup();
   const id = await store.create(alice);
-  assert.deepEqual(store.resolve(id), { kind: 'session', user: 'alice', role: 'operator' });
+  assert.deepEqual(store.resolve(id), { kind: 'session', user: 'alice', role: 'operator', provider: 'local' });
   assert.equal(store.resolve('nope'), null);
   assert.equal(store.resolve(undefined), null);
   assert.equal(store.resolve(42), null);
@@ -224,4 +224,100 @@ test('file-backed: records dated in the future are dropped on load', async () =>
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+// ---- SSO sessions (Stage 2): provider-aware revalidation ---------------------------------------------
+
+import { parseRoleRules } from '../src/role-rules.js';
+import { SessionDeniedError } from '../src/sessions.js';
+
+const RULES = parseRoleRules([{ email: 'alice@example.com', role: 'admin' }, { group: 'PCL-Operators', role: 'operator' }]);
+const carol = { provider: 'google', subject: 'alice@example.com', email: 'alice@example.com', name: 'Alice', groups: [] };
+
+function ssoSetup(extra = {}) {
+  const state = { rules: RULES };
+  const s = setup({ roleRules: () => state.rules, ...extra });
+  return { ...s, state };
+}
+
+test('an SSO session survives requests even though users.json has no such user (the bug being prevented)', async () => {
+  const { store, tick } = ssoSetup();
+  const id = await store.createForIdentity(carol);
+  for (let i = 0; i < 3; i += 1) {
+    tick(MIN);
+    assert.deepEqual(store.resolve(id), { kind: 'session', user: 'google:alice@example.com', role: 'admin', provider: 'google' });
+  }
+});
+
+test('createForIdentity denies an unmapped identity and an empty rule set', async () => {
+  const { store } = ssoSetup();
+  await assert.rejects(() => store.createForIdentity({ ...carol, email: 'eve@evil.test', subject: 'eve@evil.test' }), SessionDeniedError);
+  assert.equal(store.size(), 0);
+  const none = setup();
+  await assert.rejects(() => none.store.createForIdentity(carol), SessionDeniedError);
+  await assert.rejects(() => none.store.createForIdentity({ provider: 'local', subject: 'x' }), /provider/);
+});
+
+test('SSO session dies when the rule set changes, even to rules that give the same role', async () => {
+  const { store, state } = ssoSetup();
+  const id = await store.createForIdentity(carol);
+  state.rules = parseRoleRules([{ email: 'alice@example.com', role: 'admin' }, { group: 'Other', role: 'operator' }]); // new version
+  assert.equal(store.resolve(id), null);
+  assert.equal(store.size(), 0);
+});
+
+test('SSO session dies when rules are removed or the role changes', async () => {
+  const a = ssoSetup();
+  const id = await a.store.createForIdentity(carol);
+  a.state.rules = null;
+  assert.equal(a.store.resolve(id), null);
+  const b = ssoSetup();
+  const id2 = await b.store.createForIdentity(carol);
+  b.state.rules = parseRoleRules([{ email: 'alice@example.com', role: 'operator' }]);
+  assert.equal(b.store.resolve(id2), null);
+});
+
+test('SSO sessions have a shorter absolute lifetime than local ones', async () => {
+  const { store, users, tick } = ssoSetup({ idleMs: 24 * 60 * MIN, absoluteMs: 12 * 60 * MIN, ssoAbsoluteMs: 2 * 60 * MIN });
+  const sso = await store.createForIdentity(carol);
+  const local = await store.create(alice);
+  tick(60 * MIN);
+  assert.ok(store.resolve(sso) && store.resolve(local));
+  tick(61 * MIN);
+  assert.equal(store.resolve(sso), null);
+  assert.ok(store.resolve(local));
+  assert.ok(users);
+});
+
+test('local and SSO sessions revalidate independently', async () => {
+  const { store, users } = ssoSetup();
+  const sso = await store.createForIdentity(carol);
+  const local = await store.create(alice);
+  users.set([]); // the local user is removed
+  assert.equal(store.resolve(local), null);
+  assert.ok(store.resolve(sso), 'removing a local user does not touch an SSO session');
+});
+
+test('SSO sessions persist with the identity and revalidate after a reload; Stage 1 records (no provider) load as local', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pcl-sess-'));
+  const file = join(dir, 'sessions.json');
+  try {
+    const a = ssoSetup({ file });
+    const id = await a.store.createForIdentity(carol);
+    const raw = JSON.parse(await readFile(file, 'utf8'));
+    const rec = Object.values(raw.sessions)[0];
+    assert.equal(rec.provider, 'google');
+    const legacy = { ...rec, provider: undefined, identity: undefined, user: 'alice', role: 'operator', stamp: `${alice.createdAt}|` };
+    await writeFile(file, JSON.stringify({ version: 1, sessions: { ...raw.sessions, legacy } }));
+    const b = ssoSetup({ file });
+    assert.equal(await b.store.load(), 2);
+    assert.equal(b.store.resolve(id).provider, 'google');
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('destroyUser removes an SSO user by namespaced name', async () => {
+  const { store } = ssoSetup();
+  const id = await store.createForIdentity(carol);
+  store.destroyUser('google:alice@example.com');
+  assert.equal(store.resolve(id), null);
 });
