@@ -21,6 +21,7 @@ export function createAdminRoutes({ users, audit }) {
 
   async function changePassword(principal, body) {
     if (!isPerson(principal.kind)) throw new HttpError(403, 'only a signed-in person has a password');
+    if (principal.provider && principal.provider !== 'local') throw new HttpError(403, 'SSO accounts have no password here');
     if (!(await users.verify(principal.user, body.currentPassword))) throw new HttpError(403, 'current password is wrong');
     await users.setPassword(principal.user, body.newPassword);
     // Changing a password ends that user's sessions (session principals must sign in again).

@@ -307,3 +307,14 @@ test('logging in again destroys the session the browser presented', async () => 
     assert.equal((await fetch(`${t.base}/api/me`, { headers: authed(fresh) })).status, 200);
   } finally { await t.close(); }
 });
+
+test('SSO principals cannot use /api/me/password', async () => {
+  const { parseRoleRules } = await import('../src/role-rules.js');
+  const t = await startTestApp({ configExtra: DEV, sessionsOpts: { roleRules: parseRoleRules([{ email: 'a@x.test', role: 'admin' }]) } });
+  try {
+    const id = await t.sessions.createForIdentity({ provider: 'google', subject: '123', email: 'a@x.test', emailVerified: true });
+    const res = await mutate(t, `pcl_session=${id}`, '/api/me/password', { currentPassword: 'x', newPassword: 'y'.repeat(14) });
+    assert.equal(res.status, 403);
+    assert.match((await res.json()).error, /SSO accounts have no password here/);
+  } finally { await t.close(); }
+});

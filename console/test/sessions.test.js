@@ -228,11 +228,12 @@ test('file-backed: records dated in the future are dropped on load', async () =>
 
 // ---- SSO sessions (Stage 2): provider-aware revalidation ---------------------------------------------
 
+import { createHash } from 'node:crypto';
 import { parseRoleRules } from '../src/role-rules.js';
 import { SessionDeniedError } from '../src/sessions.js';
 
 const RULES = parseRoleRules([{ email: 'alice@example.com', role: 'admin' }, { group: 'PCL-Operators', role: 'operator' }]);
-const carol = { provider: 'google', subject: 'alice@example.com', email: 'alice@example.com', name: 'Alice', groups: [] };
+const carol = { provider: 'google', subject: 'alice@example.com', email: 'alice@example.com', emailVerified: true, name: 'Alice', groups: [] };
 
 function ssoSetup(extra = {}) {
   const state = { rules: RULES };
@@ -298,7 +299,7 @@ test('local and SSO sessions revalidate independently', async () => {
   assert.ok(store.resolve(sso), 'removing a local user does not touch an SSO session');
 });
 
-test('SSO sessions persist with the identity and revalidate after a reload; Stage 1 records (no provider) load as local', async () => {
+test('SSO sessions persist with the identity and revalidate after a reload; revalidate after a reload', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'pcl-sess-'));
   const file = join(dir, 'sessions.json');
   try {
@@ -307,10 +308,9 @@ test('SSO sessions persist with the identity and revalidate after a reload; Stag
     const raw = JSON.parse(await readFile(file, 'utf8'));
     const rec = Object.values(raw.sessions)[0];
     assert.equal(rec.provider, 'google');
-    const legacy = { ...rec, provider: undefined, identity: undefined, user: 'alice', role: 'operator', stamp: `${alice.createdAt}|` };
-    await writeFile(file, JSON.stringify({ version: 1, sessions: { ...raw.sessions, legacy } }));
+    await writeFile(file, JSON.stringify(raw));
     const b = ssoSetup({ file });
-    assert.equal(await b.store.load(), 2);
+    assert.equal(await b.store.load(), 1);
     assert.equal(b.store.resolve(id).provider, 'google');
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
@@ -320,4 +320,46 @@ test('destroyUser removes an SSO user by namespaced name', async () => {
   const id = await store.createForIdentity(carol);
   store.destroyUser('google:alice@example.com');
   assert.equal(store.resolve(id), null);
+});
+
+test('Stage 1 records (no provider field) are resolved as local sessions, by a real cookie', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pcl-sess-'));
+  const file = join(dir, 'sessions.json');
+  try {
+    const cookie = 'stage1-cookie-value';
+    const key = createHash('sha256').update(cookie).digest('hex');
+    const record = { user: 'alice', role: 'operator', stamp: `${alice.createdAt}|`, created: 1_000_000, seen: 1_000_000 }; // no provider
+    await writeFile(file, JSON.stringify({ version: 1, sessions: { [key]: record } }));
+    const { store, users } = setup({ file });
+    assert.equal(await store.load(), 1);
+    assert.deepEqual(store.resolve(cookie), { kind: 'session', user: 'alice', role: 'operator', provider: 'local' });
+    // local rules apply: removing the user kills it (an SSO reading would not look at users.json at all)
+    users.set([]);
+    assert.equal(store.resolve(cookie), null);
+    await store.flush();
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('the SSO lifetime is capped by the local absolute lifetime', async () => {
+  const { store, tick } = ssoSetup({ absoluteMs: 60 * MIN, ssoAbsoluteMs: 8 * 60 * MIN, idleMs: 24 * 60 * MIN });
+  const id = await store.createForIdentity(carol);
+  tick(59 * MIN);
+  assert.ok(store.resolve(id));
+  tick(2 * MIN);
+  assert.equal(store.resolve(id), null);
+});
+
+test('an SSO record whose user does not match its identity is dropped', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pcl-sess-'));
+  const file = join(dir, 'sessions.json');
+  try {
+    const a = ssoSetup({ file });
+    const id = await a.store.createForIdentity(carol);
+    const raw = JSON.parse(await readFile(file, 'utf8'));
+    const [[key, rec]] = Object.entries(raw.sessions);
+    await writeFile(file, JSON.stringify({ version: 1, sessions: { [key]: { ...rec, user: 'engineer' } } }));
+    const b = ssoSetup({ file });
+    await b.store.load();
+    assert.equal(b.store.resolve(id), null);
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });
