@@ -2,6 +2,7 @@
 // No authorize page: a test reads state/nonce/code_challenge from the console's redirect and calls issueCode() itself.
 //
 // Knobs (set on the returned object before the callback request):
+//   groups       array (or any value) emitted as the `groups` claim; undefined: no groups claim (Okta-style)
 //   claims       extra/overriding ID token claims (merged over the defaults)
 //   alg          'RS256' (default) | 'ES256' | 'none' | 'HS256' (HS256 is signed with the client secret: a downgrade attempt)
 //   tamper       true: flip a byte of the signature after signing
@@ -29,7 +30,7 @@ export async function startMockIdp({ clientId = 'pcl-test-client', clientSecret 
   const rogue = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const jwks = { keys: [{ ...rsa.publicKey.export({ format: 'jwk' }), kid: 'rs1', use: 'sig', alg: 'RS256' }, { ...ec.publicKey.export({ format: 'jwk' }), kid: 'ec1', use: 'sig', alg: 'ES256' }] };
   const codes = new Map();
-  const idp = { issuer: '', clientId, clientSecret, claims: {}, alg: 'RS256', tamper: false, signWithKey: null, tokenRequests: [], discoveryHits: 0, issuerInDiscovery: null };
+  const idp = { issuer: '', clientId, clientSecret, claims: {}, groups: undefined, alg: 'RS256', tamper: false, signWithKey: null, tokenRequests: [], discoveryHits: 0, issuerInDiscovery: null };
 
   function signJwt(payload) {
     const header = { alg: idp.alg, typ: 'JWT', ...(idp.alg === 'ES256' ? { kid: 'ec1' } : idp.alg === 'RS256' ? { kid: 'rs1' } : {}) };
@@ -59,7 +60,7 @@ export async function startMockIdp({ clientId = 'pcl-test-client', clientSecret 
     if (challenge !== grant.codeChallenge) return json(res, 400, { error: 'invalid_grant', error_description: 'PKCE' });
     if (params.get('redirect_uri') !== grant.redirectUri) return json(res, 400, { error: 'invalid_grant', error_description: 'redirect_uri' });
     const now = Math.floor(Date.now() / 1000);
-    const claims = { iss: idp.issuer, aud: clientId, sub: '1098765', iat: now, exp: now + 300, nonce: grant.nonce, email: 'alice@example.com', email_verified: true, hd: 'example.com', name: 'Alice Example', ...idp.claims };
+    const claims = { iss: idp.issuer, aud: clientId, sub: '1098765', iat: now, exp: now + 300, nonce: grant.nonce, email: 'alice@example.com', email_verified: true, hd: 'example.com', name: 'Alice Example', ...(idp.groups === undefined ? {} : { groups: idp.groups }), ...idp.claims };
     const clean = Object.fromEntries(Object.entries(claims).filter(([, v]) => v !== undefined));
     return json(res, 200, { access_token: 'mock-access-token-SECRET', token_type: 'Bearer', expires_in: 300, id_token: signJwt(clean) });
   }

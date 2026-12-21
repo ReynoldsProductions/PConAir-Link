@@ -76,6 +76,8 @@ services:
       - OIDC_ROLE_RULES=${PCL_OIDC_ROLE_RULES:-}
       - OIDC_SCOPES=${PCL_OIDC_SCOPES:-}
       - OIDC_PROVIDER_NAME=${PCL_OIDC_PROVIDER_NAME:-}
+      - OIDC_PROVIDER_TYPE=${PCL_OIDC_PROVIDER_TYPE:-}
+      - OIDC_GROUPS_CLAIM=${PCL_OIDC_GROUPS_CLAIM:-}
       - SESSION_SSO_ABSOLUTE_HOURS=${PCL_SESSION_SSO_ABSOLUTE_HOURS:-8}
       - RECORDINGS_DIR=/recordings
       # Delete-to-trash for recordings (admin). Off by default; needs PCL_RECORDINGS_MOUNT=rw and a user that can write

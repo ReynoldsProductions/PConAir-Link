@@ -4,8 +4,11 @@
 //
 // Required: OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, OIDC_REDIRECT_URI, plus at least one OIDC_ROLE_RULES rule.
 // Google (issuer https://accounts.google.com) also requires OIDC_HOSTED_DOMAIN (comma list of Workspace domains).
-// Optional: OIDC_SCOPES (default "openid email profile"), OIDC_PROVIDER_NAME (identity namespace; default derived from
-// the issuer: google, okta, else oidc).
+// Optional: OIDC_PROVIDER_TYPE (google | okta | generic; explicit wins, else inferred from the issuer host as a CONVENIENCE,
+// never a security control), OIDC_SCOPES (default "openid email profile"; "openid profile email groups" for okta),
+// OIDC_GROUPS_CLAIM (okta/generic; default "groups"), OIDC_PROVIDER_NAME (identity namespace and button label; default
+// derived from the type). The Google-only checks (hd, OIDC_HOSTED_DOMAIN, verified email required) apply to type google only;
+// group rules apply to okta/generic. Switching Google <-> Okta is an env-only change.
 
 import { PROVIDER_RE, LOCAL_PROVIDER } from './identity.js';
 
@@ -15,7 +18,10 @@ export const GOOGLE_ISSUER = 'https://accounts.google.com';
 export const CALLBACK_PATH = '/auth/oidc/callback';
 export const LOGIN_PATH = '/auth/oidc/login';
 const REQUIRED = ['OIDC_ISSUER', 'OIDC_CLIENT_ID', 'OIDC_CLIENT_SECRET', 'OIDC_REDIRECT_URI'];
-const OPTIONAL = ['OIDC_SCOPES', 'OIDC_PROVIDER_NAME', 'OIDC_HOSTED_DOMAIN'];
+const OPTIONAL = ['OIDC_SCOPES', 'OIDC_PROVIDER_NAME', 'OIDC_HOSTED_DOMAIN', 'OIDC_PROVIDER_TYPE', 'OIDC_GROUPS_CLAIM'];
+export const PROVIDER_TYPES = Object.freeze(['google', 'okta', 'generic']);
+const GROUPS_CLAIM_RE = /^[A-Za-z][A-Za-z0-9_:.-]{0,63}$/;
+const RESERVED_CLAIMS = new Set(['sub', 'iss', 'aud', 'exp', 'iat', 'nbf', 'nonce', 'email', 'email_verified', 'hd', 'name']);
 const LABELS = Object.freeze({ google: 'Google', okta: 'Okta' });
 const SCOPE_RE = /^[\x21\x23-\x5B\x5D-\x7E]+$/;
 const DOMAIN_RE = /^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)+$/;
@@ -44,22 +50,45 @@ function redirectOf(raw, allowInsecure) {
   return url.href;
 }
 
-function scopesOf(raw) {
-  const list = (set(raw) ? raw : 'openid email profile').trim().split(/\s+/);
+// Explicit OIDC_PROVIDER_TYPE wins. Inference from the issuer host is only a default for convenience: it grants nothing
+// (a wrong guess changes which claim rules apply, and the role rules still decide access).
+function typeOf(raw, issuer) {
+  if (set(raw)) {
+    const t = raw.trim().toLowerCase();
+    if (!PROVIDER_TYPES.includes(t)) fail(`OIDC_PROVIDER_TYPE must be one of ${PROVIDER_TYPES.join(', ')}`);
+    return t;
+  }
+  const host = new URL(issuer).hostname;
+  if (issuer === GOOGLE_ISSUER) return 'google';
+  return /(^|\.)(okta|oktapreview|okta-emea)\.com$/.test(host) ? 'okta' : 'generic';
+}
+
+function groupsClaimOf(raw, type) {
+  if (type === 'google') {
+    if (set(raw)) fail('OIDC_GROUPS_CLAIM is not supported for Google (Google ID tokens carry no groups)');
+    return '';
+  }
+  const name = set(raw) ? raw.trim() : 'groups';
+  if (!GROUPS_CLAIM_RE.test(name) || RESERVED_CLAIMS.has(name)) fail('OIDC_GROUPS_CLAIM must be a plain top-level claim name such as groups (not sub, email, hd ...)');
+  return name;
+}
+
+function scopesOf(raw, type) {
+  const list = (set(raw) ? raw : type === 'okta' ? 'openid profile email groups' : 'openid email profile').trim().split(/\s+/);
   if (!list.every((s) => SCOPE_RE.test(s))) fail('OIDC_SCOPES must be space-separated scope names');
   if (!list.includes('openid')) fail('OIDC_SCOPES must include openid');
   return list.join(' ');
 }
 
-function providerOf(raw, issuer) {
-  const host = new URL(issuer).hostname;
-  const derived = issuer === GOOGLE_ISSUER ? 'google' : /(^|\.)okta(preview)?\.com$/.test(host) ? 'okta' : 'oidc';
+function providerOf(raw, type) {
+  const derived = type === 'generic' ? 'oidc' : type;
   const name = set(raw) ? raw.trim() : derived;
   if (!PROVIDER_RE.test(name) || name === LOCAL_PROVIDER) fail('OIDC_PROVIDER_NAME must be lowercase letters, digits or "-" (max 32, not "local")');
   return name;
 }
 
 function hostedDomainsOf(raw, google) {
+  if (!google && set(raw)) fail('OIDC_HOSTED_DOMAIN is Google-only (hd is asserted only by Google Workspace); remove it, or set OIDC_PROVIDER_TYPE=google');
   const list = set(raw) ? raw.split(',').map((d) => d.trim().toLowerCase()).filter(Boolean) : [];
   if (!list.every((d) => DOMAIN_RE.test(d))) fail('OIDC_HOSTED_DOMAIN must be bare domains such as example.com, comma separated');
   if (google && !list.length) fail('OIDC_HOSTED_DOMAIN is required for Google: your Workspace domain(s), e.g. example.com');
@@ -75,16 +104,19 @@ export function parseOidcConfig(env, { roleRules = null, allowInsecure = false }
   const clientId = env.OIDC_CLIENT_ID.trim();
   if (/\s/.test(clientId) || clientId.length > 512) fail('OIDC_CLIENT_ID is invalid');
   if (!roleRules?.size) fail('OIDC_ROLE_RULES must list at least one rule when OIDC is on (otherwise nobody can sign in)');
-  const google = issuer === GOOGLE_ISSUER;
-  const providerName = providerOf(env.OIDC_PROVIDER_NAME, issuer);
+  const providerType = typeOf(env.OIDC_PROVIDER_TYPE, issuer);
+  const google = providerType === 'google';
+  const providerName = providerOf(env.OIDC_PROVIDER_NAME, providerType);
   return Object.freeze({
     issuer,
     clientId,
     clientSecret: env.OIDC_CLIENT_SECRET,
     redirectUri: redirectOf(env.OIDC_REDIRECT_URI.trim(), allowInsecure),
-    scopes: scopesOf(env.OIDC_SCOPES),
+    scopes: scopesOf(env.OIDC_SCOPES, providerType),
+    providerType,
+    groupsClaim: groupsClaimOf(env.OIDC_GROUPS_CLAIM, providerType),
     providerName,
-    label: LABELS[providerName] ?? providerName,
+    label: LABELS[providerName] ?? providerName, // shown on the login button; PROVIDER_RE keeps it free of markup (still rendered via textContent/escaped)
     google,
     requireVerifiedEmail: google,
     hostedDomains: hostedDomainsOf(env.OIDC_HOSTED_DOMAIN, google),
