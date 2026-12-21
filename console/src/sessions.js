@@ -110,7 +110,7 @@ export function createSessionStore({ users, clock = () => Date.now(), idleMs = 2
     save();
   }
 
-  // Returns { kind: 'session', user, role } or null (unknown, expired, or the user changed or went away).
+  // Returns { kind: 'session', user, role, provider, email?, name? } or null (unknown, expired, or the user changed or went away).
   function resolve(id) {
     if (typeof id !== 'string' || !id) return null;
     const key = hashId(id);
@@ -123,7 +123,10 @@ export function createSessionStore({ users, clock = () => Date.now(), idleMs = 2
     }
     sessions = new Map(sessions).set(key, { ...rec, seen: now });
     if (file && now - saved >= persistEveryMs) save();
-    return { kind: 'session', user: rec.user, role: rec.role, provider: providerOf(rec) };
+    const provider = providerOf(rec);
+    // SSO principals also carry the display fields of their identity (for /api/me); local ones do not.
+    const display = provider === LOCAL_PROVIDER ? {} : { email: rec.identity?.email ?? '', name: rec.identity?.name ?? '' };
+    return { kind: 'session', user: rec.user, role: rec.role, provider, ...display };
   }
 
   const destroy = (id) => { if (typeof id === 'string' && id) drop(hashId(id)); };

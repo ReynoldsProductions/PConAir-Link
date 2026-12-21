@@ -3,6 +3,7 @@
 
 import { HttpError } from '../recording.js';
 import { isPerson } from '../csrf.js';
+import { LOCAL_PROVIDER } from '../identity.js';
 
 const AUDIT_FILTERS = ['since', 'until', 'action', 'actor', 'target'];
 
@@ -16,12 +17,22 @@ export const eventView = (e) => ({
   detail: Object.fromEntries(EVENT_DETAIL.filter((k) => e.detail && Object.hasOwn(e.detail, k) && typeof e.detail[k] !== 'object').map((k) => [k, e.detail[k]])),
 });
 
-export function createAdminRoutes({ users, audit }) {
+// SSO principals (provider other than local) have no users.json record: /api/me describes their identity instead, and
+// they have no password here to change.
+const isSso = (principal) => Boolean(principal.provider) && principal.provider !== LOCAL_PROVIDER;
+
+function me(principal) {
+  const base = { user: principal.user, role: principal.role, kind: principal.kind };
+  return isSso(principal) ? { ...base, provider: principal.provider, email: principal.email ?? '', name: principal.name ?? '' } : base;
+}
+
+export function createAdminRoutes({ users, audit, providerLabel }) {
   const done = (data, status = 200) => ({ status, data });
 
   async function changePassword(principal, body) {
     if (!isPerson(principal.kind)) throw new HttpError(403, 'only a signed-in person has a password');
-    if (principal.provider && principal.provider !== 'local') throw new HttpError(403, 'SSO accounts have no password here');
+    // 403 (Stage 2 decision): an SSO principal has no users.json record and no password here.
+    if (isSso(principal)) throw new HttpError(403, `your account is managed by ${providerLabel ?? principal.provider}: change your password there`);
     if (!(await users.verify(principal.user, body.currentPassword))) throw new HttpError(403, 'current password is wrong');
     await users.setPassword(principal.user, body.newPassword);
     // Changing a password ends that user's sessions (session principals must sign in again).
@@ -46,7 +57,7 @@ export function createAdminRoutes({ users, audit }) {
 
   // ctx: { req, url, principal, route, match, readJson }
   async function handle({ req, url, principal, route, match, readJson }) {
-    if (route.id === 'me') return done({ user: principal.user, role: principal.role, kind: principal.kind });
+    if (route.id === 'me') return done(me(principal));
     if (route.id === 'me.password') return changePassword(principal, await readJson(req));
     if (route.id === 'audit.read') {
       const filters = Object.fromEntries(AUDIT_FILTERS.map((k) => [k, url.searchParams.get(k)]).filter(([, v]) => v));

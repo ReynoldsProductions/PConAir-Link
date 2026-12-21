@@ -4,6 +4,7 @@
 import { parseTrustedList } from './proxy-trust.js';
 import { parseKey } from './secrets-box.js';
 import { parseRoleRules, RoleRulesError } from './role-rules.js';
+import { parseOidcConfig, OidcConfigError } from './oidc-config.js';
 
 const NAME_RE = /^[A-Za-z0-9_-]{1,32}$/;
 
@@ -14,6 +15,15 @@ function roleRules(raw) {
     return parseRoleRules(raw);
   } catch (err) {
     if (err instanceof RoleRulesError) throw new ConfigError(`OIDC_ROLE_RULES: ${err.message}`);
+    throw err;
+  }
+}
+
+function oidc(env, rules) {
+  try {
+    return parseOidcConfig(env, { roleRules: rules, allowInsecure: ['1', 'true'].includes(String(env.PCL_ALLOW_INSECURE_LOGIN ?? '').toLowerCase()) });
+  } catch (err) {
+    if (err instanceof OidcConfigError) throw new ConfigError(err.message);
     throw err;
   }
 }
@@ -97,6 +107,7 @@ export function loadConfig(env = process.env) {
   if (egressPortMin <= relayPortMax && relayPortMin <= egressPortMax) {
     throw new ConfigError('EGRESS_PORT_MIN..MAX must not overlap RELAY_PORT_MIN..MAX');
   }
+  const rules = roleRules(env.OIDC_ROLE_RULES);
   return Object.freeze({
     port,
     consoleUser: env.CONSOLE_USER || 'engineer',
@@ -133,7 +144,9 @@ export function loadConfig(env = process.env) {
     sessionAbsoluteMs: positive(env.SESSION_ABSOLUTE_HOURS, 12, 'SESSION_ABSOLUTE_HOURS') * 3_600_000,
     // SSO sessions get their own, shorter absolute lifetime; role rules (JSON list) decide which SSO identities may sign in.
     ssoSessionAbsoluteMs: positive(env.SESSION_SSO_ABSOLUTE_HOURS, 8, 'SESSION_SSO_ABSOLUTE_HOURS') * 3_600_000,
-    roleRules: roleRules(env.OIDC_ROLE_RULES),
+    roleRules: rules,
+    // One OIDC provider per deployment (docs/OIDC_GOOGLE_SETUP.md); null when no OIDC_* variable is set.
+    oidc: oidc(env, rules),
     sessionsFile: env.SESSIONS_FILE || null,
     // Development only: allow password login over plain HTTP. Never set this on a deployment.
     allowInsecureLogin: ['1', 'true'].includes(String(env.PCL_ALLOW_INSECURE_LOGIN ?? '').toLowerCase()),

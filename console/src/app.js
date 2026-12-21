@@ -12,6 +12,10 @@ import { assertCsrf, markTrustedPeer } from './csrf.js';
 import { createSessionStore } from './sessions.js';
 import { createSessionRoutes, sessionIdFrom } from './routes/session.js';
 import { createAdminRoutes } from './routes/admin.js';
+import { createOidcRoutes } from './routes/oidc.js';
+import { createOidcClient } from './oidc-client.js';
+import { createOidcTransactions } from './oidc-transactions.js';
+import { LOGIN_PATH } from './oidc-config.js';
 import { secretsOf } from './pipelines/views.js';
 import { EMPTY_RELAY_INFO } from './relay-poller.js';
 import { InputConfigError, generatePassphrase } from './inputs-config.js';
@@ -115,13 +119,19 @@ export function isHttps(req, trustProxy) {
   return Boolean(trustProxy) && String(req.headers['x-forwarded-proto'] ?? '').split(',').pop().trim().toLowerCase() === 'https';
 }
 
-export function createApp({ config, relayInfo = () => EMPTY_RELAY_INFO, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle(), pipelines, egressClient, switcher, presets, capabilities, media, uploadLimiter, schedule, downloadLimiter = createDownloadLimiter(), trash, thumbs, statics, users, audit = NO_AUDIT, authenticator, sessions, control = createThrottle({ maxFails: 120, windowMs: 60_000, lockMs: 20_000 }), userThrottle = createThrottle({ maxFails: 20, windowMs: 10 * 60_000, lockMs: 5 * 60_000 }), trust = config.trustProxy ? createTrustMatcher(config.trustedProxies ?? [], { log }) : null }) {
+export function createApp({ config, relayInfo = () => EMPTY_RELAY_INFO, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle(), pipelines, egressClient, switcher, presets, capabilities, media, uploadLimiter, schedule, downloadLimiter = createDownloadLimiter(), trash, thumbs, statics, users, audit = NO_AUDIT, authenticator, sessions, control = createThrottle({ maxFails: 120, windowMs: 60_000, lockMs: 20_000 }), userThrottle = createThrottle({ maxFails: 20, windowMs: 10 * 60_000, lockMs: 5 * 60_000 }), trust = config.trustProxy ? createTrustMatcher(config.trustedProxies ?? [], { log }) : null, oidcOptions = {}, oidcStart = createThrottle({ maxFails: 30, windowMs: 60_000, lockMs: 60_000 }) }) {
   const viaTrustedProxy = (req) => Boolean(trust?.isTrusted(req.socket?.remoteAddress));
   const authenticate = authenticator ?? createAuthenticator({ config, users, session: (req) => sessionPrincipal(req) });
   const sessionStore = sessions ?? createSessionStore({ users, idleMs: config.sessionIdleMs, absoluteMs: config.sessionAbsoluteMs, ssoAbsoluteMs: config.ssoSessionAbsoluteMs, roleRules: config.roleRules, log });
   const sessionRoutes = createSessionRoutes({ sessions: sessionStore, users, throttle, userThrottle, audit, allowInsecure: Boolean(config.allowInsecureLogin), log });
   const isSecure = (req) => isHttps(req, viaTrustedProxy(req));
-  const adminRoutes = createAdminRoutes({ users, audit });
+  const adminRoutes = createAdminRoutes({ users, audit, providerLabel: config.oidc?.label });
+  // One OIDC provider per deployment (config.oidc), or none. oidcOptions.allowInsecureRequests: tests only.
+  const oidcRoutes = config.oidc ? createOidcRoutes({
+    cfg: config.oidc, client: createOidcClient(config.oidc, oidcOptions), transactions: createOidcTransactions(), sessions: sessionStore,
+    throttle, startLimiter: oidcStart, audit, loginAllowed: sessionRoutes.loginAllowed, log,
+  }) : null;
+  const providers = Object.freeze({ password: true, oidc: config.oidc ? { label: config.oidc.label, loginUrl: LOGIN_PATH } : null });
   const mediaRoutes = media ? createMediaRoutes({ media, pipelines, limiter: uploadLimiter, log }) : null;
   const thumbsRoutes = thumbs ? createThumbsRoutes({ thumbs, statics }) : null;
   const scheduleRoutes = createScheduleRoutes({ pipelines, schedule, media, log });
@@ -397,11 +407,20 @@ export function createApp({ config, relayInfo = () => EMPTY_RELAY_INFO, recordin
     return send(res, 401, 'authentication required', { 'WWW-Authenticate': 'Basic realm="PConAir Link", charset="UTF-8"' });
   }
 
-  // Pre-auth routes from access.js PUBLIC_ROUTES: the login page and assets, POST /login, POST /logout.
+  async function oidcRoute(routeDef, req, res, ip) {
+    if (!oidcRoutes) return fail(res, 404, 'not found');
+    const ctx = { req, url: new URL(req.url, 'http://localhost'), ip, secure: isSecure(req) };
+    const r = routeDef.id === 'oidc.login' ? await oidcRoutes.login(ctx) : await oidcRoutes.callback(ctx);
+    return send(res, r.status, r.body, r.headers);
+  }
+
+  // Pre-auth routes from access.js PUBLIC_ROUTES: the login page and assets, POST /login, POST /logout, SSO (oidcRoute).
   async function publicRoute(routeDef, req, res, ip) {
     if (routeDef.id === 'login.page' || routeDef.id === 'login.assets') {
       return serveStatic(res, LOGIN_FILES[new URL(req.url, 'http://localhost').pathname], new Set(Object.values(LOGIN_FILES)));
     }
+    if (routeDef.id === 'auth.providers') return ok(res, providers);
+    if (routeDef.id.startsWith('oidc.')) return oidcRoute(routeDef, req, res, ip);
     const ctx = { req, ip, secure: isSecure(req), readJson };
     const r = routeDef.id === 'login' ? await sessionRoutes.login(ctx) : await sessionRoutes.logout(ctx);
     return send(res, r.status, JSON.stringify({ success: true, data: r.data, error: null }), { 'Content-Type': 'application/json', ...r.headers });
