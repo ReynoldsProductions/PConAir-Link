@@ -86,3 +86,6 @@ Changing the rules (and restarting the console) signs out every single sign-on s
 | Google says the app is blocked / `org_internal` | The account is outside the Workspace that owns the Cloud project (Internal user type). Expected for outsiders. |
 
 Security details (what is checked and logged): docs/SECURITY.md, "Single sign-on (OIDC)".
+
+Notes: Google publishes no end-session endpoint, so `PCL_OIDC_END_SESSION=1` changes nothing for Google (Sign out is local). `OIDC_PROVIDER_TYPE`, if set,
+must be `google` for this issuer. To make the console SSO-only later, see `docs/AUTH_ROLLOUT.md` section 6.

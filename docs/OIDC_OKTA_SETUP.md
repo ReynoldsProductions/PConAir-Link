@@ -9,7 +9,8 @@ type and group rules differ. One Okta org per console deployment. The console mu
 2. Sign-in method: **OIDC - OpenID Connect**. Application type: **Web Application**.
 3. Grant type: **Authorization Code** only (leave Refresh Token and Implicit off).
 4. Sign-in redirect URI: `https://<console-host>/auth/oidc/callback` (exactly; the console never builds it from the request).
-5. Sign-out redirect URI: leave empty (not used yet). Controlled access: assign the groups in step 3, not "Everyone".
+5. Sign-out redirect URI: `https://<console-host>/login` if you turn on provider logout (`PCL_OIDC_END_SESSION=1`, see below); otherwise
+   leave it empty. Controlled access: assign the groups in step 3, not "Everyone".
 6. Save, then copy the **Client ID** and **Client secret**.
 7. On the app's General tab, make sure "Require PKCE as additional verification" is on if shown (the console always sends PKCE S256).
 
@@ -49,7 +50,11 @@ label, default `okta`; for example `acme-sso`). **No `OIDC_HOSTED_DOMAIN`**: tha
 `OIDC_PROVIDER_TYPE` is inferred from `*.okta.com` hosts, but set it explicitly, and always for a custom Okta domain. Inference is a
 convenience, not a security control.
 
-Role rules for Okta should be groups. Group names match exactly (case-sensitive). The first matching rule wins, so list `PCL-Admins` before
+Optional provider logout: `PCL_OIDC_END_SESSION=1` makes the console's Sign out also end the Okta session (the browser goes to Okta's
+logout page with an `id_token_hint` and comes back to `PCL_OIDC_POST_LOGOUT_REDIRECT_URI`, default `https://<console-host>/login`,
+which must be the console's own origin and must be registered as the Sign-out redirect URI). Off by default.
+
+Role rules for Okta should be groups. Domain rules are refused for Okta at start (they match Google's `hd` claim only). Group names match exactly (case-sensitive). The first matching rule wins, so list `PCL-Admins` before
 `PCL-Operators`; with both groups the person is an admin. A user in no listed group is denied. Email rules still work but only for a verified
 email (`email_verified: true`); `hd` and `domain` rules never match Okta users.
 
