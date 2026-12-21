@@ -246,7 +246,7 @@ test('an SSO session survives requests even though users.json has no such user (
   const id = await store.createForIdentity(carol);
   for (let i = 0; i < 3; i += 1) {
     tick(MIN);
-    assert.deepEqual(store.resolve(id), { kind: 'session', user: 'google:alice@example.com', role: 'admin', provider: 'google' });
+    assert.deepEqual(store.resolve(id), { kind: 'session', user: 'google:alice@example.com', role: 'admin', provider: 'google', email: 'alice@example.com', name: 'Alice' });
   }
 });
 
