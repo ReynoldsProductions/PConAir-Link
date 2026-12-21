@@ -79,6 +79,16 @@ services:
       - OIDC_PROVIDER_TYPE=${PCL_OIDC_PROVIDER_TYPE:-}
       - OIDC_GROUPS_CLAIM=${PCL_OIDC_GROUPS_CLAIM:-}
       - SESSION_SSO_ABSOLUTE_HOURS=${PCL_SESSION_SSO_ABSOLUTE_HOURS:-8}
+      # Optional provider logout (RP-initiated; Okta supports it, Google does not). Off unless 1.
+      - OIDC_END_SESSION=${PCL_OIDC_END_SESSION:-}
+      - OIDC_POST_LOGOUT_REDIRECT_URI=${PCL_OIDC_POST_LOGOUT_REDIRECT_URI:-}
+      # Session lifetimes; SESSIONS_FILE (e.g. /data/sessions.json) keeps sessions across restarts.
+      - SESSION_IDLE_MINUTES=${PCL_SESSION_IDLE_MINUTES:-120}
+      - SESSION_ABSOLUTE_HOURS=${PCL_SESSION_ABSOLUTE_HOURS:-12}
+      - SESSIONS_FILE=${PCL_SESSIONS_FILE:-}
+      # SSO only, once SSO is proven (needs OIDC_*). Break-glass: PCL_PASSWORD_LOGIN_UNTIL, docs/AUTH_ROLLOUT.md.
+      - PCL_DISABLE_PASSWORD_LOGIN=${PCL_DISABLE_PASSWORD_LOGIN:-}
+      - PCL_PASSWORD_LOGIN_UNTIL=${PCL_PASSWORD_LOGIN_UNTIL:-}
       - RECORDINGS_DIR=/recordings
       # Delete-to-trash for recordings (admin). Off by default; needs PCL_RECORDINGS_MOUNT=rw and a user that can write
       # OME's (root-owned) folders, see docs/OPERATIONS.md "Deleting recordings".
