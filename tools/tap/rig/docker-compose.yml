@@ -3,7 +3,7 @@
 name: wt-01
 services:
   ome:
-    image: ovenmedialabs/ovenmediaengine:v0.21.0
+    image: ovenmedialabs/ovenmediaengine:v0.21.3
     container_name: wt-01-ome
     environment:
       - OME_API_TOKEN=TESTTOKEN-tap
