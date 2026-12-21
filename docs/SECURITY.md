@@ -20,8 +20,8 @@ Out of scope: a hostile root user on the host, and a malicious admin (admins can
 
 Accounts live in `users.json` (in the console data volume, mode 0600). Passwords are hashed with `crypto.scrypt`
 (N=16384, per-user random salt) and compared in constant time; unknown user names cost the same time as wrong passwords.
-Minimum 12 characters. Browsers keep using HTTP Basic, so there is no session or cookie to steal; Companion keeps using
-the Bearer `PCL_API_KEY`.
+Minimum 12 characters. People sign in on the login page (`/login`) and get a cookie session (see "Sessions and the login page"
+below); HTTP Basic is still accepted for scripts and for browsers over plain HTTP, and Companion keeps using the Bearer `PCL_API_KEY`.
 
 | Role | Can |
 |---|---|
@@ -119,10 +119,55 @@ redirects to HTTPS (credentials are never accepted there). Set `PCL_TRUST_PROXY=
   `form-action 'self'`), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`.
   For requests that arrived over HTTPS the console adds `Strict-Transport-Security: max-age=31536000; includeSubDomains` and
   `upgrade-insecure-requests` (no mixed content). On plain HTTP neither is sent, so a LAN console without the proxy keeps working.
-- **Cookies.** The console has none (HTTP Basic), so there is nothing to mark `Secure`; credentials only ever cross the wire inside TLS when
-  the proxy is used.
+- **Cookies.** The only cookie is the login session cookie (`__Host-pcl_session`): `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure`
+  whenever the request is HTTPS via a trusted proxy (or TLS directly). See "Sessions and the login page".
 - The plain-HTTP console port stays published for Companion and old bookmarks (`CONSOLE_BIND=0.0.0.0`). Once everything uses HTTPS, set
   `CONSOLE_BIND=127.0.0.1` so Basic credentials can no longer be sent in clear over the LAN.
+
+## Sessions and the login page
+
+- **Login.** `POST /login` (JSON `{username, password}`) verifies against `users.json` with the same scrypt check, per-address and per-name
+  lockout and audit trail as Basic; `POST /logout` ends the session; `GET /api/me` says who you are (`kind: "session"`). The login page is
+  `/login`. Where login is possible, a browser without credentials is redirected there instead of getting the native Basic prompt.
+- **HTTPS only.** Login is refused over plain HTTP (403) unless `PCL_ALLOW_INSECURE_LOGIN=1` (development only; the console logs a warning at start).
+  "HTTPS" means a TLS socket, or `X-Forwarded-Proto: https` from a peer listed in `PCL_TRUSTED_PROXIES` with `TRUST_PROXY=1`. The header is ignored
+  from every other peer, so a LAN client cannot talk the console into issuing or accepting a cookie over HTTP. A session cookie is also ignored on a
+  request that is not HTTPS (unless the dev flag is set). Behind `tailscale serve` or another proxy, set `TRUST_PROXY=1` and `PCL_TRUSTED_PROXIES`
+  to the address the proxy connects from, otherwise login stays refused. Plain-HTTP Basic and the Bearer API key (Companion on the LAN) are unchanged.
+- **Session ids** are random 256-bit values; the console keeps only their SHA-256, so neither memory dumps of the session file nor the file itself
+  reveal a usable cookie. Lifetimes: idle `SESSION_IDLE_MINUTES` (default 120, slides with use) and absolute `SESSION_ABSOLUTE_HOURS` (default 12, never extended).
+- **Revocation.** Every request re-reads the user record: removing a user, changing their role, or changing their password ends that user's
+  sessions at once (other users stay signed in). Changing your own password therefore signs you out; sign in again.
+- **CSRF.** A cookie is sent by the browser on every request, so session requests get the same guard as Basic, plus an origin check: every
+  non-GET request needs `X-PCL-Request: 1` and a same-origin signal (`Sec-Fetch-Site: same-origin`, or an `Origin` matching the request host; a
+  forwarded host is believed only from a trusted proxy). This is enforced at all three guard sites (`gate()` in `app.js`, `routes/pipelines.js`,
+  `routes/media.js`) by one function in `console/src/csrf.js`, which fails closed: any principal kind not explicitly listed as non-ambient
+  (Bearer, sync token) is guarded. `test/csrf.test.js` fails if a new kind skips it. The login and logout endpoints are guarded the same way.
+- **Basic clients over HTTPS.** Where login is possible the console no longer sends a `WWW-Authenticate` challenge, so a non-browser Basic client that waits for the challenge before sending credentials now fails over the HTTPS URL. Send credentials preemptively, or use Bearer. Bearer and plain-HTTP Basic are unaffected.
+- **Audit.** Entries from a session have `via: "session"` (plus `login.success`, `login.failure`, `login.lockout`, `logout`).
+- **Restart behavior.** Sessions are in memory by default: a console restart signs everyone out. Set `SESSIONS_FILE` (for example
+  `/data/sessions.json`, mode 0600) to keep them across restarts; the file holds only hashed ids and is reloaded at start (expired and
+  invalid entries are dropped, an unreadable file is logged and ignored). File-backed is not the default.
+- **Limits.** At most 1000 live sessions and 10 per user (the least recently used of that user is evicted first). A new login destroys any session the browser presented. Changing your own password returns `sessionEnded: true`.
+
+## Identity providers and SSO sessions (Stage 2: seam only, no SSO login yet)
+
+- **Provider order.** `authenticate(request)` (`console/src/auth.js`) tries bearer (API key), sync (relay token), session (cookie), then basic, and the first
+  that claims the request decides. If an `Authorization` header is present at all, the session cookie is never consulted. The Basic digest cache lives
+  inside the basic provider. The old `authenticate(headers, config)` helper was removed (it was unused outside tests).
+- **Identity shape.** `{ provider, subject, email, name, groups, hd }` (`console/src/identity.js`). It becomes a principal `{ kind, user, role, provider }`.
+- **Namespacing.** An SSO principal's `user` is `provider:subject` (e.g. `google:alice@example.com`) and is the value used for audit actors, throttle
+  keys and the `x-pcl-actor` header. Local accounts keep their bare name (existing audit history stays valid). Local names are limited to
+  letters, digits, `.`, `_`, `-` and so can never contain `:`; the provider name `local` is reserved. An SSO name therefore cannot equal a local name.
+- **Role rules** (`console/src/role-rules.js`, env `OIDC_ROLE_RULES`, a JSON list, validated at startup). Rules are checked top to bottom; the first match wins:
+  `{"email": "a@x.com", "role": "admin"}` (exact, case-insensitive), `{"domain": "x.com", "role": "operator"}` (matches the `hd` claim only, never the
+  email's domain), `{"group": "PCL-Admins", "role": "admin"}` (exact, case-sensitive). An identity no rule matches is denied; there is no default role.
+  A malformed rule stops the console at start with a message naming the rule.
+- **SSO session revalidation.** SSO users have no `users.json` record, so their sessions are checked against the rule set instead: each session stores the
+  identity and a hash of the rules it was created under, and is dropped on the next request if the rules changed (any change, including reordering) or no
+  longer give the same role. SSO sessions also have their own absolute lifetime, `SESSION_SSO_ABSOLUTE_HOURS` (default 8, never longer than
+  `SESSION_ABSOLUTE_HOURS`). Local sessions keep the per-user check described above. There is no SSO login route yet; `createForIdentity` is the entry point for it.
+- **Sync token.** Still limited to `GET /api/relay/inputs`; a session of any provider is refused there (403), and the sync token is refused everywhere else.
 
 ## Secrets at rest
 

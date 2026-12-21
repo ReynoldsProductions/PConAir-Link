@@ -90,7 +90,8 @@ test('authenticator: api key = operator, sync token, basic users; logins are cac
   let now = 1000;
   let verifies = 0;
   const counting = { ...s, verify: (...a) => { verifies += 1; return s.verify(...a); }, version: s.version };
-  const auth = createAuthenticator({ config: { apiKey: 'k'.repeat(32), syncToken: 's'.repeat(40) }, users: counting, clock: () => now, ttlMs: 100 });
+  const authenticate = createAuthenticator({ config: { apiKey: 'k'.repeat(32), syncToken: 's'.repeat(40) }, users: counting, clock: () => now, ttlMs: 100 });
+  const auth = (headers) => authenticate({ headers }); // the authenticator takes the request (it needs cookies too)
   const basic = (u, p) => ({ authorization: `Basic ${Buffer.from(`${u}:${p}`).toString('base64')}` });
   assert.deepEqual(await auth({ authorization: `Bearer ${'k'.repeat(32)}` }), { kind: 'bearer', user: 'api-key', role: 'operator' });
   assert.equal((await auth({ authorization: `Bearer ${'s'.repeat(40)}` })).kind, 'sync');

@@ -94,6 +94,23 @@ export const ROUTES = Object.freeze([
   { id: 'me.password', methods: POST, re: R('/api/me/password'), role: 'operator', action: 'user.password', snap: 'self' },
 ]);
 
+// Routes reachable without credentials (outside /api, so the table above stays "everything needs a role"):
+// the login page and its two assets, and the two session endpoints. POST /login verifies a password itself
+// (throttled, audited); POST /logout and POST /login are CSRF-guarded like any session request (see csrf.js).
+export const PUBLIC_ROUTES = Object.freeze([
+  { id: 'login.page', methods: GET, re: R('/login') },
+  { id: 'login.assets', methods: GET, re: R('/(login\\.js|style\\.css)') },
+  { id: 'login', methods: POST, re: R('/login'), action: 'login' },
+  { id: 'logout', methods: POST, re: R('/logout'), action: 'logout' },
+]);
+
+export function matchPublic(method, pathname) {
+  for (const route of PUBLIC_ROUTES) {
+    if (route.methods.includes(method) && route.re.test(pathname)) return { route };
+  }
+  return null;
+}
+
 // The relay sync token is handled before this table (it may read exactly one route).
 export function matchRoute(method, pathname) {
   for (const route of ROUTES) {

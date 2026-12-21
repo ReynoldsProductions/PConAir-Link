@@ -7,7 +7,10 @@ import { createAuthenticator, parseBasic } from './auth.js';
 import { createTrustMatcher } from './proxy-trust.js';
 import { HttpError } from './recording.js';
 import { UserError } from './users.js';
-import { matchRoute, pathKnown, authorize, describe } from './access.js';
+import { matchRoute, matchPublic, pathKnown, authorize, describe } from './access.js';
+import { assertCsrf, markTrustedPeer } from './csrf.js';
+import { createSessionStore } from './sessions.js';
+import { createSessionRoutes, sessionIdFrom } from './routes/session.js';
 import { createAdminRoutes } from './routes/admin.js';
 import { secretsOf } from './pipelines/views.js';
 import { EMPTY_RELAY_INFO } from './relay-poller.js';
@@ -22,6 +25,7 @@ import { createThumbsRoutes } from './routes/thumbs.js';
 
 export { checkBasicAuth } from './auth.js';
 
+const LOGIN_FILES = Object.freeze({ '/login': '/login.html', '/login.js': '/login.js', '/style.css': '/style.css' });
 const STATIC_TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
 const STATIC_FILES = new Set(['/index.html', '/app.js', '/preview-player.js', '/inputs-admin.js', '/relay-warning.js', '/pipelines.js', '/pipeline-editor.js', '/pipeline-format.js', '/pipeline-slot.js', '/master-control.js', '/mc-model.js', '/media-model.js', '/media-library.js', '/media-upload.js', '/media-replay.js', '/recordings-trash.js', '/input-urls.js', '/master-control.css', '/schedule-form.js', '/schedule-panel.js', '/schedule.css', '/style.css', '/vendor/hls.min.js']);
 const MAX_BODY_BYTES = 4096;
@@ -112,9 +116,12 @@ export function isHttps(req, trustProxy) {
   return Boolean(trustProxy) && String(req.headers['x-forwarded-proto'] ?? '').split(',').pop().trim().toLowerCase() === 'https';
 }
 
-export function createApp({ config, relayInfo = () => EMPTY_RELAY_INFO, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle(), pipelines, egressClient, switcher, presets, capabilities, media, uploadLimiter, schedule, downloadLimiter = createDownloadLimiter(), trash, thumbs, statics, users, audit = NO_AUDIT, authenticator, control = createThrottle({ maxFails: 120, windowMs: 60_000, lockMs: 20_000 }), userThrottle = createThrottle({ maxFails: 20, windowMs: 10 * 60_000, lockMs: 5 * 60_000 }), trust = config.trustProxy ? createTrustMatcher(config.trustedProxies ?? [], { log }) : null }) {
+export function createApp({ config, relayInfo = () => EMPTY_RELAY_INFO, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle(), pipelines, egressClient, switcher, presets, capabilities, media, uploadLimiter, schedule, downloadLimiter = createDownloadLimiter(), trash, thumbs, statics, users, audit = NO_AUDIT, authenticator, sessions, control = createThrottle({ maxFails: 120, windowMs: 60_000, lockMs: 20_000 }), userThrottle = createThrottle({ maxFails: 20, windowMs: 10 * 60_000, lockMs: 5 * 60_000 }), trust = config.trustProxy ? createTrustMatcher(config.trustedProxies ?? [], { log }) : null }) {
   const viaTrustedProxy = (req) => Boolean(trust?.isTrusted(req.socket?.remoteAddress));
-  const authenticate = authenticator ?? createAuthenticator({ config, users });
+  const authenticate = authenticator ?? createAuthenticator({ config, users, session: (req) => sessionPrincipal(req) });
+  const sessionStore = sessions ?? createSessionStore({ users, idleMs: config.sessionIdleMs, absoluteMs: config.sessionAbsoluteMs, ssoAbsoluteMs: config.ssoSessionAbsoluteMs, roleRules: config.roleRules, log });
+  const sessionRoutes = createSessionRoutes({ sessions: sessionStore, users, throttle, userThrottle, audit, allowInsecure: Boolean(config.allowInsecureLogin), log });
+  const isSecure = (req) => isHttps(req, viaTrustedProxy(req));
   const adminRoutes = createAdminRoutes({ users, audit });
   const mediaRoutes = media ? createMediaRoutes({ media, pipelines, limiter: uploadLimiter, log }) : null;
   const thumbsRoutes = thumbs ? createThumbsRoutes({ thumbs, statics }) : null;
@@ -272,8 +279,8 @@ export function createApp({ config, relayInfo = () => EMPTY_RELAY_INFO, recordin
       throw new HttpError(verdict.status, verdict.error);
     }
     if (req.method !== 'GET') {
-      // CSRF guard for ambient Basic credentials; Bearer clients are exempt.
-      if (principal.kind === 'basic' && req.headers['x-pcl-request'] !== '1') throw new HttpError(403, 'missing X-PCL-Request header');
+      // CSRF guard for ambient credentials (Basic, session cookie); Bearer and sync tokens are exempt. See csrf.js.
+      assertCsrf(req, principal.kind);
       const key = `${principal.kind}:${principal.user}`;
       const wait = control.retryAfter(key);
       if (wait) throw Object.assign(new HttpError(429, 'too many control requests - slow down'), { retryAfter: wait });
@@ -365,11 +372,40 @@ export function createApp({ config, relayInfo = () => EMPTY_RELAY_INFO, recordin
     return ok(res, await inputRoutes(pathname, req));
   }
 
-  async function serveStatic(res, urlPath) {
+  async function serveStatic(res, urlPath, allowed = STATIC_FILES) {
     const file = urlPath === '/' ? '/index.html' : urlPath;
-    if (!STATIC_FILES.has(file)) return fail(res, 404, 'not found');
+    if (!allowed.has(file)) return fail(res, 404, 'not found');
     const body = await readFile(join(publicDir, file));
     return send(res, 200, body, { 'Content-Type': STATIC_TYPES[extname(file)] });
+  }
+
+  // A session cookie counts only where login itself is allowed (HTTPS via a trusted proxy, or the dev flag).
+  function sessionPrincipal(req) {
+    const secure = isSecure(req);
+    if (!sessionRoutes.loginAllowed(secure)) return null;
+    return sessionStore.resolve(sessionIdFrom(req, secure));
+  }
+
+  // 401 for a request without (valid) credentials. Where cookie login is possible, browsers are sent to the login
+  // page instead of the native Basic prompt, and no Basic challenge is issued (so a stale tab's fetch or image
+  // request cannot pop a dialog). Over plain HTTP, where login is refused, the Basic challenge stays.
+  function unauthenticated(req, res, pathname, rejected) {
+    if (!rejected && sessionRoutes.loginAllowed(isSecure(req))) {
+      const wantsPage = req.method === 'GET' && !pathname.startsWith('/api/') && String(req.headers.accept ?? '').includes('text/html');
+      if (wantsPage) return send(res, 302, '', { Location: '/login' });
+      return send(res, 401, 'authentication required');
+    }
+    return send(res, 401, 'authentication required', { 'WWW-Authenticate': 'Basic realm="PConAir Link", charset="UTF-8"' });
+  }
+
+  // Pre-auth routes from access.js PUBLIC_ROUTES: the login page and assets, POST /login, POST /logout.
+  async function publicRoute(routeDef, req, res, ip) {
+    if (routeDef.id === 'login.page' || routeDef.id === 'login.assets') {
+      return serveStatic(res, LOGIN_FILES[new URL(req.url, 'http://localhost').pathname], new Set(Object.values(LOGIN_FILES)));
+    }
+    const ctx = { req, ip, secure: isSecure(req), readJson };
+    const r = routeDef.id === 'login' ? await sessionRoutes.login(ctx) : await sessionRoutes.logout(ctx);
+    return send(res, r.status, JSON.stringify({ success: true, data: r.data, error: null }), { 'Content-Type': 'application/json', ...r.headers });
   }
 
   async function route(req, res) {
@@ -379,12 +415,15 @@ export function createApp({ config, relayInfo = () => EMPTY_RELAY_INFO, recordin
     if (pathname === '/healthz') return ok(res, { status: 'ok' });
 
     const ip = clientIp(req, viaTrustedProxy(req));
+    const pub = matchPublic(req.method, pathname);
+    if (pub) return publicRoute(pub.route, req, res, ip);
     // Two limits: per client address, and per account name (a guess spread over many addresses still trips it).
     const userKey = `user:${(parseBasic(req.headers.authorization)?.user ?? '').toLowerCase().slice(0, 64)}`;
     const wait = Math.max(throttle.retryAfter(ip), userKey === 'user:' ? 0 : userThrottle.retryAfter(userKey));
     if (wait) return send(res, 429, 'too many failed logins — try again later', { 'Retry-After': String(wait) });
 
-    const principal = await authenticate(req.headers);
+    // Providers run in order bearer, sync, session, basic (auth.js); an Authorization header means the cookie is ignored.
+    const principal = await authenticate(req);
     if (!principal || principal.rejected) {
       // A request with no credentials is just the browser's first visit; only wrong credentials count.
       if (principal?.rejected) {
@@ -394,7 +433,7 @@ export function createApp({ config, relayInfo = () => EMPTY_RELAY_INFO, recordin
         log.error(`[auth] failed login from ${ip}${locked ? ' — locked out' : ''}`);
         await audit.record({ actor: principal.user || '(none)', via: 'basic', ip, action: locked ? 'login.lockout' : 'login.failure', outcome: 'denied', status: 401 });
       }
-      return send(res, 401, 'authentication required', { 'WWW-Authenticate': 'Basic realm="PConAir Link", charset="UTF-8"' });
+      return unauthenticated(req, res, pathname, Boolean(principal?.rejected));
     }
     throttle.succeed(ip);
     userThrottle.succeed(userKey);
@@ -417,6 +456,7 @@ export function createApp({ config, relayInfo = () => EMPTY_RELAY_INFO, recordin
 
   return async function handler(req, res) {
     if (isHttps(req, viaTrustedProxy(req))) secureResponses.add(res);
+    if (viaTrustedProxy(req)) markTrustedPeer(req);
     try {
       await route(req, res);
     } catch (err) {

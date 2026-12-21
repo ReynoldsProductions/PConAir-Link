@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in - PConAir Link</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="login-page">
+  <main class="login-card">
+    <h1>PConAir Link</h1>
+    <form id="login-form" autocomplete="on">
+      <label for="username">User name</label>
+      <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" required autofocus>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" required>
+      <button id="login-submit" type="submit">Sign in</button>
+      <p id="login-error" class="banner error" role="alert" hidden></p>
+    </form>
+  </main>
+  <script src="login.js"></script>
+</body>
+</html>

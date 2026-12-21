@@ -20,6 +20,7 @@ import { createSwitcherClient } from './pipelines/switcher-client.js';
 import { createTrustMatcher } from './proxy-trust.js';
 import { createSecretsBox } from './secrets-box.js';
 import { createUsersStore } from './users.js';
+import { createSessionStore } from './sessions.js';
 import { createAudit } from './audit.js';
 import { createThumbs } from './thumbs/manager.js';
 import { createStaticThumbs } from './thumbs/static.js';
@@ -48,6 +49,9 @@ try {
   console.error(`[users] ${err.message}`);
   process.exit(1);
 }
+const sessions = createSessionStore({ users, idleMs: config.sessionIdleMs, absoluteMs: config.sessionAbsoluteMs, ssoAbsoluteMs: config.ssoSessionAbsoluteMs, roleRules: config.roleRules, file: config.sessionsFile, log: console });
+console.info(`[sessions] ${config.sessionsFile ? `${await sessions.load()} restored from ${config.sessionsFile}` : 'in memory (a restart signs everyone out)'}`);
+if (config.allowInsecureLogin) console.error('[config] PCL_ALLOW_INSECURE_LOGIN is on: password login works over plain HTTP. Development only.');
 const audit = createAudit({ file: config.auditFile, maxBytes: config.auditMaxBytes, keep: config.auditKeep });
 
 const state = createStateStore(config.stateFile);
@@ -92,7 +96,7 @@ await trust?.start();
 const thumbSize = { width: config.thumbsWidth, height: config.thumbsHeight, quality: config.thumbsQuality };
 const thumbs = createThumbs({ template: config.thumbsSourceTemplate || DEFAULT_SOURCE_TEMPLATE, inputs, pipelines, max: config.thumbsMax, idleMs: config.thumbsIdleMs, size: thumbSize, ffmpegBin: config.ffmpegBin, log: console });
 const statics = createStaticThumbs({ ffmpegBin: config.ffmpegBin, slatePath: DEFAULT_SLATE_PATH, size: thumbSize });
-const handler = createApp({ trust, relayInfo: relayPoller.get, config, recording, inputs, state, publicDir, listRecordings: () => listRecordings(config.recordingsDir), pipelines, egressClient, switcher, schedule: switcher.schedule, presets: PRESETS, capabilities: () => switcher.capabilities(), media, trash, thumbs, statics, users, audit });
+const handler = createApp({ trust, relayInfo: relayPoller.get, config, recording, inputs, state, publicDir, listRecordings: () => listRecordings(config.recordingsDir), pipelines, egressClient, switcher, schedule: switcher.schedule, presets: PRESETS, capabilities: () => switcher.capabilities(), media, trash, thumbs, statics, users, audit, sessions });
 createFailoverWatcher({ switcher, audit }).start();
 
 if (config.trustProxy && !config.trustedProxies.length) {
