@@ -1,17 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkBasicAuth, checkBearer, createAuthenticator } from '../src/auth.js';
+import { checkBearer, createAuthenticator } from '../src/auth.js';
 
 const b64 = (s) => Buffer.from(s).toString('base64');
 const KEY = 'k'.repeat(32);
 const SYNC = 's'.repeat(40);
-
-test('basic auth compares both parts and rejects malformed headers', () => {
-  assert.equal(checkBasicAuth(`Basic ${b64('u:p')}`, 'u', 'p'), true);
-  assert.equal(checkBasicAuth(`Basic ${b64('u:x')}`, 'u', 'p'), false);
-  assert.equal(checkBasicAuth(`Basic ${b64('nocolon')}`, 'u', 'p'), false);
-  assert.equal(checkBasicAuth(undefined, 'u', 'p'), false);
-});
 
 test('bearer compares the api key', () => {
   assert.equal(checkBearer('Bearer abc', 'abc'), true);

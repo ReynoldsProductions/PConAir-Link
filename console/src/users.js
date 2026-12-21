@@ -84,7 +84,14 @@ export function createUsersStore(path, { clock = () => new Date(), log = console
     dummy = await hashPassword(randomBytes(12).toString('hex'));
     try {
       const parsed = JSON.parse(await readFile(path, 'utf8'));
-      users = Object.freeze(Array.isArray(parsed?.users) ? parsed.users : []);
+      const all = Array.isArray(parsed?.users) ? parsed.users : [];
+      // A hand-edited name that is not a valid local name (for example one containing ":", which would look like an
+      // SSO principal) is skipped with a warning; it can never sign in.
+      users = Object.freeze(all.filter((u) => {
+        const ok = typeof u?.name === 'string' && NAME_RE.test(u.name);
+        if (!ok) log.error(`[users] skipping entry with invalid user name ${JSON.stringify(String(u?.name).slice(0, 64))} in ${path}`);
+        return ok;
+      }));
       await chmod(path, 0o600);
     } catch (err) {
       if (err.code !== 'ENOENT') throw new UserError(`invalid users file ${path}: ${err instanceof SyntaxError ? 'not valid JSON' : err.message}`, 500);

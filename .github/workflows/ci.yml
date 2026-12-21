@@ -23,7 +23,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24.x
-      # No npm dependencies: node built-ins only.
+      # One runtime dependency (openid-client), pinned in package-lock.json.
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
 
   companion:

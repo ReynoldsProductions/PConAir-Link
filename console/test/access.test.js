@@ -67,6 +67,7 @@ const SAMPLES = {
   'users.create': ['POST', '/api/users', {}],
   'users.update': ['PUT', '/api/users/ghost', { role: 'admin' }],
   'users.delete': ['DELETE', '/api/users/ghost'],
+  'sessions.revoke': ['POST', '/api/sessions/google%3Anobody/revoke'],
   me: ['GET', '/api/me'],
   'me.password': ['POST', '/api/me/password', {}],
 };
@@ -197,7 +198,11 @@ test('every route, session callers: same verdicts as Basic callers of the same r
 });
 
 test('pre-auth routes (login, logout, login page) are listed in the table', () => {
-  assert.deepEqual(PUBLIC_ROUTES.map((r) => r.id), ['login.page', 'login.assets', 'login', 'logout']);
+  assert.deepEqual(PUBLIC_ROUTES.map((r) => r.id), ['login.page', 'login.assets', 'login', 'logout', 'auth.providers', 'oidc.login', 'oidc.callback']);
+  assert.equal(matchPublic('GET', '/auth/oidc/login')?.route.id, 'oidc.login');
+  assert.equal(matchPublic('GET', '/auth/oidc/callback')?.route.id, 'oidc.callback');
+  assert.equal(matchPublic('GET', '/auth/providers')?.route.id, 'auth.providers');
+  for (const [m, p] of [['POST', '/auth/oidc/login'], ['POST', '/auth/oidc/callback'], ['GET', '/auth/oidc/callback/x'], ['GET', '/auth/oidc'], ['GET', '/auth/oidc/logout'], ['GET', '/auth/providers/x']]) assert.equal(matchPublic(m, p), null, `${m} ${p}`);
   assert.equal(matchPublic('POST', '/login')?.route.id, 'login');
   assert.equal(matchPublic('POST', '/logout')?.route.id, 'logout');
   assert.equal(matchPublic('GET', '/login')?.route.id, 'login.page');

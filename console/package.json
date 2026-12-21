@@ -9,5 +9,10 @@
     "start": "node src/server.js",
     "test": "node --test --experimental-test-coverage --test-coverage-exclude=test/** --test-coverage-lines=80 --test-coverage-functions=80 --test-coverage-branches=90 test/*.test.js"
   },
-  "engines": { "node": ">=22" }
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "openid-client": "6.9.1"
+  }
 }

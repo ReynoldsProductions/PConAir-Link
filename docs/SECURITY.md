@@ -119,8 +119,9 @@ redirects to HTTPS (credentials are never accepted there). Set `PCL_TRUST_PROXY=
   `form-action 'self'`), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`.
   For requests that arrived over HTTPS the console adds `Strict-Transport-Security: max-age=31536000; includeSubDomains` and
   `upgrade-insecure-requests` (no mixed content). On plain HTTP neither is sent, so a LAN console without the proxy keeps working.
-- **Cookies.** The only cookie is the login session cookie (`__Host-pcl_session`): `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure`
-  whenever the request is HTTPS via a trusted proxy (or TLS directly). See "Sessions and the login page".
+- **Cookies.** The login session cookie (`__Host-pcl_session`) and, only while a single sign-on is in progress, the OIDC transaction cookie
+  (`__Host-pcl_oidc`, 10 minutes, deleted on the callback). Both are `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure`
+  whenever the request is HTTPS via a trusted proxy (or TLS directly). See "Sessions and the login page" and "Single sign-on (OIDC)".
 - The plain-HTTP console port stays published for Companion and old bookmarks (`CONSOLE_BIND=0.0.0.0`). Once everything uses HTTPS, set
   `CONSOLE_BIND=127.0.0.1` so Basic credentials can no longer be sent in clear over the LAN.
 
@@ -146,28 +147,86 @@ redirects to HTTPS (credentials are never accepted there). Set `PCL_TRUST_PROXY=
 - **Basic clients over HTTPS.** Where login is possible the console no longer sends a `WWW-Authenticate` challenge, so a non-browser Basic client that waits for the challenge before sending credentials now fails over the HTTPS URL. Send credentials preemptively, or use Bearer. Bearer and plain-HTTP Basic are unaffected.
 - **Audit.** Entries from a session have `via: "session"` (plus `login.success`, `login.failure`, `login.lockout`, `logout`).
 - **Restart behavior.** Sessions are in memory by default: a console restart signs everyone out. Set `SESSIONS_FILE` (for example
-  `/data/sessions.json`, mode 0600) to keep them across restarts; the file holds only hashed ids and is reloaded at start (expired and
-  invalid entries are dropped, an unreadable file is logged and ignored). File-backed is not the default.
+  `/data/sessions.json`, mode 0600) to keep them across restarts. The file never holds a usable cookie (ids are stored as SHA-256 hashes),
+  but it is not secret-free metadata: every record has the user, role and timestamps, and SSO records also hold the identity
+  (provider, subject, email, emailVerified, name, hosted domain, groups) and the role-rule version they were created under. No OIDC tokens are
+  stored anywhere. Keep it mode 0600 on the data volume. It is reloaded at start (expired and invalid entries are dropped, an unreadable
+  file is logged and ignored). File-backed is not the default.
 - **Limits.** At most 1000 live sessions and 10 per user (the least recently used of that user is evicted first). A new login destroys any session the browser presented. Changing your own password returns `sessionEnded: true`.
 
-## Identity providers and SSO sessions (Stage 2: seam only, no SSO login yet)
+## Identity providers and SSO sessions
 
 - **Provider order.** `authenticate(request)` (`console/src/auth.js`) tries bearer (API key), sync (relay token), session (cookie), then basic, and the first
   that claims the request decides. If an `Authorization` header is present at all, the session cookie is never consulted. The Basic digest cache lives
   inside the basic provider. The old `authenticate(headers, config)` helper was removed (it was unused outside tests).
-- **Identity shape.** `{ provider, subject, email, name, groups, hd }` (`console/src/identity.js`). It becomes a principal `{ kind, user, role, provider }`.
-- **Namespacing.** An SSO principal's `user` is `provider:subject` (e.g. `google:alice@example.com`) and is the value used for audit actors, throttle
+- **Identity shape.** `{ provider, subject, email, emailVerified, name, groups, hd }` (`console/src/identity.js`). Text fields must not contain control, bidi, zero-width or line/paragraph-separator characters; email and hd must be ASCII; more than 200 groups are truncated to the first 200 (logged), not refused. **`subject` must be the provider's stable `sub` claim, never the email**, and **Stage 3 must fill `hd` and `emailVerified` only from verified ID-token claims**. It becomes a principal `{ kind, user, role, provider }`.
+- **Namespacing.** An SSO principal's `user` is `provider:subject` (e.g. `google:112233445566778899001`) and is the value used for audit actors, throttle
   keys and the `x-pcl-actor` header. Local accounts keep their bare name (existing audit history stays valid). Local names are limited to
-  letters, digits, `.`, `_`, `-` and so can never contain `:`; the provider name `local` is reserved. An SSO name therefore cannot equal a local name.
+  letters, digits, `.`, `_`, `-` and so can never contain `:`; the provider name `local` is reserved. An SSO name therefore cannot equal a local name. `users.json` is checked at load: an entry whose name is not a valid local name (for example one containing `:`) is skipped with a logged warning and can never sign in. SSO principals are refused by `/api/me/password` (403); an SSO session record is also dropped if its stored user does not match its identity.
 - **Role rules** (`console/src/role-rules.js`, env `OIDC_ROLE_RULES`, a JSON list, validated at startup). Rules are checked top to bottom; the first match wins:
-  `{"email": "a@x.com", "role": "admin"}` (exact, case-insensitive), `{"domain": "x.com", "role": "operator"}` (matches the `hd` claim only, never the
+  `{"email": "a@x.com", "role": "admin"}` (exact, case-insensitive, ASCII only, and only when the identity has `emailVerified: true`), `{"domain": "x.com", "role": "operator"}` (matches the `hd` claim only, never the
   email's domain), `{"group": "PCL-Admins", "role": "admin"}` (exact, case-sensitive). An identity no rule matches is denied; there is no default role.
   A malformed rule stops the console at start with a message naming the rule.
 - **SSO session revalidation.** SSO users have no `users.json` record, so their sessions are checked against the rule set instead: each session stores the
   identity and a hash of the rules it was created under, and is dropped on the next request if the rules changed (any change, including reordering) or no
   longer give the same role. SSO sessions also have their own absolute lifetime, `SESSION_SSO_ABSOLUTE_HOURS` (default 8, never longer than
-  `SESSION_ABSOLUTE_HOURS`). Local sessions keep the per-user check described above. There is no SSO login route yet; `createForIdentity` is the entry point for it.
+  `SESSION_ABSOLUTE_HOURS`). Local sessions keep the per-user check described above. `createForIdentity` is the entry point used by the OIDC callback (below).
 - **Sync token.** Still limited to `GET /api/relay/inputs`; a session of any provider is refused there (403), and the sync token is refused everywhere else.
+
+## Single sign-on (OIDC)
+
+One OpenID Connect provider per deployment (Google Workspace or Okta; setup guides: `docs/OIDC_GOOGLE_SETUP.md`, `docs/OIDC_OKTA_SETUP.md`). Off unless `OIDC_ISSUER`,
+`OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and `OIDC_REDIRECT_URI` are all set; any `OIDC_*` variable without the rest stops the console at start
+with a message naming what is missing. OIDC on with no `OIDC_ROLE_RULES` also stops it (nobody could sign in). Google additionally needs
+`OIDC_HOSTED_DOMAIN`. Optional: `OIDC_SCOPES` (default `openid email profile`, must include `openid`) and `OIDC_PROVIDER_NAME` (the identity
+namespace and button label; default `google`, `okta` or `oidc` from the provider type), `OIDC_PROVIDER_TYPE` (`google`, `okta` or `generic`) and `OIDC_GROUPS_CLAIM` (Okta/generic, default `groups`). Error messages and logs name variables, never the secret.
+
+- **Flow.** `GET /auth/oidc/login` -> provider -> `GET /auth/oidc/callback` (both in `access.js` `PUBLIC_ROUTES`, 404 when OIDC is off).
+  Authorization Code with PKCE (S256) through `openid-client` (the protocol is not hand-written). Discovery from the issuer; the discovered
+  `issuer` must equal `OIDC_ISSUER`. ID tokens are verified against the provider's published keys (`jwks_uri`), and only RS256 and ES256 are
+  accepted, so `alg: none` and HS256 (a token "signed" with the client secret) are refused. State, nonce, issuer, audience, expiry and PKCE
+  are checked by the library. The token exchange uses the configured `OIDC_REDIRECT_URI` exactly (never the request's Host header).
+- **Transaction.** State, nonce, PKCE verifier and the post-login path are kept server side (in memory, at most 1000, 10 minutes); the
+  browser holds only a random 256-bit id in the `pcl_oidc` cookie. The callback takes the record (single use, even when it then fails) and
+  deletes the cookie, so a replayed or injected callback (login CSRF) has nothing to match. A restart abandons logins in progress.
+- **HTTPS.** Both routes obey the password-login rule: refused (403) over plain HTTP unless `PCL_ALLOW_INSECURE_LOGIN=1`. `OIDC_REDIRECT_URI`
+  must be `https://` (http only with the dev flag) and must end in `/auth/oidc/callback`.
+- **Who gets in** (`console/src/oidc-claims.js`, shared with later providers). Google: `email_verified` must be the boolean `true`, and the
+  `hd` (hosted domain) claim must be present and one of `OIDC_HOSTED_DOMAIN`. A personal Google account has no `hd` and is denied; an account
+  of another Workspace is denied even if an email rule would match it. Other providers: an unverified email is dropped, so it cannot match
+  an email rule, and `hd` is ignored. For those issuers an email rule therefore trusts that provider's own `email_verified` claim: only
+  use email rules with a provider whose administrators control (or verify) the email addresses it asserts. **Okta (Stage 4):** the claim rules are chosen by `OIDC_PROVIDER_TYPE`. An explicit value always wins;
+  otherwise the type is inferred from the issuer host (`*.okta.com`, `*.oktapreview.com`, `*.okta-emea.com`, or Google's issuer). The inference is a
+  convenience, not a security control: it only selects which claim rules apply, and the role rules still decide who gets in (an unknown host is
+  `generic`, which behaves like Okta). Google-only checks (`hd`, `OIDC_HOSTED_DOMAIN`, verified email required) apply only to type `google`;
+  `OIDC_HOSTED_DOMAIN` on another type stops startup (hd is never trusted or required there), and Google rejects `OIDC_GROUPS_CLAIM`. For
+  Okta/generic the configured top-level claim (default `groups`) must be absent or a JSON list of strings; any other type is denied
+  (`groups_invalid`). Entries follow the identity rules (no control, bidi or zero-width characters, else `bad_claims`), more than 200 are truncated, and
+  rules match group names exactly and case-sensitively. A missing groups claim means no groups, so a groups-only rule set denies the user (the
+  usual cause is the claim not being added to the ID token on the Okta authorization server; see the setup guide). An email rule matches only
+  with `email_verified: true`. Prefer group rules for Okta. Then the role rules decide; an identity no rule maps is denied. The subject is the provider's stable
+  `sub`, so the console user is `google:<sub>`; `GET /api/me` also returns `provider`, `email` and `name`.
+- **Session.** A successful login creates an SSO session and only then destroys any session the browser presented (a refused attempt
+  leaves an existing session alone); the new session is a Stage 1 cookie (Max-Age =
+  `SESSION_SSO_ABSOLUTE_HOURS`, default 8). Role changes for SSO users take effect when the rules change (every SSO session is then dropped)
+  or at the next login. SSO sessions get the same CSRF and origin checks as password sessions. `POST /api/me/password` answers 403
+  ("managed by Google") for them; they never resolve to a local account.
+- **Revoking access now.** `POST /api/sessions/<provider:subject>/revoke` (admin only, audited as `sessions.revoke`) ends every session of
+  that SSO identity at once, without waiting for `SESSION_SSO_ABSOLUTE_HOURS`. It does not stop a new sign-in: also remove or suspend the
+  person at the provider, or change the role rules. Local accounts are revoked by deleting them or changing their role or password.
+- **Redirects.** The only post-login destination is `returnTo` on the login URL, and only a same-origin relative path; anything else becomes `/`.
+  It is checked before and after URL normalization (dot segments such as `/..//evil.example` normalize to `//evil.example`, a
+  different host): no scheme or host, no leading `//`, no backslash, no encoded `/` or `\`, no control characters, not back into `/auth/` or `/login`.
+- **Throttling and audit.** OIDC has its own per-address limiters, never consulted for password login, Basic, Bearer or `/api`:
+  login starts (30 a minute) and failed callbacks (20 in 10 minutes locks the OIDC routes for 5 minutes; a successful OIDC login resets
+  it). A cross-site page firing cookieless callbacks, or a provider outage, can therefore at worst pause single sign-on from that address,
+  never lock out Companion or password users. Requests to the provider time out after 10 seconds (error page, no hang). Audit entries have `via: "oidc"`: `login.success` (actor `provider:subject`, role, email), `login.failure`
+  and `login.lockout` (with a short reason such as `hd_missing`, `email_not_verified`, `unmapped`, `no_transaction` or the library's
+  protocol error). Tokens are never logged or audited; protocol errors keep only the library's message and code.
+- **Malformed URLs.** A path segment with malformed percent-encoding (e.g. `%E0%A4%A`) is a 400 on every route, and an audited route
+  still writes its audit line (the raw segment is recorded as the target).
+- **Dependency.** `openid-client` (and its two dependencies, `jose` and `oauth4webapi`, same author) is the console's only runtime npm
+  dependency, pinned by `package-lock.json` and installed with `npm ci --omit=dev --ignore-scripts` in the image. It is loaded only when OIDC is on.
 
 ## Secrets at rest
 
