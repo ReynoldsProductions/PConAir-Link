@@ -10,6 +10,9 @@
 // users.json record, so they are revalidated against the role-rule set instead: the record keeps the identity and the
 // rules version it was created under, and is dropped when the rules changed or no longer give the same role. SSO
 // sessions also have their own, shorter absolute lifetime (ssoAbsoluteMs).
+// ssoProvider: the provider name OIDC is configured with now (config.oidc.providerName), or null when OIDC is off. When
+// given, an SSO session of any other provider is dropped, so turning SSO off (or switching provider) ends SSO sessions
+// even when they were restored from SESSIONS_FILE and the role rules are unchanged. Undefined: no check (unit tests).
 //
 // In memory by default (a restart ends all sessions). With `file` set, sessions are saved (create/destroy at once,
 // activity at most every `persistEveryMs`) and reloaded at start.
@@ -26,7 +29,7 @@ const stampOf = (user) => `${user.createdAt ?? ''}|${user.updatedAt ?? ''}`;
 const providerOf = (r) => r.provider ?? LOCAL_PROVIDER; // records saved by Stage 1 have no provider
 const validRecord = (r) => r && typeof r.user === 'string' && typeof r.role === 'string' && typeof r.stamp === 'string' && Number.isFinite(r.created) && Number.isFinite(r.seen);
 
-export function createSessionStore({ users, clock = () => Date.now(), idleMs = 2 * 3_600_000, absoluteMs = 12 * 3_600_000, ssoAbsoluteMs = 8 * 3_600_000, roleRules = null, maxSessions = 1000, maxPerUser = 10, file = null, persistEveryMs = 60_000, log = console } = {}) {
+export function createSessionStore({ users, clock = () => Date.now(), idleMs = 2 * 3_600_000, absoluteMs = 12 * 3_600_000, ssoAbsoluteMs = 8 * 3_600_000, roleRules = null, ssoProvider, maxSessions = 1000, maxPerUser = 10, file = null, persistEveryMs = 60_000, log = console } = {}) {
   let sessions = new Map(); // hash -> { user, role, stamp, created, seen, provider, identity? }
   // roleRules: a parseRoleRules() result, or a function returning the current one (so a reload takes effect at once).
   const currentRules = () => (typeof roleRules === 'function' ? roleRules() : roleRules);
@@ -85,12 +88,13 @@ export function createSessionStore({ users, clock = () => Date.now(), idleMs = 2
 
   // Stage 3's entry point: an SSO login that has already been authenticated by its provider. The role comes from the
   // rule set; an identity no rule maps is denied (SessionDeniedError), never given a default.
-  async function createForIdentity(rawIdentity) {
+  // idToken: kept only for RP-initiated logout (id_token_hint); never returned by resolve() or list().
+  async function createForIdentity(rawIdentity, { idToken = null } = {}) {
     const identity = normalizeIdentity(rawIdentity, { onTruncate: (n) => log.error(`[sessions] identity has ${n} groups; keeping the first ${MAX_GROUPS}`) });
     const rules = currentRules();
     const role = rules?.resolve(identity) ?? null;
     if (!role) throw new SessionDeniedError('no role rule matches this identity');
-    return insert({ provider: identity.provider, user: namespacedUser(identity), role, stamp: rules.version, identity });
+    return insert({ provider: identity.provider, user: namespacedUser(identity), role, stamp: rules.version, identity, ...(typeof idToken === 'string' && idToken ? { idToken } : {}) });
   }
 
   // True while the record is still valid for its provider.
@@ -100,6 +104,7 @@ export function createSessionStore({ users, clock = () => Date.now(), idleMs = 2
       // The stamp (createdAt|updatedAt) already changes on a role change; the explicit role check is belt-and-braces.
       return Boolean(current) && current.role === rec.role && stampOf(current) === rec.stamp;
     }
+    if (ssoProvider !== undefined && providerOf(rec) !== ssoProvider) return false;
     const rules = currentRules();
     return Boolean(rules) && Boolean(rec.identity) && rec.user === namespacedUser(rec.identity) && providerOf(rec) === rec.identity.provider && rules.version === rec.stamp && rules.resolve(rec.identity) === rec.role;
   }
@@ -129,6 +134,23 @@ export function createSessionStore({ users, clock = () => Date.now(), idleMs = 2
     return { kind: 'session', user: rec.user, role: rec.role, provider, ...display };
   }
 
+  // The ID token saved with a live SSO session (for the logout hint), or null.
+  function idTokenOf(id) {
+    if (typeof id !== 'string' || !id) return null;
+    const rec = sessions.get(hashId(id));
+    return rec && !expired(rec, clock()) && typeof rec.idToken === 'string' ? rec.idToken : null;
+  }
+
+  // Admin view of live sessions: who, how, since when, until when. No ids, hashes, tokens or identity details.
+  function list() {
+    const now = clock();
+    const iso = (ms) => new Date(ms).toISOString();
+    return [...sessions.values()]
+      .filter((rec) => !expired(rec, now) && stillValid(rec))
+      .map((rec) => ({ user: rec.user, provider: providerOf(rec), role: rec.role, created: iso(rec.created), lastSeen: iso(rec.seen), expires: iso(Math.min(rec.created + lifetime(rec), rec.seen + idleMs)) }))
+      .sort((a, b) => (a.lastSeen < b.lastSeen ? 1 : a.lastSeen > b.lastSeen ? -1 : 0));
+  }
+
   const destroy = (id) => { if (typeof id === 'string' && id) drop(hashId(id)); };
 
   function destroyUser(name) {
@@ -136,5 +158,5 @@ export function createSessionStore({ users, clock = () => Date.now(), idleMs = 2
     save();
   }
 
-  return Object.freeze({ create, createForIdentity, resolve, destroy, destroyUser, load, flush: () => queue, size: () => sessions.size, idleMs, absoluteMs, ssoAbsoluteMs });
+  return Object.freeze({ create, createForIdentity, resolve, idTokenOf, list, destroy, destroyUser, load, flush: () => queue, size: () => sessions.size, idleMs, absoluteMs, ssoAbsoluteMs });
 }

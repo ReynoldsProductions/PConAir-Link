@@ -68,6 +68,7 @@ const SAMPLES = {
   'users.update': ['PUT', '/api/users/ghost', { role: 'admin' }],
   'users.delete': ['DELETE', '/api/users/ghost'],
   'sessions.revoke': ['POST', '/api/sessions/google%3Anobody/revoke'],
+  'sessions.list': ['GET', '/api/sessions'],
   me: ['GET', '/api/me'],
   'me.password': ['POST', '/api/me/password', {}],
 };

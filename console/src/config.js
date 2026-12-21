@@ -5,6 +5,7 @@ import { parseTrustedList } from './proxy-trust.js';
 import { parseKey } from './secrets-box.js';
 import { parseRoleRules, RoleRulesError } from './role-rules.js';
 import { parseOidcConfig, OidcConfigError } from './oidc-config.js';
+import { parsePasswordLogin, PasswordPolicyError } from './password-policy.js';
 
 const NAME_RE = /^[A-Za-z0-9_-]{1,32}$/;
 
@@ -24,6 +25,15 @@ function oidc(env, rules) {
     return parseOidcConfig(env, { roleRules: rules, allowInsecure: ['1', 'true'].includes(String(env.PCL_ALLOW_INSECURE_LOGIN ?? '').toLowerCase()) });
   } catch (err) {
     if (err instanceof OidcConfigError) throw new ConfigError(err.message);
+    throw err;
+  }
+}
+
+function passwordLogin(env, oidcConfig) {
+  try {
+    return parsePasswordLogin(env, { oidcConfigured: Boolean(oidcConfig) });
+  } catch (err) {
+    if (err instanceof PasswordPolicyError) throw new ConfigError(err.message);
     throw err;
   }
 }
@@ -108,6 +118,7 @@ export function loadConfig(env = process.env) {
     throw new ConfigError('EGRESS_PORT_MIN..MAX must not overlap RELAY_PORT_MIN..MAX');
   }
   const rules = roleRules(env.OIDC_ROLE_RULES);
+  const oidcConfig = oidc(env, rules);
   return Object.freeze({
     port,
     consoleUser: env.CONSOLE_USER || 'engineer',
@@ -146,7 +157,9 @@ export function loadConfig(env = process.env) {
     ssoSessionAbsoluteMs: positive(env.SESSION_SSO_ABSOLUTE_HOURS, 8, 'SESSION_SSO_ABSOLUTE_HOURS') * 3_600_000,
     roleRules: rules,
     // One OIDC provider per deployment (docs/OIDC_GOOGLE_SETUP.md); null when no OIDC_* variable is set.
-    oidc: oidc(env, rules),
+    oidc: oidcConfig,
+    // Local password login on/off and the time-boxed break-glass window (password-policy.js, docs/AUTH_ROLLOUT.md).
+    passwordLogin: passwordLogin(env, oidcConfig),
     sessionsFile: env.SESSIONS_FILE || null,
     // Development only: allow password login over plain HTTP. Never set this on a deployment.
     allowInsecureLogin: ['1', 'true'].includes(String(env.PCL_ALLOW_INSECURE_LOGIN ?? '').toLowerCase()),

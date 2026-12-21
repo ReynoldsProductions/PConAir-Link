@@ -42,13 +42,15 @@ const syncProvider = ({ config }) => (req) => {
 // `resolve(req)` returns a session principal or null; the caller decides whether cookies count (HTTPS rules).
 const sessionProvider = ({ resolve }) => (req) => (req.headers.authorization ? null : resolve(req));
 
-function basicProvider({ users, clock, ttlMs, maxEntries }) {
+// basicAllowed(): false while password login is off (password-policy.js): Basic is then refused without a password check.
+function basicProvider({ users, clock, ttlMs, maxEntries, basicAllowed }) {
   let cache = new Map();
   let cachedVersion = users.version();
   return async (req) => {
     const header = req.headers.authorization;
     const creds = parseBasic(header);
     if (!creds) return null;
+    if (!basicAllowed()) return { rejected: true, user: creds.user.slice(0, 64), reason: 'password_login_disabled' };
     if (users.version() !== cachedVersion) {
       cache = new Map();
       cachedVersion = users.version();
@@ -65,12 +67,12 @@ function basicProvider({ users, clock, ttlMs, maxEntries }) {
   };
 }
 
-export function createAuthenticator({ config, users, session = () => null, clock = () => Date.now(), ttlMs = 30_000, maxEntries = 256 }) {
+export function createAuthenticator({ config, users, session = () => null, clock = () => Date.now(), ttlMs = 30_000, maxEntries = 256, basicAllowed = () => true }) {
   const providers = [
     bearerProvider({ config }),
     syncProvider({ config }),
     sessionProvider({ resolve: session }),
-    basicProvider({ users, clock, ttlMs, maxEntries }),
+    basicProvider({ users, clock, ttlMs, maxEntries, basicAllowed }),
   ];
   return async function authenticate(request) {
     for (const provider of providers) {
