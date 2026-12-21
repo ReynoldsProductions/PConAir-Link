@@ -46,6 +46,7 @@ async function api(path, { method = 'GET', body } = {}) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const payload = await res.json().catch(() => ({ success: false, error: `HTTP ${res.status}` }));
+  if (res.status === 401) { location.replace('/login'); throw Object.assign(new Error('signed out'), { status: 401 }); }
   if (!payload.success) throw Object.assign(new Error(payload.error || `HTTP ${res.status}`), { status: res.status });
   return payload.data;
 }
@@ -410,6 +411,14 @@ async function loadIdentity() {
     const badge = $('#who');
     badge.textContent = `${me.user} · ${me.role}`;
     badge.hidden = false;
+    if (me.kind === 'session') {
+      const out = $('#logout');
+      out.hidden = false;
+      out.addEventListener('click', async () => {
+        try { await api('/logout', { method: 'POST' }); } catch { /* already signed out */ }
+        location.replace('/login');
+      });
+    }
   } catch {
     isAdmin = false;
     document.body.dataset.role = 'operator';

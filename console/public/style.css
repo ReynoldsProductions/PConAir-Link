@@ -207,3 +207,12 @@ body[data-role="operator"] [data-admin] { display: none !important; }
 .replay-row select { flex: 1 1 320px; min-width: 0; }
 .replay-frame { display: block; width: 100%; max-width: 480px; aspect-ratio: 16 / 9; background: #000; border-radius: 6px; margin: 8px 0 4px; }
 .replay input[type="range"] { width: 100%; max-width: 480px; }
+
+/* Login page */
+.login-page { display: grid; place-items: center; min-height: 100vh; }
+.login-card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 28px; width: min(360px, 92vw); }
+.login-card h1 { margin-bottom: 18px; }
+.login-card label { display: block; margin: 12px 0 4px; color: var(--muted); font-size: 13px; }
+.login-card input { width: 100%; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; }
+.login-card button { margin-top: 18px; width: 100%; }
+.login-card .banner { margin: 14px 0 0; border-radius: 6px; border-bottom: 0; }

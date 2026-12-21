@@ -3,6 +3,7 @@
 // Upload body is the raw image bytes (not JSON), so the 4 KB JSON limit of other routes is not involved.
 
 import { HttpError } from '../recording.js';
+import { assertCsrf, isPerson } from '../csrf.js';
 
 const PREFIX = '/api/media';
 const DEFAULT_SLATE = 'default-slate';
@@ -65,8 +66,8 @@ export function createMediaRoutes({ media, pipelines, limiter = createUploadLimi
     const { method } = req;
     // Previews are readable by operators and the API key (access.js decides who); everything else is an admin's own login.
     const preview = method === 'GET' && (pathname === `${PREFIX}/summary` || pathname === `${PREFIX}/${DEFAULT_SLATE}` || /^\/api\/media\/[^/]+\/thumb$/.test(pathname));
-    if (!preview && authKind !== 'basic') throw new HttpError(403, 'media requires an administrator login (API key not allowed)');
-    if (method !== 'GET' && req.headers['x-pcl-request'] !== '1') throw new HttpError(403, 'missing X-PCL-Request header');
+    if (!preview && !isPerson(authKind)) throw new HttpError(403, 'media requires an administrator login (API key not allowed)');
+    if (method !== 'GET') assertCsrf(req, authKind);
     if (method === 'GET' && pathname === `${PREFIX}/summary`) return done({ media: media.list().map(summaryOf) });
 
     if (method === 'GET' && pathname === `${PREFIX}/recordings`) return done({ recordings: await media.recordingFiles() });

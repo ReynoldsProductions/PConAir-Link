@@ -118,6 +118,12 @@ export function loadConfig(env = process.env) {
     mediaMaxLoopSeconds: positive(env.MEDIA_MAX_LOOP_SECONDS, 3600, 'MEDIA_MAX_LOOP_SECONDS'),
     mediaConformEncoder: conformEncoder(env.MEDIA_CONFORM_ENCODER),
     mediaConformThreads: env.MEDIA_CONFORM_THREADS ? positive(env.MEDIA_CONFORM_THREADS, 0, 'MEDIA_CONFORM_THREADS') : 0,
+    // Cookie sessions (docs/SECURITY.md): idle and absolute lifetimes; SESSIONS_FILE makes them survive a restart.
+    sessionIdleMs: positive(env.SESSION_IDLE_MINUTES, 120, 'SESSION_IDLE_MINUTES') * 60_000,
+    sessionAbsoluteMs: positive(env.SESSION_ABSOLUTE_HOURS, 12, 'SESSION_ABSOLUTE_HOURS') * 3_600_000,
+    sessionsFile: env.SESSIONS_FILE || null,
+    // Development only: allow password login over plain HTTP. Never set this on a deployment.
+    allowInsecureLogin: ['1', 'true'].includes(String(env.PCL_ALLOW_INSECURE_LOGIN ?? '').toLowerCase()),
     usersFile: env.USERS_FILE || '/data/users.json',
     // Set RESET_ADMIN=1 once to re-apply CONSOLE_PASSWORD to the CONSOLE_USER account (lost-password recovery).
     resetAdmin: ['1', 'true'].includes(String(env.RESET_ADMIN ?? '').toLowerCase()),

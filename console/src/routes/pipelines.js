@@ -4,6 +4,7 @@
 // or delete (those carry stream URLs/keys).
 
 import { HttpError } from '../recording.js';
+import { assertCsrf } from '../csrf.js';
 import { PipelineConfigError, toView } from '../pipelines-config.js';
 import { formatCatalog } from '../formats.js';
 import { PROTOCOLS, ENCODERS, MODES, OUTPUT_SLOTS } from '../pipelines/contract.js';
@@ -191,7 +192,7 @@ export function createPipelinesRoutes({ config, pipelines, egressClient, switche
 
     if (authKind === 'bearer' && !BEARER_OK.test(pathname)) throw new HttpError(403, 'API key may only start/stop pipelines and outputs and operate the switcher');
     const actor = authKind === 'bearer' ? 'api-key' : (who ?? config.consoleUser ?? 'operator');
-    if (authKind === 'basic' && req.headers['x-pcl-request'] !== '1') throw new HttpError(403, 'missing X-PCL-Request header');
+    assertCsrf(req, authKind);
     log.info(`[audit] ${authKind} ${ip} ${method} ${pathname}`);
 
     return guard(async () => {

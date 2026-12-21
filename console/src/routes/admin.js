@@ -2,6 +2,7 @@
 // Returns { status, data }; throws HttpError / UserError.
 
 import { HttpError } from '../recording.js';
+import { isPerson } from '../csrf.js';
 
 const AUDIT_FILTERS = ['since', 'until', 'action', 'actor', 'target'];
 
@@ -19,7 +20,7 @@ export function createAdminRoutes({ users, audit }) {
   const done = (data, status = 200) => ({ status, data });
 
   async function changePassword(principal, body) {
-    if (principal.kind !== 'basic') throw new HttpError(403, 'only a signed-in person has a password');
+    if (!isPerson(principal.kind)) throw new HttpError(403, 'only a signed-in person has a password');
     if (!(await users.verify(principal.user, body.currentPassword))) throw new HttpError(403, 'current password is wrong');
     await users.setPassword(principal.user, body.newPassword);
     return done({ changed: true });
