@@ -25,7 +25,7 @@ Sony FX2 / any SRT caller ──AES SRT──▶ pcl-relay (one UDP port per cam
 
 | Path | What |
 |---|---|
-| [`console/`](console/) | **pcl-console** (web UI + API) and **pcl-relay** (SRT relay manager). Node, no npm dependencies. 62 tests |
+| [`console/`](console/) | **pcl-console** (web UI + API) and **pcl-relay** (SRT relay manager). Node; one runtime npm dependency (openid-client, for SSO) |
 | [`companion-module/`](companion-module/) | Bitfocus Companion v5 module (`@companion-module/base` 2.x). Start/stop/toggle, shoot/clip/take naming, tally, variables, presets |
 | [`switcher/`](switcher/) | **pcl-switcher**: per-pipeline program/preview engine (controller in Node, engine in Python + GStreamer, NVENC or software) |
 | [`encoder/`](encoder/), [`e2e/`](e2e/), [`test/`](test/) | Encoder benchmarks, Playwright end-to-end tests, integration rigs |
