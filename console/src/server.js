@@ -22,6 +22,7 @@ import { createSecretsBox } from './secrets-box.js';
 import { createUsersStore } from './users.js';
 import { createSessionStore } from './sessions.js';
 import { createAudit } from './audit.js';
+import { authStartupMessages } from './auth-startup.js';
 import { createThumbs } from './thumbs/manager.js';
 import { createStaticThumbs } from './thumbs/static.js';
 import { DEFAULT_SOURCE_TEMPLATE } from './egress/manager.js';
@@ -49,11 +50,11 @@ try {
   console.error(`[users] ${err.message}`);
   process.exit(1);
 }
-const sessions = createSessionStore({ users, idleMs: config.sessionIdleMs, absoluteMs: config.sessionAbsoluteMs, ssoAbsoluteMs: config.ssoSessionAbsoluteMs, roleRules: config.roleRules, file: config.sessionsFile, log: console });
+const sessions = createSessionStore({ users, idleMs: config.sessionIdleMs, absoluteMs: config.sessionAbsoluteMs, ssoAbsoluteMs: config.ssoSessionAbsoluteMs, roleRules: config.roleRules, ssoProvider: config.oidc?.providerName ?? null, file: config.sessionsFile, log: console });
 console.info(`[sessions] ${config.sessionsFile ? `${await sessions.load()} restored from ${config.sessionsFile}` : 'in memory (a restart signs everyone out)'}`);
 // Never log the client secret: only the issuer, client id, provider name and allowed domains.
 console.info(config.oidc ? `[auth] OIDC sign-in on: ${config.oidc.providerName} (${config.oidc.issuer}), client ${config.oidc.clientId}${config.oidc.hostedDomains.length ? `, domains ${config.oidc.hostedDomains.join(', ')}` : ''}` : '[auth] OIDC sign-in off (no OIDC_* settings)');
-if (config.allowInsecureLogin) console.error('[config] PCL_ALLOW_INSECURE_LOGIN is on: password login works over plain HTTP. Development only.');
+for (const { level, message } of authStartupMessages(config)) (level === 'error' ? console.error : console.info)(message);
 const audit = createAudit({ file: config.auditFile, maxBytes: config.auditMaxBytes, keep: config.auditKeep });
 
 const state = createStateStore(config.stateFile);
@@ -101,9 +102,6 @@ const statics = createStaticThumbs({ ffmpegBin: config.ffmpegBin, slatePath: DEF
 const handler = createApp({ trust, relayInfo: relayPoller.get, config, recording, inputs, state, publicDir, listRecordings: () => listRecordings(config.recordingsDir), pipelines, egressClient, switcher, schedule: switcher.schedule, presets: PRESETS, capabilities: () => switcher.capabilities(), media, trash, thumbs, statics, users, audit, sessions });
 createFailoverWatcher({ switcher, audit }).start();
 
-if (config.trustProxy && !config.trustedProxies.length) {
-  console.error('[config] TRUST_PROXY is on but PCL_TRUSTED_PROXIES is empty: forwarded headers are ignored from every peer. Set PCL_TRUSTED_PROXIES (e.g. pcl-proxy).');
-}
 createServer(handler).listen(config.port, () => {
   console.info(`[pcl-console] listening on :${config.port} — inputs: ${inputs.list().map((i) => `${i.name}:${i.port}`).join(', ') || 'none'} — shoot: ${state.get().shoot} — preview: ${config.omePreviewUrl ? 'on' : 'off'} — api key: ${config.apiKey ? 'on' : 'off'}`);
 });

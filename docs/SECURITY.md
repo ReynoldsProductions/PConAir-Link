@@ -149,8 +149,8 @@ redirects to HTTPS (credentials are never accepted there). Set `PCL_TRUST_PROXY=
 - **Restart behavior.** Sessions are in memory by default: a console restart signs everyone out. Set `SESSIONS_FILE` (for example
   `/data/sessions.json`, mode 0600) to keep them across restarts. The file never holds a usable cookie (ids are stored as SHA-256 hashes),
   but it is not secret-free metadata: every record has the user, role and timestamps, and SSO records also hold the identity
-  (provider, subject, email, emailVerified, name, hosted domain, groups) and the role-rule version they were created under. No OIDC tokens are
-  stored anywhere. Keep it mode 0600 on the data volume. It is reloaded at start (expired and invalid entries are dropped, an unreadable
+  (provider, subject, email, emailVerified, name, hosted domain, groups) and the role-rule version they were created under. No access or refresh
+  tokens are stored anywhere; the ID token is kept (as the logout hint) only when `OIDC_END_SESSION=1`. Keep it mode 0600 on the data volume. It is reloaded at start (expired and invalid entries are dropped, an unreadable
   file is logged and ignored). File-backed is not the default.
 - **Limits.** At most 1000 live sessions and 10 per user (the least recently used of that user is evicted first). A new login destroys any session the browser presented. Changing your own password returns `sessionEnded: true`.
 
@@ -227,6 +227,36 @@ namespace and button label; default `google`, `okta` or `oidc` from the provider
   still writes its audit line (the raw segment is recorded as the target).
 - **Dependency.** `openid-client` (and its two dependencies, `jose` and `oauth4webapi`, same author) is the console's only runtime npm
   dependency, pinned by `package-lock.json` and installed with `npm ci --omit=dev --ignore-scripts` in the image. It is loaded only when OIDC is on.
+
+## Hardening (Stage 5)
+
+Review: `docs/AUTH_SECURITY_REVIEW.md`. Rollout, topologies and recovery: `docs/AUTH_ROLLOUT.md`.
+
+- **SSO only.** `PCL_DISABLE_PASSWORD_LOGIN=1` turns local password sign-in off once SSO is proven: `POST /login` answers 403 before
+  any password check (counted per address, audited `login.failure` with reason `password_login_disabled`), HTTP Basic is refused
+  without a challenge (such refusals do not count towards any lockout and are audited at most once a minute per address, so a
+  stale tab cannot lock Companion's address), local-account cookie sessions stop resolving, and the login page shows only the SSO button. The API key and
+  the relay sync token are not affected. The console refuses to start with this flag and no OIDC configured.
+- **Break-glass.** `PCL_PASSWORD_LOGIN_UNTIL=<ISO time with zone>` (at most 24 hours ahead, else the console refuses to start)
+  re-opens `POST /login` for local **admin** accounts only, over HTTPS only, until that time. Basic stays off. When the time passes
+  the form disappears and break-glass sessions stop working. Each use is audited (`detail.breakGlass`) and logged at error level.
+- **Provider logout.** `OIDC_END_SESSION=1` (off by default): signing out of an SSO session also returns the provider's
+  `end_session_endpoint` URL (from discovery) with `id_token_hint`, `client_id` and `post_logout_redirect_uri`, and the UI follows it.
+  `OIDC_POST_LOGOUT_REDIRECT_URI` defaults to `<origin of OIDC_REDIRECT_URI>/login` and must be that same origin, so it is never an
+  open redirect; it is never taken from the request. A provider without the endpoint (Google), or one that cannot be reached, gives
+  a local logout. The ID token is never returned by any route or audited.
+- **Who is signed in.** `GET /api/sessions` (admin): user, provider, role, created, last seen, expiry. No ids, hashes or tokens.
+  Use it to find the `provider:subject` for `POST /api/sessions/<name>/revoke`.
+- **SSO switched off or changed.** An SSO session is valid only for the provider currently configured: unsetting `OIDC_*` (or
+  switching provider) ends every SSO session at its next request, including sessions restored from `SESSIONS_FILE`.
+- **Provider type.** The Google issuer requires `OIDC_PROVIDER_TYPE=google` (or unset) and type `google` requires the Google issuer;
+  domain rules are refused for non-Google types (they match the Google `hd` claim only).
+- **Client address.** The rightmost `X-Forwarded-For` entry from a trusted proxy is used only if it is an IP address; otherwise the
+  TCP peer.
+- **Start-up warnings.** The console logs an error when browser sign-in is on but `TRUST_PROXY` is unset (the listener is plain
+  HTTP, so the login page would refuse everyone), when `TRUST_PROXY=1` has no `PCL_TRUSTED_PROXIES`, and for the break-glass state.
+- **Internal listeners.** `console/test/compose-ports.test.js` fails if `deploy/docker-compose.yml` or `deploy/dmz/docker-compose.yml`
+  publishes the switcher (8092), egress (8091) or relay status (8090) port.
 
 ## Secrets at rest
 

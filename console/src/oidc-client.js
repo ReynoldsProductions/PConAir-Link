@@ -12,6 +12,8 @@
 export const ALLOWED_ALGS = Object.freeze(['RS256', 'ES256']);
 // Every request to the provider (discovery, JWKS, token) gives up after this long, so a hung provider cannot hang a login.
 export const DEFAULT_TIMEOUT_SECONDS = 10;
+// ID tokens longer than this are not kept for logout (a session record must stay small).
+export const MAX_ID_TOKEN = 16 * 1024;
 
 export class OidcProtocolError extends Error {
   constructor(message, { code = 'OIDC_ERROR', stage = 'callback' } = {}) {
@@ -64,14 +66,26 @@ export function createOidcClient(cfg, { allowInsecureRequests = false, timeoutSe
     return { state, nonce, verifier, url: lib.buildAuthorizationUrl(config, params).href };
   }
 
-  // query: the callback's query string. Returns the verified ID token claims (tokens are dropped here).
+  // query: the callback's query string. Returns { claims, idToken }: the verified ID token claims, plus the raw ID token
+  // only when RP-initiated logout is on (it is the id_token_hint at logout). Access and refresh tokens are dropped here.
   async function finish(query, { state, nonce, verifier }) {
     const { lib, config } = await configuration();
     const current = new URL(cfg.redirectUri); // the configured redirect URI, exactly: never the Host header
     current.search = query;
     const tokens = await lib.authorizationCodeGrant(config, current, { pkceCodeVerifier: verifier, expectedState: state, expectedNonce: nonce, idTokenExpected: true }).catch(wrap('callback'));
-    return { ...tokens.claims() };
+    const idToken = cfg.endSession && typeof tokens.id_token === 'string' && tokens.id_token.length <= MAX_ID_TOKEN ? tokens.id_token : null;
+    return { claims: { ...tokens.claims() }, idToken };
   }
 
-  return Object.freeze({ begin, finish });
+  // RP-initiated logout: the provider's end_session_endpoint with id_token_hint (when known), client_id and the configured
+  // post_logout_redirect_uri (never taken from the request). null when the feature is off or the provider has no endpoint.
+  async function endSessionUrl({ idToken = null } = {}) {
+    if (!cfg.endSession) return null;
+    const { lib, config } = await configuration();
+    if (!config.serverMetadata().end_session_endpoint) return null;
+    const params = { post_logout_redirect_uri: cfg.postLogoutRedirectUri, ...(idToken ? { id_token_hint: idToken } : {}) };
+    return lib.buildEndSessionUrl(config, params).href;
+  }
+
+  return Object.freeze({ begin, finish, endSessionUrl });
 }

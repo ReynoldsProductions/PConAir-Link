@@ -90,6 +90,8 @@ export const ROUTES = Object.freeze([
   { id: 'users.delete', methods: ['DELETE'], re: R(`/api/users/${N}`), role: 'admin', action: 'user.delete', snap: 'user' },
   // End every session of one SSO identity now (provider:subject), e.g. a leaver, instead of waiting for the SSO lifetime.
   // It does not stop a new sign-in: remove the person at the provider or change the role rules for that.
+  // Who is signed in: user, provider, role, created, last seen, expiry. No session ids, hashes or tokens.
+  { id: 'sessions.list', methods: GET, re: R('/api/sessions'), role: 'admin' },
   { id: 'sessions.revoke', methods: POST, re: R(`/api/sessions/${N}/revoke`), role: 'admin', action: 'sessions.revoke' },
 
   // Any signed-in person: who am I, change my own password.
