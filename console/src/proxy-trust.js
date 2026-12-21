@@ -23,6 +23,17 @@ export function parseTrustedList(raw) {
   return String(raw ?? '').split(',').map((s) => s.trim()).filter(Boolean).map(parseTrustedEntry);
 }
 
+// Client address for throttling and audit. The rightmost X-Forwarded-For entry (the one our own proxy appended) counts
+// only when the socket peer is a trusted proxy AND that entry is an IP address; anything else (a proxy that passed a
+// client-supplied header through, garbage) falls back to the socket peer.
+export function clientAddress(req, fromTrustedProxy) {
+  if (fromTrustedProxy) {
+    const last = stripMapped(String(req.headers['x-forwarded-for'] ?? '').split(',').pop().trim());
+    if (isIP(last)) return last;
+  }
+  return stripMapped(req.socket?.remoteAddress || 'unknown');
+}
+
 // Returns { isTrusted(remoteAddress), refresh(), start(), stop() }.
 export function createTrustMatcher(entries, { lookup = dnsLookup, intervalMs = 30_000, log = console, setIntervalImpl = setInterval, clearIntervalImpl = clearInterval } = {}) {
   const fixed = new BlockList();

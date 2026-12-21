@@ -1,4 +1,4 @@
-// /api/me, /api/users, /api/sessions/:user/revoke and /api/audit. Authorization is decided by access.js before these run.
+// /api/me, /api/users, /api/sessions (list), /api/sessions/:user/revoke and /api/audit. Authorization is decided by access.js before these run.
 // Returns { status, data }; throws HttpError / UserError.
 
 import { HttpError } from '../recording.js';
@@ -97,12 +97,13 @@ export function createAdminRoutes({ users, audit, providerLabel, sessions }) {
     }
     if (route.id === 'users.list') return done({ users: users.list() });
     if (route.id === 'sessions.revoke') return revoke(match[1]);
+    if (route.id === 'sessions.list') return done({ sessions: sessions?.list?.() ?? [] });
     const name = match[1] ? decoded(match[1]) : null;
     return userRoute(req.method, name, req.method === 'DELETE' ? {} : await readJson(req), principal);
   }
 
   return Object.freeze({
     handle,
-    handles: (route) => ['me', 'me.password', 'audit.read', 'pipeline.events', 'sessions.revoke'].includes(route.id) || route.id.startsWith('users.'),
+    handles: (route) => ['me', 'me.password', 'audit.read', 'pipeline.events', 'sessions.revoke', 'sessions.list'].includes(route.id) || route.id.startsWith('users.'),
   });
 }

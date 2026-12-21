@@ -7,6 +7,7 @@
 //   alg          'RS256' (default) | 'ES256' | 'none' | 'HS256' (HS256 is signed with the client secret: a downgrade attempt)
 //   tamper       true: flip a byte of the signature after signing
 //   signWithKey  'rogue': sign with a key that is not in the JWKS (same kid)
+//   endSession   true: discovery advertises end_session_endpoint (<issuer>/logout); read at discovery time
 import { createServer } from 'node:http';
 import { createHash, createHmac, generateKeyPairSync, sign, randomBytes } from 'node:crypto';
 
@@ -30,7 +31,7 @@ export async function startMockIdp({ clientId = 'pcl-test-client', clientSecret 
   const rogue = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const jwks = { keys: [{ ...rsa.publicKey.export({ format: 'jwk' }), kid: 'rs1', use: 'sig', alg: 'RS256' }, { ...ec.publicKey.export({ format: 'jwk' }), kid: 'ec1', use: 'sig', alg: 'ES256' }] };
   const codes = new Map();
-  const idp = { issuer: '', clientId, clientSecret, claims: {}, groups: undefined, alg: 'RS256', tamper: false, signWithKey: null, tokenRequests: [], discoveryHits: 0, issuerInDiscovery: null };
+  const idp = { issuer: '', clientId, clientSecret, claims: {}, groups: undefined, alg: 'RS256', tamper: false, signWithKey: null, tokenRequests: [], discoveryHits: 0, issuerInDiscovery: null, endSession: false, lastIdToken: null };
 
   function signJwt(payload) {
     const header = { alg: idp.alg, typ: 'JWT', ...(idp.alg === 'ES256' ? { kid: 'ec1' } : idp.alg === 'RS256' ? { kid: 'rs1' } : {}) };
@@ -62,7 +63,8 @@ export async function startMockIdp({ clientId = 'pcl-test-client', clientSecret 
     const now = Math.floor(Date.now() / 1000);
     const claims = { iss: idp.issuer, aud: clientId, sub: '1098765', iat: now, exp: now + 300, nonce: grant.nonce, email: 'alice@example.com', email_verified: true, hd: 'example.com', name: 'Alice Example', ...(idp.groups === undefined ? {} : { groups: idp.groups }), ...idp.claims };
     const clean = Object.fromEntries(Object.entries(claims).filter(([, v]) => v !== undefined));
-    return json(res, 200, { access_token: 'mock-access-token-SECRET', token_type: 'Bearer', expires_in: 300, id_token: signJwt(clean) });
+    idp.lastIdToken = signJwt(clean);
+    return json(res, 200, { access_token: 'mock-access-token-SECRET', token_type: 'Bearer', expires_in: 300, id_token: idp.lastIdToken });
   }
 
   const server = createServer(async (req, res) => {
@@ -79,6 +81,7 @@ export async function startMockIdp({ clientId = 'pcl-test-client', clientSecret 
         id_token_signing_alg_values_supported: ['RS256', 'ES256', 'HS256', 'none'],
         token_endpoint_auth_methods_supported: ['client_secret_post', 'client_secret_basic'],
         code_challenge_methods_supported: ['S256'],
+        ...(idp.endSession ? { end_session_endpoint: `${idp.issuer}/logout` } : {}),
       });
     }
     if (pathname === '/jwks') return json(res, 200, jwks);

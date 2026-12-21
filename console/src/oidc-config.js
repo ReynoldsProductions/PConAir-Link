@@ -9,6 +9,10 @@
 // OIDC_GROUPS_CLAIM (okta/generic; default "groups"), OIDC_PROVIDER_NAME (identity namespace and button label; default
 // derived from the type). The Google-only checks (hd, OIDC_HOSTED_DOMAIN, verified email required) apply to type google only;
 // group rules apply to okta/generic. Switching Google <-> Okta is an env-only change.
+// Stage 5 hardening: the Google issuer is always type google (and type google needs the Google issuer), because hd is
+// trusted only from Google; domain rules (which match hd) are refused for other types, where they could never match.
+// Optional RP-initiated logout: OIDC_END_SESSION=1 (default off) and OIDC_POST_LOGOUT_REDIRECT_URI (default
+// <origin of OIDC_REDIRECT_URI>/login; must be that same origin, so the provider can only send people back here).
 
 import { PROVIDER_RE, LOCAL_PROVIDER } from './identity.js';
 
@@ -18,13 +22,14 @@ export const GOOGLE_ISSUER = 'https://accounts.google.com';
 export const CALLBACK_PATH = '/auth/oidc/callback';
 export const LOGIN_PATH = '/auth/oidc/login';
 const REQUIRED = ['OIDC_ISSUER', 'OIDC_CLIENT_ID', 'OIDC_CLIENT_SECRET', 'OIDC_REDIRECT_URI'];
-const OPTIONAL = ['OIDC_SCOPES', 'OIDC_PROVIDER_NAME', 'OIDC_HOSTED_DOMAIN', 'OIDC_PROVIDER_TYPE', 'OIDC_GROUPS_CLAIM'];
+const OPTIONAL = ['OIDC_SCOPES', 'OIDC_PROVIDER_NAME', 'OIDC_HOSTED_DOMAIN', 'OIDC_PROVIDER_TYPE', 'OIDC_GROUPS_CLAIM', 'OIDC_END_SESSION', 'OIDC_POST_LOGOUT_REDIRECT_URI'];
 export const PROVIDER_TYPES = Object.freeze(['google', 'okta', 'generic']);
 const GROUPS_CLAIM_RE = /^[A-Za-z][A-Za-z0-9_:.-]{0,63}$/;
 const RESERVED_CLAIMS = new Set(['sub', 'iss', 'aud', 'exp', 'iat', 'nbf', 'nonce', 'email', 'email_verified', 'hd', 'name']);
 const LABELS = Object.freeze({ google: 'Google', okta: 'Okta' });
 const SCOPE_RE = /^[\x21\x23-\x5B\x5D-\x7E]+$/;
 const DOMAIN_RE = /^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)+$/;
+const isGoogleIssuer = (issuer) => issuer.replace(/\/+$/, '') === GOOGLE_ISSUER;
 const fail = (message) => { throw new OidcConfigError(message); };
 const set = (v) => typeof v === 'string' && v.trim() !== '';
 
@@ -56,10 +61,11 @@ function typeOf(raw, issuer) {
   if (set(raw)) {
     const t = raw.trim().toLowerCase();
     if (!PROVIDER_TYPES.includes(t)) fail(`OIDC_PROVIDER_TYPE must be one of ${PROVIDER_TYPES.join(', ')}`);
+    if ((t === 'google') !== isGoogleIssuer(issuer)) fail(`OIDC_PROVIDER_TYPE=google goes with OIDC_ISSUER=${GOOGLE_ISSUER} only (and that issuer with type google only)`);
     return t;
   }
   const host = new URL(issuer).hostname;
-  if (issuer === GOOGLE_ISSUER) return 'google';
+  if (isGoogleIssuer(issuer)) return 'google';
   return /(^|\.)(okta|oktapreview|okta-emea)\.com$/.test(host) ? 'okta' : 'generic';
 }
 
@@ -95,6 +101,19 @@ function hostedDomainsOf(raw, google) {
   return Object.freeze(list);
 }
 
+function endSessionOf(env, redirectUri) {
+  const on = ['1', 'true'].includes(String(env.OIDC_END_SESSION ?? '').trim().toLowerCase());
+  if (!on) {
+    if (set(env.OIDC_POST_LOGOUT_REDIRECT_URI)) fail('OIDC_POST_LOGOUT_REDIRECT_URI needs OIDC_END_SESSION=1');
+    return { endSession: false, postLogoutRedirectUri: null };
+  }
+  const origin = new URL(redirectUri).origin;
+  if (!set(env.OIDC_POST_LOGOUT_REDIRECT_URI)) return { endSession: true, postLogoutRedirectUri: `${origin}/login` };
+  const url = parseUrl(env.OIDC_POST_LOGOUT_REDIRECT_URI.trim(), 'OIDC_POST_LOGOUT_REDIRECT_URI');
+  if (url.origin !== origin || url.hash || url.username || url.password) fail('OIDC_POST_LOGOUT_REDIRECT_URI must be on the same origin as OIDC_REDIRECT_URI (no fragment)');
+  return { endSession: true, postLogoutRedirectUri: url.href };
+}
+
 // Returns null (OIDC off) or a frozen config. roleRules: a parseRoleRules() result.
 export function parseOidcConfig(env, { roleRules = null, allowInsecure = false } = {}) {
   if (![...REQUIRED, ...OPTIONAL].some((k) => set(env[k]))) return null;
@@ -107,11 +126,14 @@ export function parseOidcConfig(env, { roleRules = null, allowInsecure = false }
   const providerType = typeOf(env.OIDC_PROVIDER_TYPE, issuer);
   const google = providerType === 'google';
   const providerName = providerOf(env.OIDC_PROVIDER_NAME, providerType);
+  if (!google && roleRules.rules.some((r) => r.type === 'domain')) fail(`OIDC_ROLE_RULES: domain rules match the Google hd claim only; use group or email rules for ${providerType}`);
+  const redirectUri = redirectOf(env.OIDC_REDIRECT_URI.trim(), allowInsecure);
   return Object.freeze({
     issuer,
     clientId,
     clientSecret: env.OIDC_CLIENT_SECRET,
-    redirectUri: redirectOf(env.OIDC_REDIRECT_URI.trim(), allowInsecure),
+    redirectUri,
+    ...endSessionOf(env, redirectUri),
     scopes: scopesOf(env.OIDC_SCOPES, providerType),
     providerType,
     groupsClaim: groupsClaimOf(env.OIDC_GROUPS_CLAIM, providerType),
