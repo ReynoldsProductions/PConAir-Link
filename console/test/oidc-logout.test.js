@@ -112,3 +112,27 @@ test('client.endSessionUrl: null when off; without an ID token it still sends cl
     assert.equal(url.searchParams.get('post_logout_redirect_uri'), POST_LOGOUT);
   } finally { idp.endSession = false; }
 });
+
+test('end-session off: the ID token is not kept with the session at all', async () => {
+  const t = await h.app();
+  idp.endSession = true;
+  try {
+    const cookie = await ssoCookie(t);
+    assert.ok(idp.lastIdToken);
+    assert.equal(t.sessions.idTokenOf(cookie.split('=')[1]), null);
+  } finally { idp.endSession = false; await t.close(); }
+});
+
+test('an expired or unknown session yields no ID token', async () => {
+  const { createSessionStore } = await import('../src/sessions.js');
+  const { parseRoleRules } = await import('../src/role-rules.js');
+  let now = 1_000_000;
+  const store = createSessionStore({ users: { view: () => null }, clock: () => now, idleMs: 1000, roleRules: parseRoleRules([{ group: 'g', role: 'operator' }]), log: { error() {} } });
+  const id = await store.createForIdentity({ provider: 'okta', subject: 's', groups: ['g'] }, { idToken: 'header.payload.sig' });
+  assert.equal(store.idTokenOf(id), 'header.payload.sig');
+  assert.equal(store.idTokenOf('nope'), null);
+  now += 1000;
+  assert.equal(store.idTokenOf(id), null);
+  const plain = await store.createForIdentity({ provider: 'okta', subject: 't', groups: ['g'] });
+  assert.equal(store.idTokenOf(plain), null);
+});

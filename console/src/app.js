@@ -4,6 +4,7 @@
 import { readFile } from 'node:fs/promises';
 import { join, extname } from 'node:path';
 import { createAuthenticator, parseBasic } from './auth.js';
+import { createSampler } from './throttle.js';
 import { createTrustMatcher, clientAddress } from './proxy-trust.js';
 import { createPasswordPolicy } from './password-policy.js';
 import { LOCAL_PROVIDER } from './identity.js';
@@ -115,6 +116,8 @@ export function isHttps(req, trustProxy) {
 }
 
 export function createApp({ config, relayInfo = () => EMPTY_RELAY_INFO, recording, inputs, state, listRecordings, publicDir, fetchImpl = fetch, log = console, throttle = createThrottle(), pipelines, egressClient, switcher, presets, capabilities, media, uploadLimiter, schedule, downloadLimiter = createDownloadLimiter(), trash, thumbs, statics, users, audit = NO_AUDIT, authenticator, sessions, control = createThrottle({ maxFails: 120, windowMs: 60_000, lockMs: 20_000 }), userThrottle = createThrottle({ maxFails: 20, windowMs: 10 * 60_000, lockMs: 5 * 60_000 }), trust = config.trustProxy ? createTrustMatcher(config.trustedProxies ?? [], { log }) : null, oidcOptions = {}, oidcStart = createThrottle({ maxFails: 30, windowMs: 60_000, lockMs: 60_000 }), oidcThrottle = createThrottle({ maxFails: 20, windowMs: 10 * 60_000, lockMs: 5 * 60_000 }), passwordPolicy = createPasswordPolicy(config.passwordLogin) }) {
+  // Basic refused only because password login is off (a stale tab polling): no lockout, audited at most once a minute per address.
+  const offSampler = createSampler({ everyMs: 60_000 });
   const viaTrustedProxy = (req) => Boolean(trust?.isTrusted(req.socket?.remoteAddress));
   const authenticate = authenticator ?? createAuthenticator({ config, users, session: (req) => sessionPrincipal(req), basicAllowed: passwordPolicy.basicAllowed });
   const sessionStore = sessions ?? createSessionStore({ users, idleMs: config.sessionIdleMs, absoluteMs: config.sessionAbsoluteMs, ssoAbsoluteMs: config.ssoSessionAbsoluteMs, roleRules: config.roleRules, ssoProvider: config.oidc?.providerName ?? null, log });
@@ -444,7 +447,9 @@ export function createApp({ config, relayInfo = () => EMPTY_RELAY_INFO, recordin
     const principal = await authenticate(req);
     if (!principal || principal.rejected) {
       // A request with no credentials is just the browser's first visit; only wrong credentials count.
-      if (principal?.rejected) {
+      if (principal?.reason === 'password_login_disabled') {
+        if (offSampler.take(ip)) await audit.record({ actor: principal.user || '(none)', via: 'basic', ip, action: 'login.failure', outcome: 'denied', status: 401, detail: { reason: principal.reason, sampled: true } });
+      } else if (principal?.rejected) {
         const byIp = throttle.fail(ip);
         const byUser = userKey !== 'user:' && userThrottle.fail(userKey);
         const locked = byIp || byUser;
@@ -453,8 +458,11 @@ export function createApp({ config, relayInfo = () => EMPTY_RELAY_INFO, recordin
       }
       return unauthenticated(req, res, pathname, Boolean(principal?.rejected));
     }
-    throttle.succeed(ip);
-    userThrottle.succeed(userKey);
+    // A machine key passes a password lockout but never clears it (it says nothing about who guessed the passwords).
+    if (principal.kind !== 'bearer' && principal.kind !== 'sync') {
+      throttle.succeed(ip);
+      userThrottle.succeed(userKey);
+    }
     const authKind = principal.kind;
 
     if (authKind === 'sync') return syncRoute(req, res, pathname, ip);

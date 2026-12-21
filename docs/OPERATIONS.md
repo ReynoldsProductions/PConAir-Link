@@ -124,7 +124,8 @@ Use `docker compose up -d` (not `restart`) after editing `.env` so the container
 - **SSO only:** `PCL_DISABLE_PASSWORD_LOGIN=1` after SSO is proven (password login and Basic off; Companion unaffected).
 - **Locked out (IdP down):** set `PCL_PASSWORD_LOGIN_UNTIL=<time within 24 h, e.g. 2026-05-01T18:00:00Z>` and recreate the console;
   local admins can then sign in with their password on the HTTPS login page until that time. Lost that password too: add
-  `PCL_RESET_ADMIN=1` with a new `PCL_CONSOLE_PASSWORD` for one restart. Full runbook: [AUTH_ROLLOUT.md](AUTH_ROLLOUT.md) section 6.
+  `RESET_ADMIN=1` (in `deploy/.env`: `PCL_RESET_ADMIN=1`) with a new `PCL_CONSOLE_PASSWORD` for one restart. Close LAN
+  tabs that still use Basic before turning SSO-only on. Full runbook: [AUTH_ROLLOUT.md](AUTH_ROLLOUT.md) section 6.
 - **Provider logout (Okta):** `PCL_OIDC_END_SESSION=1` also ends the Okta session on Sign out.
 - **Audit:** `login.success`, `login.failure`, `login.lockout` (with `via` `session`, `basic` or `oidc` and a reason), `logout`,
   `sessions.revoke`. Break-glass logins carry `detail.breakGlass: true`.
