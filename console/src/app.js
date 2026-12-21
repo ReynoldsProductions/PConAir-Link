@@ -125,7 +125,7 @@ export function createApp({ config, relayInfo = () => EMPTY_RELAY_INFO, recordin
   const sessionStore = sessions ?? createSessionStore({ users, idleMs: config.sessionIdleMs, absoluteMs: config.sessionAbsoluteMs, ssoAbsoluteMs: config.ssoSessionAbsoluteMs, roleRules: config.roleRules, log });
   const sessionRoutes = createSessionRoutes({ sessions: sessionStore, users, throttle, userThrottle, audit, allowInsecure: Boolean(config.allowInsecureLogin), log });
   const isSecure = (req) => isHttps(req, viaTrustedProxy(req));
-  const adminRoutes = createAdminRoutes({ users, audit, providerLabel: config.oidc?.label });
+  const adminRoutes = createAdminRoutes({ users, audit, providerLabel: config.oidc?.label, sessions: sessionStore });
   // One OIDC provider per deployment (config.oidc), or none. oidcOptions.allowInsecureRequests: tests only.
   const oidcRoutes = config.oidc ? createOidcRoutes({
     cfg: config.oidc, client: createOidcClient(config.oidc, oidcOptions), transactions: createOidcTransactions(), sessions: sessionStore,

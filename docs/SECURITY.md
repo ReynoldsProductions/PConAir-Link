@@ -200,6 +200,9 @@ namespace and button label; default `google`, `okta` or `oidc` from the issuer).
   `SESSION_SSO_ABSOLUTE_HOURS`, default 8). Role changes for SSO users take effect when the rules change (every SSO session is then dropped)
   or at the next login. SSO sessions get the same CSRF and origin checks as password sessions. `POST /api/me/password` answers 409
   ("managed by Google") for them; they never resolve to a local account.
+- **Revoking access now.** `POST /api/sessions/<provider:subject>/revoke` (admin only, audited as `sessions.revoke`) ends every session of
+  that SSO identity at once, without waiting for `SESSION_SSO_ABSOLUTE_HOURS`. It does not stop a new sign-in: also remove or suspend the
+  person at the provider, or change the role rules. Local accounts are revoked by deleting them or changing their role or password.
 - **Redirects.** The only post-login destination is `returnTo` on the login URL, and only a same-origin relative path (no scheme, no `//`,
   no backslash, not back into `/auth/` or `/login`); anything else becomes `/`.
 - **Throttling and audit.** Login starts are limited per address (30 a minute). Every failed callback counts toward the same per-address
