@@ -19,9 +19,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
       - name: Build (nv-codec-headers n12.2.72.0)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: encoder
           load: true
