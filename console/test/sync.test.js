@@ -1,9 +1,9 @@
 // Relay config sync: a read-only, separately-credentialed endpoint the DMZ relay polls for its input list.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { startTestApp, AUTH, API_KEY, PP } from './helpers.js';
+import { startTestApp, AUTH, API_KEY, PP, PASS } from './helpers.js';
 import { loadConfig } from '../src/config.js';
-import { authenticate } from '../src/auth.js';
+import { createAuthenticator } from '../src/auth.js';
 import { createHttpInputsSource } from '../src/relay/sync-source.js';
 
 const SYNC = 's'.repeat(40);
@@ -39,12 +39,14 @@ test('config: SYNC_ALLOWED_IPS is a comma list, empty means unrestricted', () =>
 
 // ---- auth -----------------------------------------------------------------------------------
 
-test('auth: sync token is its own kind and never matches the API key', () => {
-  const cfg = { apiKey: API_KEY, syncToken: SYNC };
-  assert.equal(authenticate({ authorization: `Bearer ${SYNC}` }, cfg), 'sync');
-  assert.equal(authenticate({ authorization: `Bearer ${API_KEY}` }, cfg), 'bearer');
-  assert.equal(authenticate({ authorization: `Bearer ${SYNC}x` }, cfg), null);
-  assert.equal(authenticate({ authorization: `Bearer ${SYNC}` }, { apiKey: API_KEY, syncToken: null }), null);
+test('auth: sync token is its own kind and never matches the API key', async () => {
+  const authenticate = createAuthenticator({ config: { apiKey: API_KEY, syncToken: SYNC }, users: { version: () => 1, verify: async () => null } });
+  const as = (token, auth = authenticate) => auth({ headers: { authorization: `Bearer ${token}` } });
+  assert.equal((await as(SYNC)).kind, 'sync');
+  assert.equal((await as(API_KEY)).kind, 'bearer');
+  assert.equal((await as(`${SYNC}x`)).rejected, true);
+  const noSync = createAuthenticator({ config: { apiKey: API_KEY, syncToken: null }, users: { version: () => 1, verify: async () => null } });
+  assert.equal((await as(SYNC, noSync)).rejected, true);
 });
 
 // ---- endpoint -------------------------------------------------------------------------------
@@ -225,4 +227,26 @@ test('e2e: console unreachable keeps running relays up (a blip must not drop cam
   await manager.reconcile();
   assert.deepEqual(stopped, []);
   assert.match(manager.status().error, /sync request failed/);
+});
+
+// ---- sessions never reach the sync route ----------------------------------------------------
+
+test('a session (local or SSO) cannot use the sync route', async () => {
+  const { parseRoleRules } = await import('../src/role-rules.js');
+  const s = await startTestApp({
+    log, configExtra: { syncToken: SYNC, syncAllowedIps: [], allowInsecureLogin: true },
+    sessionsOpts: { roleRules: parseRoleRules([{ email: 'a@x.test', role: 'admin' }]) },
+  });
+  try {
+    const sso = await s.sessions.createForIdentity({ provider: 'google', subject: 'a@x.test', email: 'a@x.test' });
+    assert.equal((await s.get('/api/status', { Cookie: `pcl_session=${sso}` })).status, 200, 'the SSO session itself works');
+    assert.equal((await s.get('/api/relay/inputs', { Cookie: `pcl_session=${sso}` })).status, 403);
+    const res = await fetch(`${s.base}/login`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-PCL-Request': '1', 'Sec-Fetch-Site': 'same-origin' }, body: JSON.stringify({ username: 'engineer', password: PASS }) });
+    const local = res.headers.get('set-cookie').split(';')[0];
+    assert.equal((await s.get('/api/relay/inputs', { Cookie: local })).status, 403);
+    assert.equal((await s.get('/api/relay/inputs', sync)).status, 200, 'the sync token still works');
+    assert.equal((await s.get('/api/relay/inputs', { ...sync, Cookie: local })).status, 200);
+  } finally {
+    await s.close();
+  }
 });

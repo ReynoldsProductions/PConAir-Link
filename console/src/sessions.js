@@ -6,23 +6,35 @@
 // events that bump users.version(), but only for the affected user, so one admin editing a colleague does not
 // sign everybody out). Records are replaced, never mutated.
 //
+// Every record has a provider. 'local' sessions are revalidated against users.json as above. SSO sessions have no
+// users.json record, so they are revalidated against the role-rule set instead: the record keeps the identity and the
+// rules version it was created under, and is dropped when the rules changed or no longer give the same role. SSO
+// sessions also have their own, shorter absolute lifetime (ssoAbsoluteMs).
+//
 // In memory by default (a restart ends all sessions). With `file` set, sessions are saved (create/destroy at once,
 // activity at most every `persistEveryMs`) and reloaded at start.
 
 import { randomBytes, createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { writeFileAtomic } from './atomic-write.js';
+import { LOCAL_PROVIDER, normalizeIdentity, namespacedUser } from './identity.js';
+
+export class SessionDeniedError extends Error {}
 
 const hashId = (id) => createHash('sha256').update(id).digest('hex');
 const stampOf = (user) => `${user.createdAt ?? ''}|${user.updatedAt ?? ''}`;
+const providerOf = (r) => r.provider ?? LOCAL_PROVIDER; // records saved by Stage 1 have no provider
 const validRecord = (r) => r && typeof r.user === 'string' && typeof r.role === 'string' && typeof r.stamp === 'string' && Number.isFinite(r.created) && Number.isFinite(r.seen);
 
-export function createSessionStore({ users, clock = () => Date.now(), idleMs = 2 * 3_600_000, absoluteMs = 12 * 3_600_000, maxSessions = 1000, maxPerUser = 10, file = null, persistEveryMs = 60_000, log = console } = {}) {
-  let sessions = new Map(); // hash -> { user, role, stamp, created, seen }
+export function createSessionStore({ users, clock = () => Date.now(), idleMs = 2 * 3_600_000, absoluteMs = 12 * 3_600_000, ssoAbsoluteMs = 8 * 3_600_000, roleRules = null, maxSessions = 1000, maxPerUser = 10, file = null, persistEveryMs = 60_000, log = console } = {}) {
+  let sessions = new Map(); // hash -> { user, role, stamp, created, seen, provider, identity? }
+  // roleRules: a parseRoleRules() result, or a function returning the current one (so a reload takes effect at once).
+  const currentRules = () => (typeof roleRules === 'function' ? roleRules() : roleRules);
   let saved = 0;
   let queue = Promise.resolve();
 
-  const expired = (rec, now) => now - rec.created >= absoluteMs || now - rec.seen >= idleMs;
+  const lifetime = (rec) => (providerOf(rec) === LOCAL_PROVIDER ? absoluteMs : Math.min(ssoAbsoluteMs, absoluteMs));
+  const expired = (rec, now) => now - rec.created >= lifetime(rec) || now - rec.seen >= idleMs;
 
   function save() {
     if (!file) return queue;
@@ -51,12 +63,11 @@ export function createSessionStore({ users, clock = () => Date.now(), idleMs = 2
     return sessions.size;
   }
 
-  // `user` is a users.view() record. Returns the new session id (the cookie value).
-  async function create(user) {
+  async function insert(record) {
     const now = clock();
     prune(now);
     // Per-user cap first, so one account looping logins evicts only its own oldest sessions, never other users'.
-    const mine = [...sessions].filter(([, rec]) => rec.user === user.name).sort((a, b) => a[1].seen - b[1].seen);
+    const mine = [...sessions].filter(([, rec]) => rec.user === record.user).sort((a, b) => a[1].seen - b[1].seen);
     const evict = new Set(mine.slice(0, Math.max(0, mine.length - maxPerUser + 1)).map(([key]) => key));
     sessions = new Map([...sessions].filter(([key]) => !evict.has(key)));
     if (sessions.size >= maxSessions) {
@@ -64,9 +75,33 @@ export function createSessionStore({ users, clock = () => Date.now(), idleMs = 2
       sessions = new Map([...sessions].filter(([key]) => key !== oldest[0]));
     }
     const id = randomBytes(32).toString('base64url');
-    sessions = new Map(sessions).set(hashId(id), { user: user.name, role: user.role, stamp: stampOf(user), created: now, seen: now });
+    sessions = new Map(sessions).set(hashId(id), { ...record, created: now, seen: now });
     await save();
     return id;
+  }
+
+  // `user` is a users.view() record. Returns the new session id (the cookie value).
+  const create = (user) => insert({ provider: LOCAL_PROVIDER, user: user.name, role: user.role, stamp: stampOf(user) });
+
+  // Stage 3's entry point: an SSO login that has already been authenticated by its provider. The role comes from the
+  // rule set; an identity no rule maps is denied (SessionDeniedError), never given a default.
+  async function createForIdentity(rawIdentity) {
+    const identity = normalizeIdentity(rawIdentity);
+    const rules = currentRules();
+    const role = rules?.resolve(identity) ?? null;
+    if (!role) throw new SessionDeniedError('no role rule matches this identity');
+    return insert({ provider: identity.provider, user: namespacedUser(identity), role, stamp: rules.version, identity });
+  }
+
+  // True while the record is still valid for its provider.
+  function stillValid(rec) {
+    if (providerOf(rec) === LOCAL_PROVIDER) {
+      const current = users.view(rec.user);
+      // The stamp (createdAt|updatedAt) already changes on a role change; the explicit role check is belt-and-braces.
+      return Boolean(current) && current.role === rec.role && stampOf(current) === rec.stamp;
+    }
+    const rules = currentRules();
+    return Boolean(rules) && Boolean(rec.identity) && rules.version === rec.stamp && rules.resolve(rec.identity) === rec.role;
   }
 
   function drop(key) {
@@ -82,15 +117,13 @@ export function createSessionStore({ users, clock = () => Date.now(), idleMs = 2
     const rec = sessions.get(key);
     if (!rec) return null;
     const now = clock();
-    const current = users.view(rec.user);
-    // The stamp (createdAt|updatedAt) already changes on a role change; the explicit role check is belt-and-braces.
-    if (expired(rec, now) || !current || current.role !== rec.role || stampOf(current) !== rec.stamp) {
+    if (expired(rec, now) || !stillValid(rec)) {
       drop(key);
       return null;
     }
     sessions = new Map(sessions).set(key, { ...rec, seen: now });
     if (file && now - saved >= persistEveryMs) save();
-    return { kind: 'session', user: rec.user, role: rec.role };
+    return { kind: 'session', user: rec.user, role: rec.role, provider: providerOf(rec) };
   }
 
   const destroy = (id) => { if (typeof id === 'string' && id) drop(hashId(id)); };
@@ -100,5 +133,5 @@ export function createSessionStore({ users, clock = () => Date.now(), idleMs = 2
     save();
   }
 
-  return Object.freeze({ create, resolve, destroy, destroyUser, load, flush: () => queue, size: () => sessions.size, idleMs, absoluteMs });
+  return Object.freeze({ create, createForIdentity, resolve, destroy, destroyUser, load, flush: () => queue, size: () => sessions.size, idleMs, absoluteMs, ssoAbsoluteMs });
 }

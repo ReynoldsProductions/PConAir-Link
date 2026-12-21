@@ -150,6 +150,25 @@ redirects to HTTPS (credentials are never accepted there). Set `PCL_TRUST_PROXY=
   invalid entries are dropped, an unreadable file is logged and ignored). File-backed is not the default.
 - **Limits.** At most 1000 live sessions and 10 per user (the least recently used of that user is evicted first). A new login destroys any session the browser presented. Changing your own password returns `sessionEnded: true`.
 
+## Identity providers and SSO sessions (Stage 2: seam only, no SSO login yet)
+
+- **Provider order.** `authenticate(request)` (`console/src/auth.js`) tries bearer (API key), sync (relay token), session (cookie), then basic, and the first
+  that claims the request decides. If an `Authorization` header is present at all, the session cookie is never consulted. The Basic digest cache lives
+  inside the basic provider. The old `authenticate(headers, config)` helper was removed (it was unused outside tests).
+- **Identity shape.** `{ provider, subject, email, name, groups, hd }` (`console/src/identity.js`). It becomes a principal `{ kind, user, role, provider }`.
+- **Namespacing.** An SSO principal's `user` is `provider:subject` (e.g. `google:alice@example.com`) and is the value used for audit actors, throttle
+  keys and the `x-pcl-actor` header. Local accounts keep their bare name (existing audit history stays valid). Local names are limited to
+  letters, digits, `.`, `_`, `-` and so can never contain `:`; the provider name `local` is reserved. An SSO name therefore cannot equal a local name.
+- **Role rules** (`console/src/role-rules.js`, env `OIDC_ROLE_RULES`, a JSON list, validated at startup). Rules are checked top to bottom; the first match wins:
+  `{"email": "a@x.com", "role": "admin"}` (exact, case-insensitive), `{"domain": "x.com", "role": "operator"}` (matches the `hd` claim only, never the
+  email's domain), `{"group": "PCL-Admins", "role": "admin"}` (exact, case-sensitive). An identity no rule matches is denied; there is no default role.
+  A malformed rule stops the console at start with a message naming the rule.
+- **SSO session revalidation.** SSO users have no `users.json` record, so their sessions are checked against the rule set instead: each session stores the
+  identity and a hash of the rules it was created under, and is dropped on the next request if the rules changed (any change, including reordering) or no
+  longer give the same role. SSO sessions also have their own absolute lifetime, `SESSION_SSO_ABSOLUTE_HOURS` (default 8, never longer than
+  `SESSION_ABSOLUTE_HOURS`). Local sessions keep the per-user check described above. There is no SSO login route yet; `createForIdentity` is the entry point for it.
+- **Sync token.** Still limited to `GET /api/relay/inputs`; a session of any provider is refused there (403), and the sync token is refused everywhere else.
+
 ## Secrets at rest
 
 - `pipelines.json`, `users.json` and the audit files are written with mode 0600 (a looser pre-existing `pipelines.json`/`users.json` is tightened on start).
