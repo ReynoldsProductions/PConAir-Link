@@ -10,12 +10,26 @@ const RULES = [
   { domain: 'example.com', role: 'operator' },
 ];
 const rules = parseRoleRules(RULES);
-const who = (extra) => ({ provider: 'google', subject: 's', email: '', groups: [], hd: '', ...extra });
+const who = (extra) => ({ provider: 'google', subject: 's', email: '', emailVerified: true, groups: [], hd: '', ...extra });
 
 test('maps by exact email, case-insensitively', () => {
   assert.equal(rules.resolve(who({ email: 'Boss@Example.COM' })), 'admin');
   assert.equal(rules.resolve(who({ email: 'boss@example.com.evil.test' })), null);
   assert.equal(rules.resolve(who({ email: 'xboss@example.com' })), null);
+});
+
+test('an email rule needs a verified email', () => {
+  assert.equal(rules.resolve(who({ email: 'boss@example.com', emailVerified: false })), null);
+  assert.equal(rules.resolve(who({ email: 'boss@example.com', emailVerified: undefined })), null);
+  assert.equal(rules.resolve(who({ email: 'boss@example.com', emailVerified: 'true' })), null);
+});
+
+test('non-ASCII look-alikes never match (Kelvin sign lower-cases to k)', () => {
+  const kate = parseRoleRules([{ email: 'kate@example.com', role: 'admin' }, { domain: 'example.com', role: 'operator' }]);
+  assert.equal(kate.resolve(who({ email: '\u212Aate@example.com' })), null);
+  assert.equal(kate.resolve(who({ email: 'kate@example.com' })), 'admin');
+  assert.equal(kate.resolve(who({ hd: '\u212Axample.com' })), null);
+  assert.throws(() => parseRoleRules([{ email: '\u212Aate@example.com', role: 'admin' }]), /ASCII/);
 });
 
 test('maps by domain (hd claim) to the default role, case-insensitively', () => {

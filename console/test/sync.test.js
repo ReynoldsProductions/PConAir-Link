@@ -238,7 +238,7 @@ test('a session (local or SSO) cannot use the sync route', async () => {
     sessionsOpts: { roleRules: parseRoleRules([{ email: 'a@x.test', role: 'admin' }]) },
   });
   try {
-    const sso = await s.sessions.createForIdentity({ provider: 'google', subject: 'a@x.test', email: 'a@x.test' });
+    const sso = await s.sessions.createForIdentity({ provider: 'google', subject: 'a@x.test', email: 'a@x.test', emailVerified: true });
     assert.equal((await s.get('/api/status', { Cookie: `pcl_session=${sso}` })).status, 200, 'the SSO session itself works');
     assert.equal((await s.get('/api/relay/inputs', { Cookie: `pcl_session=${sso}` })).status, 403);
     const res = await fetch(`${s.base}/login`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-PCL-Request': '1', 'Sec-Fetch-Site': 'same-origin' }, body: JSON.stringify({ username: 'engineer', password: PASS }) });

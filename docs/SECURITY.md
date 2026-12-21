@@ -146,8 +146,8 @@ redirects to HTTPS (credentials are never accepted there). Set `PCL_TRUST_PROXY=
 - **Basic clients over HTTPS.** Where login is possible the console no longer sends a `WWW-Authenticate` challenge, so a non-browser Basic client that waits for the challenge before sending credentials now fails over the HTTPS URL. Send credentials preemptively, or use Bearer. Bearer and plain-HTTP Basic are unaffected.
 - **Audit.** Entries from a session have `via: "session"` (plus `login.success`, `login.failure`, `login.lockout`, `logout`).
 - **Restart behavior.** Sessions are in memory by default: a console restart signs everyone out. Set `SESSIONS_FILE` (for example
-  `/data/sessions.json`, mode 0600) to keep them across restarts; the file holds only hashed ids and is reloaded at start (expired and
-  invalid entries are dropped, an unreadable file is logged and ignored). File-backed is not the default.
+  `/data/sessions.json`, mode 0600) to keep them across restarts; the file holds hashed ids (never a usable cookie) plus, for SSO sessions, the identity, and is reloaded at start (expired and
+  invalid entries are dropped, an unreadable file is logged and ignored). File-backed is not the default. SSO sessions also store the identity (email, name, groups, hd) in that file, still mode 0600.
 - **Limits.** At most 1000 live sessions and 10 per user (the least recently used of that user is evicted first). A new login destroys any session the browser presented. Changing your own password returns `sessionEnded: true`.
 
 ## Identity providers and SSO sessions (Stage 2: seam only, no SSO login yet)
@@ -155,12 +155,12 @@ redirects to HTTPS (credentials are never accepted there). Set `PCL_TRUST_PROXY=
 - **Provider order.** `authenticate(request)` (`console/src/auth.js`) tries bearer (API key), sync (relay token), session (cookie), then basic, and the first
   that claims the request decides. If an `Authorization` header is present at all, the session cookie is never consulted. The Basic digest cache lives
   inside the basic provider. The old `authenticate(headers, config)` helper was removed (it was unused outside tests).
-- **Identity shape.** `{ provider, subject, email, name, groups, hd }` (`console/src/identity.js`). It becomes a principal `{ kind, user, role, provider }`.
-- **Namespacing.** An SSO principal's `user` is `provider:subject` (e.g. `google:alice@example.com`) and is the value used for audit actors, throttle
+- **Identity shape.** `{ provider, subject, email, emailVerified, name, groups, hd }` (`console/src/identity.js`). Text fields must not contain control, bidi, zero-width or line/paragraph-separator characters; email and hd must be ASCII; more than 200 groups are truncated to the first 200 (logged), not refused. **`subject` must be the provider's stable `sub` claim, never the email**, and **Stage 3 must fill `hd` and `emailVerified` only from verified ID-token claims**. It becomes a principal `{ kind, user, role, provider }`.
+- **Namespacing.** An SSO principal's `user` is `provider:subject` (e.g. `google:112233445566778899001`) and is the value used for audit actors, throttle
   keys and the `x-pcl-actor` header. Local accounts keep their bare name (existing audit history stays valid). Local names are limited to
-  letters, digits, `.`, `_`, `-` and so can never contain `:`; the provider name `local` is reserved. An SSO name therefore cannot equal a local name.
+  letters, digits, `.`, `_`, `-` and so can never contain `:`; the provider name `local` is reserved. An SSO name therefore cannot equal a local name. `users.json` is checked at load: an entry whose name is not a valid local name (for example one containing `:`) is skipped with a logged warning and can never sign in. SSO principals are refused by `/api/me/password` (403); an SSO session record is also dropped if its stored user does not match its identity.
 - **Role rules** (`console/src/role-rules.js`, env `OIDC_ROLE_RULES`, a JSON list, validated at startup). Rules are checked top to bottom; the first match wins:
-  `{"email": "a@x.com", "role": "admin"}` (exact, case-insensitive), `{"domain": "x.com", "role": "operator"}` (matches the `hd` claim only, never the
+  `{"email": "a@x.com", "role": "admin"}` (exact, case-insensitive, ASCII only, and only when the identity has `emailVerified: true`), `{"domain": "x.com", "role": "operator"}` (matches the `hd` claim only, never the
   email's domain), `{"group": "PCL-Admins", "role": "admin"}` (exact, case-sensitive). An identity no rule matches is denied; there is no default role.
   A malformed rule stops the console at start with a message naming the rule.
 - **SSO session revalidation.** SSO users have no `users.json` record, so their sessions are checked against the rule set instead: each session stores the

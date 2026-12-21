@@ -23,7 +23,6 @@ import { createScheduleRoutes } from './routes/schedule.js';
 import { createMediaRoutes } from './routes/media.js';
 import { createThumbsRoutes } from './routes/thumbs.js';
 
-export { checkBasicAuth } from './auth.js';
 
 const LOGIN_FILES = Object.freeze({ '/login': '/login.html', '/login.js': '/login.js', '/style.css': '/style.css' });
 const STATIC_TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
