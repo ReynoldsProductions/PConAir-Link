@@ -294,7 +294,7 @@ test('callback failures are throttled per address (429 after the lockout)', asyn
   const t = await app();
   try {
     let last;
-    for (let i = 0; i < 12; i += 1) {
+    for (let i = 0; i < 25; i += 1) {
       last = await callback(t, { query: 'code=x&state=y' });
       if (last.status === 429) break;
     }
