@@ -98,7 +98,7 @@ Use `docker compose up -d` (not `restart`) after editing `.env` so the container
 
 ## Access control
 
-- **People** use HTTP Basic with a personal account (roles `operator` and `admin`, see [SECURITY.md](SECURITY.md)). The first start turns `engineer` / `PCL_CONSOLE_PASSWORD` into the initial admin. **Companion** uses the Bearer `PCL_API_KEY` (an operator limited to the Companion routes).
+- **People** sign in on the login page over HTTPS (password or single sign-on), or with HTTP Basic on the LAN, with a personal account (roles `operator` and `admin`, see [SECURITY.md](SECURITY.md)). The first start turns `engineer` / `PCL_CONSOLE_PASSWORD` into the initial admin. **Companion** uses the Bearer `PCL_API_KEY` (an operator limited to the Companion routes). Sign-in setup, topologies and recovery: section "Sign-in" below and [AUTH_ROLLOUT.md](AUTH_ROLLOUT.md).
 - The API key is limited to status and record control: every `/api/config/*` route (input registry, which returns
   the camera SRT passphrases) answers 403 to it. Manage inputs from the browser.
 - **Relay sync token (DMZ host):** `PCL_SYNC_TOKEN` is a third credential, read-only and single-purpose: it opens
@@ -110,7 +110,24 @@ Use `docker compose up -d` (not `restart`) after editing `.env` so the container
   logins as `[auth] failed login from <ip>`. View with `docker compose logs pcl-console | grep -E '\[(audit|auth)\]'`.
 - **Reverse proxy:** behind a proxy every client shares the proxy's address, so one bad actor would lock everyone out.
   Set `PCL_TRUST_PROXY=1` there so the rightmost `X-Forwarded-For` entry (the one your proxy appends) is used instead.
-  Leave it unset when clients connect directly, or anyone can forge the header.
+  Leave it unset when clients connect directly, or anyone can forge the header. `PCL_TRUSTED_PROXIES` must list the proxy's
+  address (compose: `pcl-proxy`; tailscale serve on a Docker bridge: the exact bridge gateway, e.g. `172.19.0.1`).
+
+## Sign-in
+
+- **Login page:** `https://<console>/login`. It works only over HTTPS through a trusted proxy (`PCL_TRUST_PROXY=1` plus
+  `PCL_TRUSTED_PROXIES`); over `http://<lan-ip>:3020` it says HTTPS is needed. The start-up log warns when this is not set up.
+- **Single sign-on:** one provider per deployment (Google Workspace: [OIDC_GOOGLE_SETUP.md](OIDC_GOOGLE_SETUP.md); Okta:
+  [OIDC_OKTA_SETUP.md](OIDC_OKTA_SETUP.md)). Role rules decide who gets in; anyone unmapped is refused.
+- **Who is signed in:** `GET /api/sessions` (admin). **End one SSO person's sessions now:** `POST /api/sessions/<provider:sub>/revoke`,
+  then remove them at the provider. Local accounts: delete them or change their role or password (ends their sessions at once).
+- **SSO only:** `PCL_DISABLE_PASSWORD_LOGIN=1` after SSO is proven (password login and Basic off; Companion unaffected).
+- **Locked out (IdP down):** set `PCL_PASSWORD_LOGIN_UNTIL=<time within 24 h, e.g. 2026-05-01T18:00:00Z>` and recreate the console;
+  local admins can then sign in with their password on the HTTPS login page until that time. Lost that password too: add
+  `PCL_RESET_ADMIN=1` with a new `PCL_CONSOLE_PASSWORD` for one restart. Full runbook: [AUTH_ROLLOUT.md](AUTH_ROLLOUT.md) section 6.
+- **Provider logout (Okta):** `PCL_OIDC_END_SESSION=1` also ends the Okta session on Sign out.
+- **Audit:** `login.success`, `login.failure`, `login.lockout` (with `via` `session`, `basic` or `oidc` and a reason), `logout`,
+  `sessions.revoke`. Break-glass logins carry `detail.breakGlass: true`.
 
 ## Editing a pipeline that is on air
 

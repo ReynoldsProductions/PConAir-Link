@@ -99,6 +99,37 @@ Each finished recording has a **Download** link (HTTP, resumable). Admins can al
 - **OBS / vMix connection string** per input: one-line `srt://host:port?mode=caller&passphrase=...&pbkeylen=16&latency=...` with a Copy button (passphrase masked until revealed).
 - **Roles and security**: admin / operator / API-key roles, HTTPS reverse-proxy support, secrets encrypted at rest, audit log. See [docs/SECURITY.md](docs/SECURITY.md).
 
+## Sign-in settings
+
+All sign-in related environment variables of `pcl-console` (names as the console reads them; in `deploy/.env` they carry a
+`PCL_` prefix where noted in `deploy/docker-compose.yml`, e.g. `PCL_OIDC_ISSUER`). Details: [docs/SECURITY.md](docs/SECURITY.md),
+rollout and recovery: [docs/AUTH_ROLLOUT.md](docs/AUTH_ROLLOUT.md).
+
+| Variable | Default | Stage | Meaning |
+|---|---|---|---|
+| `CONSOLE_USER` / `CONSOLE_PASSWORD` | `engineer` / required | - | Seeds the first admin (12+ characters) |
+| `RESET_ADMIN` | off | - | `1` for one restart: re-apply `CONSOLE_PASSWORD` to `CONSOLE_USER` as admin |
+| `API_KEY` | off | - | Bearer key for Companion (24+ characters) |
+| `SYNC_TOKEN`, `SYNC_ALLOWED_IPS` | off | - | Relay sync token (only `GET /api/relay/inputs`) and its address allowlist |
+| `TRUST_PROXY` | off | - | `1`: believe `X-Forwarded-For`/`-Proto` from `PCL_TRUSTED_PROXIES` |
+| `PCL_TRUSTED_PROXIES` | compose: `pcl-proxy` | - | Comma list of IPs, CIDRs or host names of the HTTPS proxy |
+| `SESSION_IDLE_MINUTES` | 120 | 1 | Session idle timeout |
+| `SESSION_ABSOLUTE_HOURS` | 12 | 1 | Session absolute lifetime |
+| `SESSIONS_FILE` | off (in memory) | 1 | e.g. `/data/sessions.json`: keep sessions across restarts (mode 0600, hashed ids) |
+| `PCL_ALLOW_INSECURE_LOGIN` | off | 1 | Development only: allow cookie login over plain HTTP |
+| `SESSION_SSO_ABSOLUTE_HOURS` | 8 | 2 | Absolute lifetime of SSO sessions (capped by `SESSION_ABSOLUTE_HOURS`) |
+| `OIDC_ROLE_RULES` | none | 2 | JSON list of rules (`email`, `domain` or `group`, plus `role`); first match wins; unmapped is denied |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_REDIRECT_URI` | off | 3 | Turn SSO on (all four required together) |
+| `OIDC_HOSTED_DOMAIN` | none | 3 | Google only, required: allowed Workspace domains |
+| `OIDC_SCOPES` | `openid email profile` (Okta: `+ groups`) | 3 | Requested scopes |
+| `OIDC_PROVIDER_NAME` | from type | 3 | Identity namespace and button label |
+| `OIDC_PROVIDER_TYPE` | inferred | 4 | `google`, `okta` or `generic` |
+| `OIDC_GROUPS_CLAIM` | `groups` | 4 | Okta/generic: top-level claim holding group names |
+| `OIDC_END_SESSION` | off | 5 | `1`: Sign out also ends the provider session (Okta; Google has no endpoint) |
+| `OIDC_POST_LOGOUT_REDIRECT_URI` | `<redirect origin>/login` | 5 | Where the provider returns after logout; same origin as `OIDC_REDIRECT_URI` |
+| `PCL_DISABLE_PASSWORD_LOGIN` | off | 5 | `1`: SSO only (no password login, no Basic); needs OIDC |
+| `PCL_PASSWORD_LOGIN_UNTIL` | off | 5 | Break-glass: ISO time (<= 24 h ahead) until which local admins may use passwords |
+
 ## Naming
 
 The product is **PConAir Link**; the short prefix is `pcl`. Images, containers, services and packages are named
@@ -119,5 +150,6 @@ Lab-tested on 2026-11-24 with a Sony FX2 (4K29.97 / 4K59.94 / 1080p59.94 H.264) 
 Recordings come out passed through untouched, with 0 decode errors. See [docs/FINDINGS.md](docs/FINDINGS.md) for what's
 verified and [docs/HANDOFF.md](docs/HANDOFF.md) for what isn't yet (long takes, disruption tests, NLE import, HTTPS).
 
-**Security:** this is built for a trusted LAN. The console uses plain HTTP with one shared login. Don't expose it
-or the SRT ports to the internet without adding TLS and proper auth.
+**Security:** this is built for a trusted LAN. The console listens on plain HTTP; put the HTTPS proxy (or `tailscale serve`) in
+front for the login page and single sign-on, and keep personal accounts per person. Don't expose it or the SRT ports to the
+internet. See [docs/SECURITY.md](docs/SECURITY.md).
