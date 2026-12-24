@@ -1,6 +1,6 @@
 # TLS reverse proxy for the console: the official nginx image plus openssl, used only to create a
 # self-signed certificate on first start when none is supplied (docs/SECURITY.md, "HTTPS").
-FROM nginx:1.31.10-alpine
+FROM nginx:1.31.11-alpine
 
 RUN apk add --no-cache openssl
 
