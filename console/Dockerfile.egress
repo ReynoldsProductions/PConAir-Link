@@ -7,7 +7,7 @@
 # YouTube. libsrt 1.5.4 is fine here: egress talks to OME and to destinations, never to the Sony FX2
 # (whose handshake needs libsrt >= 1.5.7, see pcl-relay).
 # Node 24 is copied from the official Debian image (both pinned by digest).
-FROM node@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS node
+FROM node@sha256:92161bd46fb90ae229ff170d73c37f231bb152f52d2264b72b8ac5d00c760f21 AS node
 FROM debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg ca-certificates \

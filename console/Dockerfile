@@ -1,6 +1,6 @@
 # pcl-console — no npm dependencies; Node built-ins only.
 # Base pinned by digest (node:24-alpine = v24.22.3 at build time 2026-11-24).
-FROM node@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
+FROM node@sha256:92161bd46fb90ae229ff170d73c37f231bb152f52d2264b72b8ac5d00c760f21
 WORKDIR /app
 # ffprobe/ffmpeg validate and thumbnail uploaded placeholder images (distro package, no GPU use).
 USER root
