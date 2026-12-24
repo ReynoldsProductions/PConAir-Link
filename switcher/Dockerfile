@@ -9,7 +9,7 @@
 # (libcuda, libnvcuvid, libnvidia-encode, nvidia-smi) at run time.
 # Node 24 is copied from the official Debian image (both pinned by digest), as in Dockerfile.egress.
 FROM node@sha256:dbb2466ce9312874d6fb2e7424c0b85a11ba3da17d1c322d0760c78c47d031ff AS node
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
 ENV DEBIAN_FRONTEND=noninteractive
 # libnvrtc12 (Debian non-free, CUDA 12.4 = driver 550) is required at run time: without NVRTC the nvcodec
