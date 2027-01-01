@@ -1,0 +1,10 @@
+# NOT installed by default - a human installs this after review (see docs/dependabot-automation.md).
+[Unit]
+Description=Dependabot fixer watcher (dep-watch)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/dev/SRT_Recorder
+ExecStart=%h/dev/SRT_Recorder/scripts/dep-watch.sh
+TimeoutStartSec=2h
+Environment=PATH=%h/.local/bin:%h/.opencode/bin:/usr/local/bin:/usr/bin:/bin

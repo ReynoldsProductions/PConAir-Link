@@ -1,0 +1,70 @@
+name: Dependabot auto-merge
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  automerge:
+    # Only react to PRs opened or pushed by Dependabot itself.
+    if: github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    env:
+      PR_URL: ${{ github.event.pull_request.html_url }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Fetch Dependabot metadata
+        id: metadata
+        uses: dependabot/fetch-metadata@21025c705c08248db411dc16f3619e6b5f9ea21a # v2
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Auto-merge safe updates or label for review
+        # Dependabot-controlled values (update-type, dependency-names) and the
+        # PR's diff are untrusted: they reach the shell only via env vars and
+        # are matched against fixed patterns, never interpolated into code.
+        shell: bash
+        env:
+          UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
+          ECOSYSTEM: ${{ steps.metadata.outputs.package-ecosystem }}
+        run: |
+          safe=true
+
+          # Patch and minor bumps are eligible. Docker digest-only bumps carry
+          # no semver type, so accept an empty type for the docker ecosystems
+          # only (CI still has to build the image before the merge happens).
+          case "$UPDATE_TYPE" in
+            version-update:semver-patch|version-update:semver-minor)
+              ;;
+            "")
+              case "$ECOSYSTEM" in
+                docker|docker-compose) ;;
+                *) safe=false ;;
+              esac
+              ;;
+            *)
+              safe=false
+              ;;
+          esac
+
+          # Never auto-merge anything that touches deploy/ (production
+          # compose, proxy and DMZ config): those get a human.
+          if [ "$safe" = true ]; then
+            if gh pr diff --name-only "$PR_URL" | grep -Eq '^deploy/'; then
+              safe=false
+            fi
+          fi
+
+          if [ "$safe" = true ]; then
+            gh pr merge --auto --squash "$PR_URL"
+          else
+            # Label for a human; create the label if the repo lacks it.
+            gh label create needs-human \
+              --description "Dependabot PR that needs human review (major, unknown update type, or deploy/ change)" \
+              --color f9d0f4 || true
+            gh pr edit "$PR_URL" --add-label needs-human
+          fi
