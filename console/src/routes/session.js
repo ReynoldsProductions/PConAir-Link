@@ -10,6 +10,7 @@ import { HttpError } from '../recording.js';
 import { assertCsrf } from '../csrf.js';
 import { parseCookies, serializeCookie } from '../cookies.js';
 import { createPasswordPolicy } from '../password-policy.js';
+import { createSampler } from '../throttle.js';
 import { LOCAL_PROVIDER } from '../identity.js';
 
 export const cookieName = (secure) => (secure ? '__Host-pcl_session' : 'pcl_session');
@@ -18,6 +19,7 @@ export const sessionIdFrom = (req, secure) => parseCookies(req.headers.cookie)[c
 export const PASSWORD_OFF_MESSAGE = 'password sign-in is turned off on this console: use single sign-on';
 
 export function createSessionRoutes({ sessions, users, throttle, userThrottle, audit, allowInsecure = false, policy = createPasswordPolicy(), endSession = null, log = console }) {
+  const offSampler = createSampler({ everyMs: 60_000 });
   const secureCookie = (secure, value, maxAge) => serializeCookie(cookieName(secure), value, { maxAge, secure });
   const loginAllowed = (secure) => secure || allowInsecure;
 
@@ -34,12 +36,14 @@ export function createSessionRoutes({ sessions, users, throttle, userThrottle, a
     throw new HttpError(401, 'invalid user name or password');
   }
 
-  // Password login off and no break-glass window: refuse before reading the password. Counts against the address
-  // limit (so the audit log cannot be flooded) but not against any account name.
+  // Password login off and no break-glass window: refuse before reading the password. No password was guessed, so this
+  // must not count towards the address lockout (which also refuses the Companion key): audit at most once a minute per
+  // address instead, the same rule as a stale Basic client. An address already locked by real failures is refused earlier.
   async function refuseOff({ body, ip }) {
-    const locked = throttle.fail(ip);
-    const actor = typeof body.username === 'string' ? body.username.slice(0, 64) : '';
-    await record({ actor: actor || '(none)', ip, action: locked ? 'login.lockout' : 'login.failure', outcome: 'denied', status: 403, detail: { reason: 'password_login_disabled' } });
+    if (offSampler.take(ip)) {
+      const actor = typeof body.username === 'string' ? body.username.slice(0, 64) : '';
+      await record({ actor: actor || '(none)', ip, action: 'login.failure', outcome: 'denied', status: 403, detail: { reason: 'password_login_disabled', sampled: true } });
+    }
     throw new HttpError(403, PASSWORD_OFF_MESSAGE);
   }
 

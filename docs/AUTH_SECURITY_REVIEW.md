@@ -26,7 +26,7 @@ The MEDIUM findings below are fixed in this PR except two that are accepted with
 | Authorization | OK | Default-deny route table (`access.js`), every route sampled by `access.test.js` for anonymous, operator, admin, API key and session callers. New `GET /api/sessions` is admin only. API key can never reach an admin route. Sync token limited to `GET /api/relay/inputs`. |
 | OIDC protocol | OK | openid-client: code + PKCE S256, state, nonce, iss, aud, exp, iat, signature against discovered JWKS, RS256/ES256 only (none and HS256 refused, tested), exact discovered issuer, configured redirect URI never the Host header, 10 s provider timeout. |
 | Claims and role mapping | OK | `sub` as subject; Google requires verified email and allowed `hd`; Okta/generic drop unverified email, ignore hd; groups list of strings or denied; unmapped denied, no default role; first-match precedence tested. |
-| Rate limiting | OK | Per address and per account name for password/Basic; separate OIDC start and callback limiters; per-caller limit on every mutating API call; password-off refusals count per address. |
+| Rate limiting | OK | Per address and per account name for password/Basic; separate OIDC start and callback limiters; per-caller limit on every mutating API call; password-off refusals (POST /login and Basic) count towards no lockout and are audited at most once a minute per address. |
 | Error messages | OK | Generic login failure; OIDC pages show fixed text; protocol errors keep only library code/message (no tokens or bodies); 5xx bodies say "see console logs". |
 | Audit coverage | OK | `login.success/failure/lockout` for password, Basic and OIDC (with reasons), `logout` (with `endSession`), break-glass logins (`detail.breakGlass`), password-off refusals (`password_login_disabled`), `access.denied`, `sessions.revoke`, all mutating routes with before/after. Tokens never audited (tested). |
 | Internal listeners | OK | Switcher :8092, egress :8091 and relay :8090 not published (`compose-ports.test.js` for `deploy/` and `deploy/dmz/`). |
@@ -87,6 +87,14 @@ end-session and `SESSIONS_FILE` are both on; nested group claims unsupported.
   sync token no longer *clears* the address lockout counter (Companion polling could otherwise reset a password guesser on the
   same address). A locked address still waits for every credential, keys included, so tokens cannot be guessed during a lockout
   (the relay lockout requirement). Tests: `password-off.test.js`, `sync.test.js`.
+- **M9 (Stage 5, fixed): stray `POST /login` locked out Companion in SSO-only mode.** The refusal counted against the address
+  lockout like a wrong password, so 9 requests (an old cached login page, a script) put the address in lockout and a valid Bearer
+  request from it got 429. Same rule as Basic now: no lockout count, audited at most once a minute per address (`sampled: true`).
+  An address already locked by real failed guesses is still refused first. Tests: `password-off.test.js`.
+- **L (accepted): break-glass state is observable without signing in.** `/api/auth/providers` reports `password: true` while a
+  break-glass window is open, and `POST /login` answers 403 (password login off) versus 401/429 (open) either way. Hiding it on one
+  endpoint would not hide it, and lying to the operator on the other would break the login page, so both are left as is. Impact:
+  someone who can already reach the console learns that the operator opened a time-boxed admin-only window.
 - **M8 (docs, fixed): rollout runbook.** Merge order corrected (#98 then #99; #96/#97 reach `main` only through #98), with git
   commands to check what is on `main`. Env names checked against `config.js` and both compose files (`RESET_ADMIN`, not
   `PCL_RESET_ADMIN`, inside the container; the live compose lists `environment:` lines directly). Live steps use

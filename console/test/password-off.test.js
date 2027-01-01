@@ -20,7 +20,7 @@ const login = (t, username, password) => fetch(`${t.base}/login`, { method: 'POS
 const cookieOf = (res) => res.headers.get('set-cookie')?.split(';')[0];
 const me = (t, headers) => fetch(`${t.base}/api/me`, { headers: { ...HTTPS, ...headers } });
 
-test('password login off: POST /login is refused before any password check, audited, throttled per address', async () => {
+test('password login off: POST /login is refused before any password check and audited', async () => {
   const t = await h.app({ extra: { passwordLogin: OFF } });
   try {
     const res = await login(t, 'engineer', PASS);
@@ -30,9 +30,26 @@ test('password login off: POST /login is refused before any password check, audi
     const entry = (await h.auditEntries(t)).find((e) => e.action === 'login.failure');
     assert.equal(entry.detail.reason, 'password_login_disabled');
     assert.equal(entry.actor, 'engineer');
+  } finally { await t.close(); }
+});
+
+test('password login off: stray POST /login never locks the address, so Companion keeps working; audit is sampled', async () => {
+  const t = await h.app({ extra: { passwordLogin: OFF } });
+  try {
     let last;
-    for (let i = 0; i < 10; i += 1) last = await login(t, 'x', 'y');
-    assert.equal(last.status, 429);
+    for (let i = 0; i < 30; i += 1) last = await login(t, 'x', 'y');
+    assert.equal(last.status, 403);
+    assert.equal((await me(t, { Authorization: `Bearer ${API_KEY}` })).status, 200);
+    const refused = (await h.auditEntries(t)).filter((e) => e.detail?.reason === 'password_login_disabled');
+    assert.equal(refused.length, 1);
+  } finally { await t.close(); }
+});
+
+test('password login off: an address already locked by real failures is still refused', async () => {
+  const t = await h.app({ extra: { passwordLogin: OFF } });
+  try {
+    for (let i = 0; i < 12; i += 1) await fetch(`${t.base}/api/me`, { headers: { ...HTTPS, Authorization: 'Bearer wrong-key-wrong-key-wrong-key-12345' } });
+    assert.equal((await login(t, 'x', 'y')).status, 429);
   } finally { await t.close(); }
 });
 
