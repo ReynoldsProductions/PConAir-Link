@@ -1,0 +1,13 @@
+# Dependabot fixer watcher for ReynoldsProductions/PConAir-Link.
+# Runs in a dedicated clone (~/agents/PConAir-Link), NOT the ~/dev working copy.
+[Unit]
+Description=Dependabot fixer watcher (PConAir-Link)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/agents/PConAir-Link
+# Keep the bot's scripts and agent prompt current before each run.
+ExecStartPre=/usr/bin/git pull --ff-only
+ExecStart=%h/agents/PConAir-Link/scripts/dep-watch.sh
+TimeoutStartSec=2h
+Environment=PATH=%h/.local/bin:%h/.opencode/bin:/usr/local/bin:/usr/bin:/bin

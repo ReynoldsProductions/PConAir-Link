@@ -16,7 +16,7 @@ PRs auto-merge, failing ones are triaged and handed to a local fixer agent
 3. **`dependabot-triage`** fires when any of the workflows CI, Switcher, E2E,
    Encoder image, Egress image or HTTPS proxy image fails on a `dependabot/*`
    branch: one comment with failed jobs + last 40 log lines, then `needs-fix`.
-4. **`scripts/dep-watch.sh`** (user timer, every 30 min, `flock`-guarded)
+4. **`scripts/dep-watch.sh`** (user timer, daily at 06:00, `flock`-guarded)
    takes the oldest PR labelled `needs-fix` without `needs-human` /
    `fix-attempted`, labels it `fix-attempted`, and runs `scripts/dep-fix.sh`.
 5. **`dep-fix.sh`** checks out the PR and runs the `dep-fixer` agent
@@ -52,14 +52,18 @@ PRs auto-merge, failing ones are triaged and handed to a local fixer agent
 - [ ] `gh` auth on SkullAi has `repo` scope.
 - [ ] Dry run: `scripts/dep-watch.sh` from the repo root (expect
       `dep-watch: no open PRs need fixing`).
-- [ ] Install the timer: copy `scripts/systemd/dep-watch.{service,timer}` to
+- [ ] Use a dedicated clone, not your working copy (`dep-fix.sh` checks out PR
+      branches and refuses on a dirty tree): `git clone
+      https://github.com/ReynoldsProductions/PConAir-Link.git ~/agents/PConAir-Link`.
+- [ ] Install the timer: copy `scripts/systemd/dep-watch-pcl.{service,timer}` to
       `~/.config/systemd/user/`, `systemctl --user daemon-reload`,
-      `systemctl --user enable --now dep-watch.timer`. The service assumes the
-      checkout at `~/dev/SRT_Recorder` and that it is on a clean `main`.
+      `systemctl --user enable --now dep-watch-pcl.timer`. The service runs in
+      `~/agents/PConAir-Link` and does `git pull --ff-only` before each run.
+      It shares a lock file with PConAir's watcher, so the two never run at once.
 
 ## How to disable
 
-`systemctl --user disable --now dep-watch.timer`; disable the two workflows in
+`systemctl --user disable --now dep-watch-pcl.timer`; disable the two workflows in
 the Actions tab (or delete them); turn off `allow_auto_merge`.
 
 ## Known limits
