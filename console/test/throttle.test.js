@@ -49,3 +49,18 @@ test('memory is bounded: stale entries are pruned and new keys refused when full
   t.fail('c'); // old entries pruned to make room
   assert.equal(t.size(), 1);
 });
+
+test('createSampler: once per key per interval, bounded', async () => {
+  const { createSampler } = await import('../src/throttle.js');
+  let now = 0;
+  const s = createSampler({ everyMs: 100, maxKeys: 2, clock: () => now });
+  assert.equal(s.take('a'), true);
+  assert.equal(s.take('a'), false);
+  assert.equal(s.take('b'), true);
+  assert.equal(s.take('c'), false); // full of fresh keys
+  now = 150;
+  assert.equal(s.take('c'), true); // stale keys pruned
+  assert.equal(s.take('a'), true);
+  assert.equal(s.size(), 2);
+  assert.equal(createSampler().take('x'), true);
+});

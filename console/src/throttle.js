@@ -40,3 +40,21 @@ export function createThrottle({ maxFails = 8, windowMs = 10 * 60_000, lockMs = 
 
   return Object.freeze({ retryAfter, fail, succeed, size: () => entries.size });
 }
+
+// At most one `true` per key every `everyMs` (log/audit sampling). Bounded: when `maxKeys` is reached, stale keys are
+// dropped, and if all are fresh the new key is not sampled (returns false) rather than growing without bound.
+export function createSampler({ everyMs = 60_000, maxKeys = 1000, clock = () => Date.now() } = {}) {
+  let last = new Map();
+  function take(key) {
+    const now = clock();
+    const prev = last.get(key);
+    if (prev !== undefined && now - prev < everyMs) return false;
+    if (prev === undefined && last.size >= maxKeys) {
+      last = new Map([...last].filter(([, t]) => now - t < everyMs));
+      if (last.size >= maxKeys) return false;
+    }
+    last = new Map(last).set(key, now);
+    return true;
+  }
+  return Object.freeze({ take, size: () => last.size });
+}

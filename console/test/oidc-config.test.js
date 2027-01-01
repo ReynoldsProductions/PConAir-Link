@@ -61,16 +61,38 @@ test('OIDC on with no role rules fails (nobody could sign in)', () => {
 
 test('dev flag allows an http redirect URI; generic issuers derive a name and keep optional hd', () => {
   assert.equal(parse({ ...GOOGLE, OIDC_REDIRECT_URI: 'http://localhost:3020/auth/oidc/callback' }, { allowInsecure: true }).redirectUri, 'http://localhost:3020/auth/oidc/callback');
-  const okta = parse({ ...GOOGLE, OIDC_ISSUER: 'https://dev-1.okta.com/oauth2/default', OIDC_HOSTED_DOMAIN: '' });
+  const groupRules = { roleRules: parseRoleRules([{ group: 'PCL-Operators', role: 'operator' }]) };
+  const okta = parse({ ...GOOGLE, OIDC_ISSUER: 'https://dev-1.okta.com/oauth2/default', OIDC_HOSTED_DOMAIN: '' }, groupRules);
   assert.equal(okta.providerName, 'okta');
   assert.equal(okta.label, 'Okta');
   assert.equal(okta.google, false);
   assert.equal(okta.requireVerifiedEmail, false);
   assert.deepEqual(okta.hostedDomains, []);
-  const other = parse({ ...GOOGLE, OIDC_ISSUER: 'https://sso.corp.test', OIDC_HOSTED_DOMAIN: undefined, OIDC_PROVIDER_NAME: 'corp-sso', OIDC_SCOPES: 'openid email' });
+  const other = parse({ ...GOOGLE, OIDC_ISSUER: 'https://sso.corp.test', OIDC_HOSTED_DOMAIN: undefined, OIDC_PROVIDER_NAME: 'corp-sso', OIDC_SCOPES: 'openid email' }, groupRules);
   assert.equal(other.providerName, 'corp-sso');
   assert.equal(other.label, 'corp-sso');
-  assert.equal(parse({ ...GOOGLE, OIDC_ISSUER: 'https://sso.corp.test', OIDC_HOSTED_DOMAIN: undefined }).providerName, 'oidc');
+  assert.equal(parse({ ...GOOGLE, OIDC_ISSUER: 'https://sso.corp.test', OIDC_HOSTED_DOMAIN: undefined }, groupRules).providerName, 'oidc');
+});
+
+test('stage 5: Google issuer and type google go together; domain rules only for Google', () => {
+  fails({ ...GOOGLE, OIDC_PROVIDER_TYPE: 'okta', OIDC_HOSTED_DOMAIN: '' }, /OIDC_PROVIDER_TYPE=google goes with/);
+  fails({ ...GOOGLE, OIDC_ISSUER: 'https://sso.corp.test', OIDC_PROVIDER_TYPE: 'google' }, /OIDC_PROVIDER_TYPE=google goes with/);
+  fails({ ...GOOGLE, OIDC_ISSUER: 'https://dev-1.okta.com/oauth2/default', OIDC_HOSTED_DOMAIN: '' }, /domain rules match the Google hd claim only/);
+  assert.equal(parse({ ...GOOGLE, OIDC_PROVIDER_TYPE: 'google' }).providerType, 'google');
+});
+
+test('stage 5: end-session logout is off by default; its redirect is fixed to the console origin', () => {
+  const off = parse(GOOGLE);
+  assert.equal(off.endSession, false);
+  assert.equal(off.postLogoutRedirectUri, null);
+  fails({ ...GOOGLE, OIDC_POST_LOGOUT_REDIRECT_URI: 'https://console.example.com/login' }, /needs OIDC_END_SESSION=1/);
+  const on = parse({ ...GOOGLE, OIDC_END_SESSION: '1' });
+  assert.equal(on.endSession, true);
+  assert.equal(on.postLogoutRedirectUri, 'https://console.example.com/login');
+  assert.equal(parse({ ...GOOGLE, OIDC_END_SESSION: 'true', OIDC_POST_LOGOUT_REDIRECT_URI: 'https://console.example.com/bye?x=1' }).postLogoutRedirectUri, 'https://console.example.com/bye?x=1');
+  for (const bad of ['https://evil.example/login', 'http://console.example.com/login', 'https://console.example.com:8443/login', 'https://console.example.com/login#x', 'https://u:p@console.example.com/login', '/login']) {
+    fails({ ...GOOGLE, OIDC_END_SESSION: '1', OIDC_POST_LOGOUT_REDIRECT_URI: bad }, /OIDC_POST_LOGOUT_REDIRECT_URI/);
+  }
 });
 
 test('loadConfig wires OIDC and turns its errors into ConfigError', () => {

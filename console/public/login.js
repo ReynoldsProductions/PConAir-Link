@@ -9,10 +9,16 @@ function show(message) {
 }
 
 // Single sign-on button: shown only when the console has an OIDC provider configured (GET /auth/providers).
+// The password form is hidden when password sign-in is turned off (PCL_DISABLE_PASSWORD_LOGIN, outside break-glass).
 async function showProviders() {
   try {
     const res = await fetch('/auth/providers', { headers: { Accept: 'application/json' } });
-    const oidc = res.ok ? (await res.json()).data?.oidc : null;
+    const data = res.ok ? (await res.json()).data : null;
+    const oidc = data?.oidc;
+    if (data?.password === false) {
+      form.hidden = true;
+      document.getElementById('sso-or').hidden = true;
+    }
     if (!oidc) return;
     const link = document.getElementById('sso-link');
     link.textContent = `Sign in with ${oidc.label}`;

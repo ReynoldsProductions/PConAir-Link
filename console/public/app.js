@@ -416,8 +416,13 @@ async function loadIdentity() {
       const out = $('#logout');
       out.hidden = false;
       out.addEventListener('click', async () => {
-        try { await api('/logout', { method: 'POST' }); } catch { /* already signed out */ }
-        location.replace('/login');
+        let next = '/login';
+        try {
+          // SSO with provider logout on: the server returns the provider's end-session URL (built from its own config).
+          const out = await api('/logout', { method: 'POST' });
+          if (typeof out?.endSessionUrl === 'string' && /^https?:\/\//.test(out.endSessionUrl)) next = out.endSessionUrl;
+        } catch { /* already signed out */ }
+        location.replace(next);
       });
     }
   } catch {

@@ -56,9 +56,9 @@ export function createOidcRoutes({ cfg, client, transactions, sessions, limiter,
   }
 
   async function verifiedIdentity(url, tx) {
-    const claims = await client.finish(url.search, tx);
+    const { claims, idToken } = await client.finish(url.search, tx);
     try {
-      return { identity: identityFromClaims(claims, policy) };
+      return { identity: identityFromClaims(claims, policy), idToken };
     } catch (err) {
       if (!(err instanceof OidcDeniedError)) throw err;
       const sub = typeof claims.sub === 'string' && claims.sub ? claims.sub.slice(0, 256) : null;
@@ -82,14 +82,14 @@ export function createOidcRoutes({ cfg, client, transactions, sessions, limiter,
       throw err;
     }
     if (result.denial) return denied({ ip, actor: result.actor, reason: result.denial.reason, message: result.denial.message, clearTx });
-    return establish({ req, ip, secure, tx, identity: result.identity, clearTx });
+    return establish({ req, ip, secure, tx, identity: result.identity, idToken: result.idToken, clearTx });
   }
 
-  async function establish({ req, ip, secure, tx, identity, clearTx }) {
+  async function establish({ req, ip, secure, tx, identity, idToken, clearTx }) {
     const actor = namespacedUser(identity);
     let id;
     try {
-      id = await sessions.createForIdentity(identity);
+      id = await sessions.createForIdentity(identity, { idToken });
     } catch (err) {
       if (!(err instanceof SessionDeniedError)) throw err;
       return denied({ ip, actor, reason: 'unmapped', message: 'Your account is not allowed to use this console. Ask an administrator for access.', clearTx });
