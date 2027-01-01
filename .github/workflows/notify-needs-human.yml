@@ -1,0 +1,55 @@
+name: Notify needs-human
+
+# WHY: PRs opened by our local agent are authored by the repo owner's own
+# token, and GitHub never notifies you about your own actions. A comment
+# from the github-actions bot that @mentions the owner is what actually
+# produces the notification. So when a PR gets the needs-human (or
+# security) label, this workflow posts one @mention comment — and only
+# one: the marker line below makes the check idempotent.
+on:
+  pull_request:
+    types: [labeled]
+
+# Only needs to write PR comments; nothing else.
+permissions:
+  pull-requests: write
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    if: github.event.label.name == 'needs-human' || github.event.label.name == 'security'
+    steps:
+      - name: Mention the owner in the PR (once)
+        # Values are passed only through env; the run block never
+        # interpolates workflow expressions. PR title/body are never
+        # read: the label name is the only untrusted input and it is
+        # written verbatim into a body file, never into the shell.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          LABEL: ${{ github.event.label.name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # 1. Dedupe: count our existing comments by marker.
+          MARKER='<!-- pcl-notify -->'
+          COUNT=$(gh pr view "$PR_NUMBER" --json comments --jq "[.comments[].body | select(contains(\"$MARKER\"))] | length")
+
+          # 2. Already notified on this PR; nothing to do.
+          if [ "$COUNT" -gt 0 ]; then
+            echo "notify-needs-human: PR #$PR_NUMBER already has a notification comment; skipping."
+            exit 0
+          fi
+
+          # 3. Post exactly one @mention comment. The label name is
+          # untrusted input written verbatim into the body file, never
+          # evaluated as shell or YAML.
+          BODY=$(mktemp)
+          printf '%s\n%s\n' \
+            "$MARKER" \
+            "@ReynoldsProductions this PR is ready for your review (label: $LABEL)." > "$BODY"
+          gh pr comment "$PR_NUMBER" --body-file "$BODY"
+          rm -f "$BODY"
+          echo "notify-needs-human: posted review-request comment on PR #$PR_NUMBER."

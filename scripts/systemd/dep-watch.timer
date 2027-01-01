@@ -1,0 +1,12 @@
+# NOT installed by default - a human installs this after review (see docs/dependabot-automation.md).
+[Unit]
+Description=Run the dependabot fixer watcher every 30 minutes
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=30min
+Persistent=false
+Unit=dep-watch.service
+
+[Install]
+WantedBy=timers.target

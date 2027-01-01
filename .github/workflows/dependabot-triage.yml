@@ -1,0 +1,86 @@
+name: Dependabot triage
+
+on:
+  workflow_run:
+    workflows:
+      - CI
+      - Switcher
+      - E2E
+      - Encoder image
+      - Egress image
+      - HTTPS proxy image
+    types: [completed]
+
+# Triage only reads the failed CI run and writes to the PR (comment + label).
+# `gh label create` uses the issues scope, so ask for it explicitly.
+permissions:
+  pull-requests: write
+  issues: write
+  actions: read
+
+jobs:
+  triage:
+    # Only react to a failed CI run on a dependabot branch.
+    if: github.event.workflow_run.conclusion == 'failure' &&
+        startsWith(github.event.workflow_run.head_branch, 'dependabot/')
+    runs-on: ubuntu-latest
+    # The branch name and run ID come from the workflow_run event and the CI
+    # log is dependabot-influenced: both are untrusted. They reach the shell
+    # only via env vars — never via ${{ }} interpolation inside the script.
+    env:
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Label failing dependabot PR and post triage comment
+        # Everything the script does is scoped to one PR and one CI run, and
+        # untrusted text (branch, job names, log lines) is only ever written
+        # to a file and passed to `gh` — never evaluated as shell or YAML.
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          PR=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number')
+          if [ -z "$PR" ] || [ "$PR" = "null" ]; then
+            echo "No open PR for branch '$BRANCH'; nothing to triage."
+            exit 0
+          fi
+
+          # Already triaged: skip so re-fails don't stack comments.
+          if gh pr view "$PR" --json labels --jq '.labels[].name' | grep -qx needs-fix; then
+            echo "PR #$PR already labelled needs-fix; skipping."
+            exit 0
+          fi
+
+          # Create the label if the repo lacks it (idempotent).
+          gh label create needs-fix \
+            --description "Dependabot PR failing CI; queued for the fixer" \
+            --color d93f0b || true
+
+          FAILED_JOBS=$(gh run view "$RUN_ID" --json jobs \
+            --jq '.jobs[] | select(.conclusion=="failure") | .name')
+
+          # Untrusted log output: captured verbatim, never parsed.
+          LOG_TAIL=$(gh run view "$RUN_ID" --log-failed | tail -40)
+
+          # Build the comment body in a file; `gh` reads it opaquely.
+          COMMENT_FILE=$(mktemp)
+          {
+            echo "### CI failure triage"
+            echo
+            echo "**Failed jobs:**"
+            echo
+            printf '%s\n' "$FAILED_JOBS"
+            echo
+            echo "Last 40 lines of the failing log:"
+            echo
+            echo '```'
+            printf '%s\n' "$LOG_TAIL"
+            echo '```'
+          } > "$COMMENT_FILE"
+          gh pr comment "$PR" --body-file "$COMMENT_FILE"
+          rm -f "$COMMENT_FILE"
+
+          # Label last, so a failure above leaves no misleading label behind.
+          gh pr edit "$PR" --add-label needs-fix
