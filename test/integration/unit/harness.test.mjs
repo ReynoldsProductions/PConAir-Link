@@ -6,7 +6,7 @@ import { mkdtempSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildStudioArgs } from '../lib/studio.mjs';
-import { SCENARIOS, selectScenarios, udpReceiverArgs } from '../lib/scenarios.mjs';
+import { SCENARIOS, selectScenarios, udpReceiverArgs, SRT_LISTENER_LATENCY_US } from '../lib/scenarios.mjs';
 import { portsFrom, projectName, waitFor } from '../lib/stack.mjs';
 import { createSink, resolveTarget } from '../sinks/http-put-sink.mjs';
 
@@ -36,6 +36,12 @@ test('scenarios cover every sink and select by name', () => {
   assert.deepEqual(selectScenarios(SCENARIOS, ['rtmp']).map((s) => s.name), ['rtmp']);
   assert.throws(() => selectScenarios(SCENARIOS, ['bogus']), /unknown scenario/);
   assert.ok(udpReceiverArgs(20).includes('20'));
+});
+
+test('srt-listener uses the raised SRT latency so CI jitter cannot drop packets', () => {
+  const srt = SCENARIOS.find((s) => s.name === 'srt-listener');
+  assert.match(srt.url, new RegExp(`latency=${SRT_LISTENER_LATENCY_US}(&|$)`));
+  assert.ok(SRT_LISTENER_LATENCY_US >= 1_000_000);
 });
 
 test('ports and project name validation', () => {

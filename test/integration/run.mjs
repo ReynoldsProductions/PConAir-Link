@@ -103,7 +103,7 @@ async function runScenario(s) {
   try { report = JSON.parse(check.stdout); } catch { report = { ok: false, failures: [`checker error: ${check.stderr.trim()}`] }; }
   writeFileSync(path.join(logDir, `${s.name}-continuity.json`), JSON.stringify(report, null, 2));
   const ok = check.code === 0 && report.ok;
-  say(`  ${ok ? 'PASS' : 'FAIL'} ${s.name}: ${report.video ? `${report.video.frames} frames, ${report.video.duration}s, ${report.video.fps} fps, A/V offset ${report.avOffset}s` : ''}${ok ? '' : ` ${report.failures.join('; ')}`}`);
+  say(`  ${ok ? 'PASS' : 'FAIL'} ${s.name}: ${report.video ? `${report.video.frames} frames, ${report.video.duration}s, ${report.video.fps} fps, A/V offset ${report.avOffset}s` : ''}${ok ? '' : ` ${report.failures.join('; ')}${report.decode?.samples?.length ? ` [${report.decode.samples.join(' | ')}]` : ''}`}`);
   return { name: s.name, ok, studioExit: result.studioExit, report };
 }
 
