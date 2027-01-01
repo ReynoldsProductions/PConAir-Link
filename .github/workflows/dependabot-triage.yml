@@ -62,7 +62,14 @@ jobs:
             --jq '.jobs[] | select(.conclusion=="failure") | .name')
 
           # Untrusted log output: captured verbatim, never parsed.
-          LOG_TAIL=$(gh run view "$RUN_ID" --log-failed | tail -40)
+          # Post-job cleanup steps print as "UNKNOWN STEP" and drown out the real
+          # error in the tail, so drop them; fall back to the raw tail if that
+          # leaves nothing.
+          FULL_LOG=$(gh run view "$RUN_ID" --log-failed)
+          LOG_TAIL=$(printf '%s\n' "$FULL_LOG" | grep -v 'UNKNOWN STEP' | tail -40 || true)
+          if [ -z "$LOG_TAIL" ]; then
+            LOG_TAIL=$(printf '%s\n' "$FULL_LOG" | tail -40)
+          fi
 
           # Build the comment body in a file; `gh` reads it opaquely.
           COMMENT_FILE=$(mktemp)
