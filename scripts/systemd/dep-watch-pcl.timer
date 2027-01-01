@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the PConAir-Link dependabot fixer watcher daily
+
+[Timer]
+OnCalendar=*-*-* 06:00:00
+Persistent=true
+Unit=dep-watch-pcl.service
+
+[Install]
+WantedBy=timers.target
