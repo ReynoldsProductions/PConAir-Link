@@ -12,6 +12,11 @@ export const SECRETS = Object.freeze({
 // Unicast: multicast does not traverse a docker bridge reliably (the receiver could not join the group).
 export const UDP_PORT = 5000;
 
+// SRT latency (microseconds, ffmpeg's unit) for the mediamtx listener scenario. 200 ms lost packets on a loaded CI runner
+// (a 0.27 s gap in the capture plus corrupt H.264 slices, 1 failure in several runs); 1 s leaves SRT room to retransmit.
+// The integrity assertions (no gaps, zero decode errors) are unchanged.
+export const SRT_LISTENER_LATENCY_US = 1_000_000;
+
 const omeStreamId = (stream) => encodeURIComponent(`srt://ovenmediaengine:9999/app/${stream}`);
 
 export const SCENARIOS = Object.freeze([
@@ -41,7 +46,7 @@ export const SCENARIOS = Object.freeze([
     name: 'srt-listener',
     kind: 'direct',
     format: 'mpegts',
-    url: `srt://mediamtx:8890?streamid=publish:srt1&passphrase=${SECRETS.srtSink}&pbkeylen=16&pkt_size=1316&latency=200000`,
+    url: `srt://mediamtx:8890?streamid=publish:srt1&passphrase=${SECRETS.srtSink}&pbkeylen=16&pkt_size=1316&latency=${SRT_LISTENER_LATENCY_US}`,
     captureGlob: '/out/mtx/srt1/*.ts',
   },
   { name: 'udp', kind: 'udp', format: 'mpegts', url: `udp://udp-recv:${UDP_PORT}?pkt_size=1316&bitrate=9000000`, capture: '/out/udp/udp1.ts' },
