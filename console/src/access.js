@@ -88,6 +88,9 @@ export const ROUTES = Object.freeze([
   { id: 'users.create', methods: POST, re: R('/api/users'), role: 'admin', action: 'user.create', snap: 'user', nameFromBody: true },
   { id: 'users.update', methods: ['PUT'], re: R(`/api/users/${N}`), role: 'admin', action: 'user.update', snap: 'user' },
   { id: 'users.delete', methods: ['DELETE'], re: R(`/api/users/${N}`), role: 'admin', action: 'user.delete', snap: 'user' },
+  // End every session of one SSO identity now (provider:subject), e.g. a leaver, instead of waiting for the SSO lifetime.
+  // It does not stop a new sign-in: remove the person at the provider or change the role rules for that.
+  { id: 'sessions.revoke', methods: POST, re: R(`/api/sessions/${N}/revoke`), role: 'admin', action: 'sessions.revoke' },
 
   // Any signed-in person: who am I, change my own password.
   { id: 'me', methods: GET, re: R('/api/me'), role: 'operator', key: true },
@@ -97,11 +100,18 @@ export const ROUTES = Object.freeze([
 // Routes reachable without credentials (outside /api, so the table above stays "everything needs a role"):
 // the login page and its two assets, and the two session endpoints. POST /login verifies a password itself
 // (throttled, audited); POST /logout and POST /login are CSRF-guarded like any session request (see csrf.js).
+// SSO (routes/oidc.js): GET /auth/providers says which sign-in buttons to show (no secrets); GET /auth/oidc/login starts
+// an OIDC login and GET /auth/oidc/callback finishes it (state, PKCE, nonce, signature checked; throttled, audited).
+// Both OIDC routes are 404 when OIDC is not configured. GET-only top-level navigations, so no CSRF header is possible;
+// the single-use transaction cookie plus state binds the callback to the browser that started the login.
 export const PUBLIC_ROUTES = Object.freeze([
   { id: 'login.page', methods: GET, re: R('/login') },
   { id: 'login.assets', methods: GET, re: R('/(login\\.js|style\\.css)') },
   { id: 'login', methods: POST, re: R('/login'), action: 'login' },
   { id: 'logout', methods: POST, re: R('/logout'), action: 'logout' },
+  { id: 'auth.providers', methods: GET, re: R('/auth/providers') },
+  { id: 'oidc.login', methods: GET, re: R('/auth/oidc/login'), action: 'login' },
+  { id: 'oidc.callback', methods: GET, re: R('/auth/oidc/callback'), action: 'login' },
 ]);
 
 export function matchPublic(method, pathname) {
@@ -123,17 +133,31 @@ export function matchRoute(method, pathname) {
 
 export const pathKnown = (pathname) => ROUTES.some((r) => r.re.test(pathname));
 
+// decodeURIComponent that never throws: null for malformed percent-encoding (e.g. "%E0%A4%A"). Handlers turn null into a
+// 400; the audit trail falls back to the raw segment so a malformed request is still recorded.
+export function safeDecode(segment) {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return null;
+  }
+}
+
+export const MALFORMED_URL = 'malformed percent-encoding in the URL';
+
+const auditSeg = (segment) => safeDecode(segment) ?? segment;
+
 // What to write to the audit log for a matched route: { action, target, detail? }. `body` is the parsed request body.
 export function describe(route, match, body = {}) {
-  const seg = match[1] ? decodeURIComponent(match[1]) : undefined;
+  const seg = match[1] ? auditSeg(match[1]) : undefined;
   const target = seg ?? (route.nameFromBody && typeof body.name === 'string' ? body.name : undefined);
   switch (route.id) {
     case 'pipeline.power': return { action: `pipeline.${match[2]}`, target, detail: body.confirm ? { confirm: true } : undefined };
-    case 'pipeline.output': return { action: `output.${match[3]}`, target, detail: { slot: decodeURIComponent(match[2]) } };
+    case 'pipeline.output': return { action: `output.${match[3]}`, target, detail: { slot: auditSeg(match[2]) } };
     case 'pipeline.record': return { action: `record.${match[2]}`, target, detail: { kind: 'pgm', ...(body.clip ? { clip: body.clip } : {}) } };
     case 'input.record': return { action: `record.${match[2]}`, target, detail: { kind: 'input', ...(body.clip ? { clip: body.clip } : {}) } };
     case 'pipeline.control': return { action: `switcher.${match[2]}`, target, detail: body };
-    case 'schedule.put': case 'schedule.delete': case 'schedule.run': return { action: route.action, target, detail: { cueId: decodeURIComponent(match[2]) } };
+    case 'schedule.put': case 'schedule.delete': case 'schedule.run': return { action: route.action, target, detail: { cueId: auditSeg(match[2]) } };
     default: return { action: route.action, target, detail: route.detail ? body : undefined };
   }
 }

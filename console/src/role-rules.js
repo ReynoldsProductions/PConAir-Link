@@ -1,5 +1,5 @@
 // Role mapping for SSO identities. A rule list, evaluated top to bottom; the FIRST matching rule wins.
-//   { "email": "alice@example.com", "role": "admin" }     exact email (case-insensitive)
+//   { "email": "alice@example.com", "role": "admin" }     exact email (case-insensitive; only when emailVerified is true)
 //   { "domain": "example.com", "role": "operator" }       hosted-domain (hd) claim, case-insensitive
 //   { "group": "PCL-Admins", "role": "admin" }            group name, exact (case-sensitive)
 // An identity no rule matches is DENIED (resolve returns null): there is no default role.
@@ -15,6 +15,7 @@ export class RoleRulesError extends Error {}
 
 const KEYS = ['email', 'domain', 'group'];
 const lc = (s) => s.trim().toLowerCase();
+const ASCII = /^[\u0020-\u007e]*$/;
 
 function parseRule(rule, i) {
   const at = `role rule ${i + 1}`;
@@ -26,14 +27,17 @@ function parseRule(rule, i) {
   const [type] = present;
   const value = rule[type];
   if (typeof value !== 'string' || !value.trim()) throw new RoleRulesError(`${at}: ${type} must be a non-empty string`);
+  if (type !== 'group' && !ASCII.test(value)) throw new RoleRulesError(`${at}: ${type} must be ASCII (internationalised names are not supported)`);
   if (!ROLES.includes(rule.role)) throw new RoleRulesError(`${at}: role must be one of ${ROLES.join(', ')}`);
   if (type === 'domain' && /[@\s*]/.test(value.trim())) throw new RoleRulesError(`${at}: domain must be a bare domain such as example.com (no @, spaces or wildcards)`);
   if (type === 'email' && !/^[^@\s]+@[^@\s]+$/.test(value.trim())) throw new RoleRulesError(`${at}: email must look like name@example.com`);
   return Object.freeze({ type, value: type === 'group' ? value.trim() : lc(value), role: rule.role });
 }
 
+// Comparison is ASCII-only: toLowerCase maps some non-ASCII characters (the Kelvin sign) onto ASCII letters.
 const matches = (rule, id) => {
-  if (rule.type === 'email') return Boolean(id.email) && lc(id.email) === rule.value;
+  if ((rule.type === 'email' && !ASCII.test(id.email ?? '')) || (rule.type === 'domain' && !ASCII.test(id.hd ?? ''))) return false;
+  if (rule.type === 'email') return id.emailVerified === true && Boolean(id.email) && lc(id.email) === rule.value;
   if (rule.type === 'domain') return Boolean(id.hd) && lc(id.hd) === rule.value;
   return Array.isArray(id.groups) && id.groups.includes(rule.value);
 };

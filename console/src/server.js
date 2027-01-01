@@ -51,6 +51,8 @@ try {
 }
 const sessions = createSessionStore({ users, idleMs: config.sessionIdleMs, absoluteMs: config.sessionAbsoluteMs, ssoAbsoluteMs: config.ssoSessionAbsoluteMs, roleRules: config.roleRules, file: config.sessionsFile, log: console });
 console.info(`[sessions] ${config.sessionsFile ? `${await sessions.load()} restored from ${config.sessionsFile}` : 'in memory (a restart signs everyone out)'}`);
+// Never log the client secret: only the issuer, client id, provider name and allowed domains.
+console.info(config.oidc ? `[auth] OIDC sign-in on: ${config.oidc.providerName} (${config.oidc.issuer}), client ${config.oidc.clientId}${config.oidc.hostedDomains.length ? `, domains ${config.oidc.hostedDomains.join(', ')}` : ''}` : '[auth] OIDC sign-in off (no OIDC_* settings)');
 if (config.allowInsecureLogin) console.error('[config] PCL_ALLOW_INSECURE_LOGIN is on: password login works over plain HTTP. Development only.');
 const audit = createAudit({ file: config.auditFile, maxBytes: config.auditMaxBytes, keep: config.auditKeep });
 

@@ -409,7 +409,8 @@ async function loadIdentity() {
     isAdmin = me.role === 'admin';
     document.body.dataset.role = me.role;
     const badge = $('#who');
-    badge.textContent = `${me.user} · ${me.role}`;
+    // SSO users are shown by email (their account id is the provider's opaque subject).
+    badge.textContent = `${me.email || me.user} · ${me.role}`;
     badge.hidden = false;
     if (me.kind === 'session') {
       const out = $('#logout');

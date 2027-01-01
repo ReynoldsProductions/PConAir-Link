@@ -9,6 +9,10 @@
 <body class="login-page">
   <main class="login-card">
     <h1>PConAir Link</h1>
+    <div id="sso" hidden>
+      <a id="sso-link" class="sso-button" href="/auth/oidc/login">Sign in with single sign-on</a>
+      <p class="sso-or muted">or sign in with a console account</p>
+    </div>
     <form id="login-form" autocomplete="on">
       <label for="username">User name</label>
       <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" required autofocus>

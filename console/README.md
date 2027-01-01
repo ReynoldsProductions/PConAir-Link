@@ -15,7 +15,7 @@ camera --AES SRT (caller)--> pcl-relay :<port per input> --copy--> OME app/<inpu
 browser / Companion --> pcl-console :3020 --REST--> OME API
 ```
 
-No npm dependencies (Node built-ins only). hls.js 1.5.20 is vendored in `public/vendor/`.
+One runtime npm dependency, `openid-client` (single sign-on, loaded only when OIDC is configured; run `npm ci` before `npm test`); everything else is Node built-ins. hls.js 1.5.20 is vendored in `public/vendor/`.
 
 ## Run tests
 

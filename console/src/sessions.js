@@ -17,7 +17,7 @@
 import { randomBytes, createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { writeFileAtomic } from './atomic-write.js';
-import { LOCAL_PROVIDER, normalizeIdentity, namespacedUser } from './identity.js';
+import { LOCAL_PROVIDER, MAX_GROUPS, normalizeIdentity, namespacedUser } from './identity.js';
 
 export class SessionDeniedError extends Error {}
 
@@ -86,7 +86,7 @@ export function createSessionStore({ users, clock = () => Date.now(), idleMs = 2
   // Stage 3's entry point: an SSO login that has already been authenticated by its provider. The role comes from the
   // rule set; an identity no rule maps is denied (SessionDeniedError), never given a default.
   async function createForIdentity(rawIdentity) {
-    const identity = normalizeIdentity(rawIdentity);
+    const identity = normalizeIdentity(rawIdentity, { onTruncate: (n) => log.error(`[sessions] identity has ${n} groups; keeping the first ${MAX_GROUPS}`) });
     const rules = currentRules();
     const role = rules?.resolve(identity) ?? null;
     if (!role) throw new SessionDeniedError('no role rule matches this identity');
@@ -101,7 +101,7 @@ export function createSessionStore({ users, clock = () => Date.now(), idleMs = 2
       return Boolean(current) && current.role === rec.role && stampOf(current) === rec.stamp;
     }
     const rules = currentRules();
-    return Boolean(rules) && Boolean(rec.identity) && rules.version === rec.stamp && rules.resolve(rec.identity) === rec.role;
+    return Boolean(rules) && Boolean(rec.identity) && rec.user === namespacedUser(rec.identity) && providerOf(rec) === rec.identity.provider && rules.version === rec.stamp && rules.resolve(rec.identity) === rec.role;
   }
 
   function drop(key) {
@@ -110,7 +110,7 @@ export function createSessionStore({ users, clock = () => Date.now(), idleMs = 2
     save();
   }
 
-  // Returns { kind: 'session', user, role } or null (unknown, expired, or the user changed or went away).
+  // Returns { kind: 'session', user, role, provider, email?, name? } or null (unknown, expired, or the user changed or went away).
   function resolve(id) {
     if (typeof id !== 'string' || !id) return null;
     const key = hashId(id);
@@ -123,7 +123,10 @@ export function createSessionStore({ users, clock = () => Date.now(), idleMs = 2
     }
     sessions = new Map(sessions).set(key, { ...rec, seen: now });
     if (file && now - saved >= persistEveryMs) save();
-    return { kind: 'session', user: rec.user, role: rec.role, provider: providerOf(rec) };
+    const provider = providerOf(rec);
+    // SSO principals also carry the display fields of their identity (for /api/me); local ones do not.
+    const display = provider === LOCAL_PROVIDER ? {} : { email: rec.identity?.email ?? '', name: rec.identity?.name ?? '' };
+    return { kind: 'session', user: rec.user, role: rec.role, provider, ...display };
   }
 
   const destroy = (id) => { if (typeof id === 'string' && id) drop(hashId(id)); };

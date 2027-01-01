@@ -39,7 +39,7 @@ export function fakeOme(ome) {
   };
 }
 
-export async function startTestApp({ clock, listRecordings = async () => [], relayStatus, throttle, log = quietLog, configExtra = {}, egressClient = { status: async () => ({ ok: true, pipelines: {}, error: null }) }, switcher, presets, media, uploadLimiter, schedule, control, userThrottle, thumbs, statics, trash, relayInfo, sessionsOpts } = {}) {
+export async function startTestApp({ clock, listRecordings = async () => [], relayStatus, throttle, log = quietLog, configExtra = {}, egressClient = { status: async () => ({ ok: true, pipelines: {}, error: null }) }, switcher, presets, media, uploadLimiter, schedule, control, userThrottle, thumbs, statics, trash, relayInfo, sessionsOpts, oidcOptions, oidcThrottle } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'pcl-app-'));
   const publicDir = join(dir, 'public');
   const recDir = join(dir, 'rec');
@@ -64,11 +64,13 @@ export async function startTestApp({ clock, listRecordings = async () => [], rel
   await users.load();
   await users.ensureAdmin({ name: 'engineer', password: PASS });
   await users.create({ name: 'op1', password: OP_PASS, role: 'operator' });
-  const sessions = sessionsOpts ? createSessionStore({ users, log: quietLog, ...sessionsOpts }) : undefined;
+  // OIDC tests swap the role rules at run time (setRoleRules) to exercise SSO session revalidation.
+  const rulesHolder = { rules: configExtra.roleRules ?? null };
+  const sessions = sessionsOpts || oidcOptions ? createSessionStore({ users, log: quietLog, roleRules: () => rulesHolder.rules, ...sessionsOpts }) : undefined;
   const audit = createAudit({ file: join(dir, 'audit', 'audit.jsonl'), log: quietLog });
   const recording = createRecordingService({ config, ome: fakeOme(ome), state, inputs, pipelines, relayStatus, clock, log: quietLog });
   const fetchImpl = async (u) => new Response(`proxied ${u}`, { status: 200, headers: { 'content-type': 'application/vnd.apple.mpegurl' } });
-  const server = createServer(createApp({ config, ...(relayInfo ? { relayInfo } : {}), trash: trash?.(recDir), recording, inputs, state, publicDir, listRecordings, fetchImpl, log, pipelines, egressClient, switcher, presets, capabilities: switcher ? () => switcher.capabilities() : undefined, media, uploadLimiter, schedule, thumbs, statics, users, audit, ...(sessions ? { sessions } : {}), ...(control ? { control } : {}), ...(userThrottle ? { userThrottle } : {}), ...(throttle ? { throttle } : {}) }));
+  const server = createServer(createApp({ config, ...(relayInfo ? { relayInfo } : {}), trash: trash?.(recDir), recording, inputs, state, publicDir, listRecordings, fetchImpl, log, pipelines, egressClient, switcher, presets, capabilities: switcher ? () => switcher.capabilities() : undefined, media, uploadLimiter, schedule, thumbs, statics, users, audit, ...(sessions ? { sessions } : {}), ...(oidcOptions ? { oidcOptions } : {}), ...(oidcThrottle ? { oidcThrottle } : {}), ...(control ? { control } : {}), ...(userThrottle ? { userThrottle } : {}), ...(throttle ? { throttle } : {}) }));
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const get = (path, headers = { Authorization: AUTH }) => fetch(base + path, { headers });
@@ -84,7 +86,9 @@ export async function startTestApp({ clock, listRecordings = async () => [], rel
     await audit.flush(); // an audit write still in flight would recreate files while rm runs (ENOTEMPTY)
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
   };
-  return { base, users, audit, sessions, media, get, post, put, del, pipelines, close, ome, state, inputs, recDir, dir };
+  const setRoleRules = (rules) => { rulesHolder.rules = rules; };
+  const sessionCount = () => sessions?.size() ?? 0;
+  return { base, users, audit, sessions, setRoleRules, sessionCount, media, get, post, put, del, pipelines, close, ome, state, inputs, recDir, dir };
 }
 
 export const data = async (resP) => (await (await resP).json()).data;
